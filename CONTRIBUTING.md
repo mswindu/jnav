@@ -87,12 +87,18 @@ Packages of the core (`dev.jnav`):
 
 1. Set the version in `core/pom.xml` and `npm/package.json` (they must match; the build checks it).
 2. Move the *Unreleased* entries in `CHANGELOG.md` under the new version with the date.
-3. Commit, tag `vX.Y.Z`, push the tag.
-4. The `Release` workflow builds, publishes to npm with provenance and creates a GitHub release with the `.tgz`.
+3. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. The `Release` workflow builds, publishes to npm (with provenance) and creates a GitHub release with the `.tgz`.
 
-The workflow uses npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no token in the repository).
-For the very first release, publish once by hand (`npm publish ./dist/jnav-X.Y.Z.tgz`), then configure the trusted
-publisher for this repository and the `release.yml` workflow on npmjs.com.
+The workflow uses npm [trusted publishing](https://docs.npmjs.com/trusted-publishers): no token is stored in the
+repository. npm allows configuring it only for a package that already exists, so the very first version is
+published by hand:
+
+1. Download the `jnav-package` artifact of a green CI run on `main` (Actions → run → *Artifacts*), unzip it and run
+   `npm publish ./jnav-X.Y.Z.tgz` (needs `npm login`).
+2. On npmjs.com: package → *Settings* → *Trusted publishing* → GitHub Actions: user `mswindu`, repository `jnav`,
+   workflow `release.yml`, no environment; allow `npm publish`.
+3. Optionally, in *Publishing access*, choose "Require two-factor authentication and disallow tokens".
 
 ## License
 

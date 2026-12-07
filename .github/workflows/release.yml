@@ -37,8 +37,11 @@ jobs:
       - name: Build
         run: node tools/build.mjs
 
+      # Trusted publishing (OIDC, no token) needs npm 11.5.1+; provenance is generated automatically.
       - name: Publish to npm
-        run: npm publish "./dist/jnav-$VERSION.tgz" --provenance --access public
+        run: |
+          npm install -g npm@11
+          npm publish "./dist/jnav-$VERSION.tgz" --access public
 
       - name: Create GitHub release
         env:
