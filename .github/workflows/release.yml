@@ -33,6 +33,7 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PACKAGE=$(node -p "require('./npm/package.json').name")" >> "$GITHUB_ENV"
 
       - name: Build
         run: node tools/build.mjs
@@ -41,8 +42,8 @@ jobs:
       - name: Publish to npm
         run: |
           npm install -g npm@11
-          if npm view "jnav@$VERSION" version >/dev/null 2>&1; then
-            echo "jnav@$VERSION is already on npm (published by hand?): skipping"
+          if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE@$VERSION is already on npm (published by hand?): skipping"
           else
             npm publish "./dist/jnav-$VERSION.tgz" --access public
           fi

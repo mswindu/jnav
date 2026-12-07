@@ -37,10 +37,12 @@ jnav — MCP-сервер и CLI. Агент получает классы, ме
 ## Установка
 
 ```
-npm install -g jnav
+npm install -g @mswindu/jnav
 jnav version
 jnav java        # на какой JDK работает jnav
 ```
+
+Пакет опубликован в scope `@mswindu`, команда — `jnav`.
 
 Порядок выбора JDK: `JNAV_JAVA_HOME`, если задан; иначе самая новая JDK 21+ из `JAVA_HOME`, обычных каталогов
 установки (Windows — `Program Files\<вендор>`; macOS — `java_home`, Homebrew; Linux — `/usr/lib/jvm`; а также
@@ -181,7 +183,7 @@ jnav java | jnav version
 ## Удаление
 
 ```
-npm uninstall -g jnav
+npm uninstall -g @mswindu/jnav
 ```
 
 Затем удалите запись jnav из настроек агента и, при желании, каталоги кэша и конфига из таблицы выше.

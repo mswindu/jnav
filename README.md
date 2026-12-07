@@ -1,7 +1,7 @@
 # jnav
 
 [![CI](https://github.com/mswindu/jnav/actions/workflows/ci.yml/badge.svg)](https://github.com/mswindu/jnav/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/jnav.svg)](https://www.npmjs.com/package/jnav)
+[![npm](https://img.shields.io/npm/v/@mswindu/jnav.svg)](https://www.npmjs.com/package/@mswindu/jnav)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/mswindu/jnav/blob/main/LICENSE)
 
 **Show AI coding agents the real code of Java libraries — in the exact versions your project uses.**
@@ -65,10 +65,12 @@ Windows, macOS and Linux are supported.
 ## Installation
 
 ```
-npm install -g jnav
+npm install -g @mswindu/jnav
 jnav version
 jnav java        # which JDK jnav runs on
 ```
+
+The package is published under the `@mswindu` scope; the command it installs is `jnav`.
 
 jnav picks the JDK in this order: `JNAV_JAVA_HOME` if set; otherwise the newest JDK 21+ among `JAVA_HOME`,
 the usual install locations (Windows `Program Files\<vendor>`, macOS `java_home`/Homebrew, Linux `/usr/lib/jvm`,
@@ -205,7 +207,7 @@ The log path is shown by `jnav status`.
 ## Uninstall
 
 ```
-npm uninstall -g jnav
+npm uninstall -g @mswindu/jnav
 ```
 
 Then remove the jnav entry from your agent settings and, optionally, the cache and config directories above.
