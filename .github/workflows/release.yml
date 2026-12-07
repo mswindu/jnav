@@ -41,7 +41,11 @@ jobs:
       - name: Publish to npm
         run: |
           npm install -g npm@11
-          npm publish "./dist/jnav-$VERSION.tgz" --access public
+          if npm view "jnav@$VERSION" version >/dev/null 2>&1; then
+            echo "jnav@$VERSION is already on npm (published by hand?): skipping"
+          else
+            npm publish "./dist/jnav-$VERSION.tgz" --access public
+          fi
 
       - name: Create GitHub release
         env:
