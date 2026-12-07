@@ -108,7 +108,7 @@ jnav mcp-config --project ~/work/my-workspace
 
 ### 3. Tell the agent when to use it
 
-Add this to your agent's instruction file (`AGENTS.md`, `CLAUDE.md` or similar):
+Add this to your agent's instruction file (`AGENTS.md`, `CLAUDE.md` or similar); `jnav mcp-config` prints it too:
 
 ```markdown
 ## Java libraries

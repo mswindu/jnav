@@ -2,6 +2,7 @@
 // Usage: node tools/build.mjs [--skip-tests]
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +18,15 @@ const pkgVersion = pkg.version;
 if (!pomVersion || pomVersion !== pkgVersion) {
   console.error(`Version mismatch: core/pom.xml has ${pomVersion}, npm/package.json has ${pkgVersion}.`);
   process.exit(1);
+}
+
+// The READMEs quote the agent instruction block that `jnav mcp-config` prints: they must not drift apart.
+const { AGENT_INSTRUCTIONS } = createRequire(import.meta.url)(path.join(npmDir, 'bin', 'jnav.js'));
+for (const f of ['README.md', 'README.ru.md']) {
+  if (!fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n').includes(AGENT_INSTRUCTIONS)) {
+    console.error(`${f} does not quote the agent instruction block of npm/bin/jnav.js (AGENT_INSTRUCTIONS) verbatim.`);
+    process.exit(1);
+  }
 }
 
 const skipTests = process.argv.includes('--skip-tests') ? ' -DskipTests' : '';

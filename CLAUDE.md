@@ -52,7 +52,8 @@ local default JDK is usually newer and hides release-specific gaps (e.g. JDK 21'
     `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/Trust`, `util/` (`Dirs`, `Log`, `Proc`, `Text`, `Hashing`).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
-  `mcp-config` and `java` itself (no JVM).
+  `mcp-config` and `java` itself (no JVM). Its `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md`;
+  both READMEs quote it verbatim and `build.mjs` fails if they drift apart.
 - `tools/` — `build.mjs`, `mcp-smoke.mjs`. `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog,
   toolchain 17, extra source set) and multi-module Maven with an uninstalled sibling module.
 

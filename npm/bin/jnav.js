@@ -176,6 +176,18 @@ function cacheDir() {
   return path.join(env('XDG_CACHE_HOME') || path.join(home, '.cache'), 'jnav');
 }
 
+// Paste-ready block for the agent's instruction file (AGENTS.md, CLAUDE.md, ...). README.md and README.ru.md
+// quote it verbatim: tools/build.mjs checks that.
+const AGENT_INSTRUCTIONS = [
+  '## Java libraries',
+  'Use the jnav MCP tools for the code of Java libraries (jar dependencies, including internal company libraries) and JDK classes.',
+  '- Before writing or changing code that calls a library class, call java_lookup with the class or method name',
+  '  (for example "RestClient.Builder.baseUrl") and use the real signatures from the answer. Do not guess library APIs.',
+  '- If compilation fails on a library class ("cannot find symbol", "cannot be applied", "no suitable method"),',
+  '  call java_explain_error with the compiler output.',
+  '- For configuration files inside jars (META-INF/..., *.properties) use java_source.',
+].join('\n');
+
 function printMcpConfig(args) {
   const i = args.indexOf('--project');
   const project = i >= 0 && args[i + 1] ? path.resolve(args[i + 1]) : null;
@@ -198,7 +210,11 @@ function printMcpConfig(args) {
       (project
         ? ''
         : '\nThe server searches the directory the agent starts it in. If your agent starts it elsewhere,\n' +
-          'run `jnav mcp-config --project <workspace dir>` to pin the directory.\n')
+          'run `jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
+      "\nAgent instructions: add this to AGENTS.md, CLAUDE.md or your agent's instruction file,\n" +
+      'so the model calls jnav instead of guessing library APIs:\n\n' +
+      AGENT_INSTRUCTIONS +
+      '\n'
   );
 }
 
@@ -242,4 +258,6 @@ function main() {
   child.on('exit', (code, signal) => process.exit(code === null ? (signal ? 1 : 0) : code));
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { AGENT_INSTRUCTIONS };
