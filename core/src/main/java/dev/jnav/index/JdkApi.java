@@ -2,12 +2,19 @@ package dev.jnav.index;
 
 import dev.jnav.util.Log;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.module.ModuleDescriptor;
+import java.lang.module.ModuleFinder;
+import java.lang.module.ModuleReference;
+import java.net.URI;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -29,6 +36,9 @@ import java.util.zip.ZipFile;
  * {@code javac --release N} compiles against. Entries are {@code <releases>/<module>/<class>.sig},
  * where {@code <releases>} lists the releases the entry is valid for, one character each
  * ({@code 8}, {@code 9}, {@code A} = 10, ..., {@code P} = 25).
+ * <p>
+ * Some JDKs (21, for one) have no data for their own release in ct.sym: javac reads that release from
+ * the runtime image instead, and so does this class (public and protected members of exported packages).
  */
 public final class JdkApi {
     private static volatile JdkApi instance;
@@ -36,6 +46,11 @@ public final class JdkApi {
     private final ZipFile ct;
     private final int current = Runtime.version().feature();
     private final int oldest;
+    /** The running release is not in ct.sym: its API comes from the runtime image. */
+    private final boolean currentFromImage;
+    /** Exported package (internal form) -> its system module; filled only if {@link #currentFromImage}. */
+    private final Map<String, String> exportedPackages = new HashMap<>();
+    private volatile FileSystem jrt;
     /** internal class name -> entry names, one per group of releases. */
     private final Map<String, Map<Character, String>> entries = new HashMap<>();
     private final Map<String, Optional<ClassNode>> nodes = Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
@@ -49,6 +64,7 @@ public final class JdkApi {
     private JdkApi(ZipFile ct) {
         this.ct = ct;
         int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
         if (ct != null) {
             Enumeration<? extends ZipEntry> en = ct.entries();
             while (en.hasMoreElements()) {
@@ -63,10 +79,20 @@ public final class JdkApi {
                 for (char c : releases.toCharArray()) {
                     byRelease.put(c, n);
                     min = Math.min(min, release(c));
+                    max = Math.max(max, release(c));
                 }
             }
         }
         oldest = min == Integer.MAX_VALUE ? current : min;
+        currentFromImage = !entries.isEmpty() && max < current;
+        if (currentFromImage) {
+            for (ModuleReference ref : ModuleFinder.ofSystem().findAll()) {
+                ModuleDescriptor d = ref.descriptor();
+                for (ModuleDescriptor.Exports e : d.exports()) {
+                    if (!e.isQualified()) exportedPackages.put(e.source().replace('.', '/'), d.name());
+                }
+            }
+        }
     }
 
     public static JdkApi get() {
@@ -111,15 +137,21 @@ public final class JdkApi {
 
     /** True if ct.sym describes the class in some release: false for JDK internals, which have no history. */
     public boolean knows(String internal) {
-        return entries.containsKey(internal);
+        return entries.containsKey(internal) || (currentFromImage && imageNode(internal) != null);
     }
 
     public boolean hasClass(int release, String internal) {
+        if (fromImage(release)) return imageNode(internal) != null;
         Map<Character, String> m = entries.get(internal);
         return m != null && m.containsKey(releaseChar(clamp(release)));
     }
 
+    private boolean fromImage(int release) {
+        return currentFromImage && clamp(release) == current;
+    }
+
     private ClassNode node(int release, String internal) {
+        if (fromImage(release)) return imageNode(internal);
         Map<Character, String> m = entries.get(internal);
         String entry = m == null ? null : m.get(releaseChar(clamp(release)));
         if (entry == null) return null;
@@ -133,6 +165,38 @@ public final class JdkApi {
                 return Optional.empty();
             }
         }).orElse(null);
+    }
+
+    /**
+     * Public API of a class of the running JDK, read from the runtime image like ct.sym describes it:
+     * public classes of exported packages, only their public and protected members. Null otherwise.
+     */
+    private ClassNode imageNode(String internal) {
+        int slash = internal.lastIndexOf('/');
+        String module = slash < 0 ? null : exportedPackages.get(internal.substring(0, slash));
+        if (module == null) return null;
+        return nodes.computeIfAbsent("image:" + internal, k -> {
+            try {
+                Path file = jrt().getPath("/modules", module, internal + ".class");
+                if (!Files.isRegularFile(file)) return Optional.empty();
+                ClassNode n = new ClassNode();
+                new ClassReader(Files.readAllBytes(file)).accept(n, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if ((n.access & Opcodes.ACC_PUBLIC) == 0) return Optional.empty();
+                int api = Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED;
+                n.methods.removeIf(m -> (m.access & api) == 0);
+                n.fields.removeIf(f -> (f.access & api) == 0);
+                return Optional.of(n);
+            } catch (IOException | RuntimeException ex) {
+                Log.warn("cannot read " + internal + " from the runtime image", ex);
+                return Optional.empty();
+            }
+        }).orElse(null);
+    }
+
+    private FileSystem jrt() {
+        FileSystem fs = jrt;
+        if (fs == null) jrt = fs = FileSystems.getFileSystem(URI.create("jrt:/"));
+        return fs;
     }
 
     /** First release at or after {@code from} that has the class, or null. */
