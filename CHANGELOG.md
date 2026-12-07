@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
 ### Added
 
 - `jnav mcp-config` also prints the instruction block for `AGENTS.md`/`CLAUDE.md` that tells the agent when to
@@ -34,5 +36,6 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/mswindu/jnav/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/mswindu/jnav/releases/tag/v0.1.0
