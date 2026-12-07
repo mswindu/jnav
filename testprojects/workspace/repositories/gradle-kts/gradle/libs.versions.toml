@@ -1,0 +1,8 @@
+[versions]
+spring = "7.0.10"
+jackson = "2.22.4"
+
+[libraries]
+spring-web = { module = "org.springframework:spring-web", version.ref = "spring" }
+jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
+assertj = { module = "org.assertj:assertj-core", version = "3.27.7" }

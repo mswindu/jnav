@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-07
+
+First public release.
+
+### Added
+
+- MCP server over stdio with three tools: `java_lookup`, `java_source`, `java_explain_error`.
+- CLI with the same operations: `lookup`, `source`, `explain-error`, plus `status`, `trust`/`untrust`/`trusted`,
+  `cache clean`, `mcp-config`, `java`, `version`.
+- Classpath resolution through the project's own Gradle (init script) and Maven (`maven-dependency-plugin`) builds,
+  including multi-build workspaces, extra source sets, version catalogs, toolchains without an installed JDK and
+  multi-module Maven builds with dependencies between modules.
+- Dependency lists cached per build-file hash and shared between processes; refreshed when build files change.
+- Forgiving queries: simple or qualified names, nested classes, `Class.method`, `Class#method`, parameter types,
+  constructors; overloads collected through the whole type hierarchy.
+- Source from `*-sources.jar` and the JDK `src.zip`; decompilation with Vineflower when no sources exist.
+- JDK API checked against the project's target Java release using `lib/ct.sym`.
+- Scope notes (`test classpath only`, `runtime only`, other configurations) and explicit notes when builds of a
+  workspace use different versions of a library.
+- Explicit "results may be incomplete" note whenever some dependencies are not resolved.
+- Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
+  start.
+
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/mswindu/jnav/releases/tag/v0.1.0

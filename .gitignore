@@ -1,0 +1,21 @@
+# build outputs
+core/target/
+npm/lib/
+dist/
+*.tgz
+
+# outputs of Gradle/Maven runs in test projects
+testprojects/**/target/
+testprojects/**/build/
+testprojects/**/.gradle/
+testprojects/**/.kotlin/
+
+# IDE
+.idea/
+*.iml
+
+# documents copied into the npm package by tools/build.mjs (sources are at the repository root)
+npm/README.md
+npm/LICENSE
+npm/CHANGELOG.md
+npm/THIRD-PARTY-NOTICES.md

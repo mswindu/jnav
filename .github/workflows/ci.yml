@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / JDK ${{ matrix.java }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        java: [21, 25]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Build and unit tests
+        run: node tools/build.mjs
+
+      - name: End-to-end check on the fixture workspace
+        shell: bash
+        run: |
+          export JNAV_HOME="$RUNNER_TEMP/jnav-home"
+          export JNAV_JAVA_HOME="$JAVA_HOME"
+          node npm/bin/jnav.js version
+          node npm/bin/jnav.js trust testprojects/workspace
+          node npm/bin/jnav.js status --project testprojects/workspace
+          node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed"
+
+      - name: Upload package
+        if: matrix.os == 'ubuntu-latest' && matrix.java == 21
+        uses: actions/upload-artifact@v4
+        with:
+          name: jnav-package
+          path: dist/*.tgz

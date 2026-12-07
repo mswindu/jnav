@@ -1,0 +1,10 @@
+## What and why
+
+<!-- What does this change, and why? Link the issue if there is one. -->
+
+## Checklist
+
+- [ ] `node tools/build.mjs` passes (unit tests included)
+- [ ] Checked on the fixture workspace (`tools/mcp-smoke.mjs --strict`) if resolution, answers or the MCP server changed
+- [ ] `CHANGELOG.md` updated under *Unreleased* for user-visible changes
+- [ ] `README.md` and `README.ru.md` updated if user-facing behaviour changed

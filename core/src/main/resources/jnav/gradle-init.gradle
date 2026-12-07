@@ -1,0 +1,118 @@
+// jnav: lists external jars (and their sources) of every resolvable configuration of every project.
+// Results are written to the directory given by -PjnavOut, never into the project.
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.jvm.JvmLibrary
+import org.gradle.language.base.artifact.SourcesArtifact
+
+def jnavOut = gradle.startParameter.projectProperties.get('jnavOut')
+def jnavSources = gradle.startParameter.projectProperties.get('jnavSources') != 'false'
+// Set when the project's toolchain JDK is not installed: resolve for this JVM version instead.
+def jnavJvm = gradle.startParameter.projectProperties.get('jnavJvm')
+
+// Message with its causes: the top-level Gradle message rarely says what went wrong.
+def jnavOneLine = { Throwable e ->
+    def parts = []
+    def seen = new HashSet()
+    for (Throwable c = e; c != null && seen.add(c) && parts.size() < 4; c = c.cause) {
+        def m = c.message ?: c.class.name
+        if (!parts.contains(m)) parts << m
+    }
+    def m = parts.join(' <- ').replaceAll(/[\r\n\t]+/, ' ')
+    m.length() > 700 ? m.substring(0, 700) : m
+}
+
+allprojects { p ->
+    if (jnavJvm != null) {
+        // The target JVM of classpaths comes from the compile task, which asks the toolchain for a JDK.
+        // Without that JDK installed, give the task the toolchain's language version as 'release'.
+        p.tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach { jc ->
+            try {
+                def ext = p.extensions.findByType(org.gradle.api.plugins.JavaPluginExtension)
+                def lv = ext?.toolchain?.languageVersion?.getOrNull()?.asInt()
+                if (!jc.options.release.isPresent()) jc.options.release.set(lv ?: (jnavJvm as Integer))
+            } catch (Throwable ignored) {
+                // leave the task as configured
+            }
+        }
+    }
+    p.tasks.register('jnavDeps') { t ->
+        def projectPath = p.path
+        def projectDir = p.projectDir.absolutePath
+        def deps = p.dependencies
+        // Java release the main code compiles for: JDK APIs newer than it must not be suggested.
+        def release = null
+        try {
+            def jc = p.tasks.findByName('compileJava')
+            if (jc instanceof org.gradle.api.tasks.compile.JavaCompile) release = jc.options.release.getOrNull()
+            def ext = p.extensions.findByType(org.gradle.api.plugins.JavaPluginExtension)
+            if (release == null && ext != null) {
+                release = ext.toolchain?.languageVersion?.getOrNull()?.asInt()
+                if (release == null) release = ext.targetCompatibility?.majorVersion
+            }
+        } catch (Throwable ignored) {
+            // unknown release
+        }
+        def views = []
+        p.configurations.toList().each { c ->
+            if (c.canBeResolved) {
+                try {
+                    def coll = c.incoming.artifactView { v ->
+                        v.lenient(true)
+                        v.componentFilter { id -> id instanceof ModuleComponentIdentifier }
+                    }.artifacts
+                    views << [c.name, coll]
+                } catch (Throwable e) {
+                    views << [c.name, e]
+                }
+            }
+        }
+        t.doLast {
+            def fileName = (projectPath == ':' ? 'root' : projectPath.replace(':', '_')) + '.tsv'
+            def ids = new LinkedHashSet()
+            new File(jnavOut, fileName).withWriter('UTF-8') { w ->
+                w.write("PROJECT\t${projectPath}\t${projectDir}\n")
+                if (release != null) w.write("RELEASE\t${release}\n")
+                views.each { pair ->
+                    def name = pair[0]
+                    def coll = pair[1]
+                    w.write("CONF\t${name}\n")
+                    if (coll instanceof Throwable) {
+                        w.write("FAIL\t${name}\t${jnavOneLine(coll)}\n")
+                        return
+                    }
+                    try {
+                        coll.artifacts.each { a ->
+                            def id = a.id.componentIdentifier
+                            if (id instanceof ModuleComponentIdentifier) {
+                                w.write("ART\t${id.group}:${id.module}:${id.version}\t${a.file.absolutePath}\n")
+                                ids << id
+                            }
+                        }
+                        coll.failures.each { e -> w.write("FAIL\t${name}\t${jnavOneLine(e)}\n") }
+                    } catch (Throwable e) {
+                        w.write("FAIL\t${name}\t${jnavOneLine(e)}\n")
+                    }
+                }
+                if (jnavSources && !ids.isEmpty()) {
+                    try {
+                        def result = deps.createArtifactResolutionQuery()
+                                .forComponents(ids)
+                                .withArtifacts(JvmLibrary, SourcesArtifact)
+                                .execute()
+                        result.resolvedComponents.each { comp ->
+                            def cid = comp.id
+                            comp.getArtifacts(SourcesArtifact).each { ar ->
+                                if (ar instanceof ResolvedArtifactResult) {
+                                    w.write("SRC\t${cid.group}:${cid.module}:${cid.version}\t${ar.file.absolutePath}\n")
+                                }
+                            }
+                        }
+                    } catch (Throwable e) {
+                        w.write("SRCFAIL\t${jnavOneLine(e)}\n")
+                    }
+                }
+            }
+        }
+    }
+}

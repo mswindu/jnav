@@ -1,0 +1,386 @@
+package dev.jnav.workspace;
+
+import dev.jnav.build.Artifact;
+import dev.jnav.build.BuildDiscovery;
+import dev.jnav.build.BuildInputs;
+import dev.jnav.build.BuildRoot;
+import dev.jnav.build.ClasspathCache;
+import dev.jnav.build.GradleResolver;
+import dev.jnav.build.MavenResolver;
+import dev.jnav.build.ResolvedBuild;
+import dev.jnav.config.Trust;
+import dev.jnav.index.ClassIndex;
+import dev.jnav.index.Container;
+import dev.jnav.index.JarContainer;
+import dev.jnav.index.JdkContainer;
+import dev.jnav.util.Log;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * All builds under a start directory and the class index built from their dependencies.
+ * Dependency resolution runs in the background; queries use whatever is ready and say what is missing.
+ */
+public final class Workspace {
+    public enum Status { PENDING, RESOLVING, READY, UNTRUSTED, FAILED }
+
+    /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
+    private static final long RECHECK_MS = 2_000;
+    private static final long RETRY_FAILED_MS = 120_000;
+
+    public static final class BuildState {
+        public final BuildRoot root;
+        public final String name;
+        public volatile Status status = Status.PENDING;
+        public volatile ResolvedBuild result;
+        public volatile String key;
+        public volatile String message;
+        public volatile boolean stale;
+        public volatile long startedAt;
+        /** Re-resolving because the build files changed: calls wait for it, as for the first resolution. */
+        public volatile boolean refreshing;
+
+        BuildState(BuildRoot root, String name) {
+            this.root = root;
+            this.name = name;
+        }
+
+        public boolean hasResult() {
+            return result != null && result.usable();
+        }
+    }
+
+    private final Path start;
+    private final List<BuildState> builds = new ArrayList<>();
+    private final boolean verbose;
+    private final ExecutorService exec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jnav-resolver");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Object settled = new Object();
+    private volatile ClassIndex index;
+    private volatile ProjectClasses projectClasses;
+    private volatile boolean started;
+    private volatile long lastCheck;
+
+    public Workspace(Path start, boolean verbose) {
+        this.start = start.toAbsolutePath().normalize();
+        this.verbose = verbose;
+        for (BuildRoot r : BuildDiscovery.discover(this.start)) builds.add(new BuildState(r, displayName(r)));
+    }
+
+    private String displayName(BuildRoot r) {
+        Path d = r.dir();
+        if (d.startsWith(start)) {
+            Path rel = start.relativize(d);
+            String s = rel.toString().replace('\\', '/');
+            if (!s.isEmpty()) return s;
+        }
+        Path fn = d.getFileName();
+        return fn != null ? fn.toString() : d.toString();
+    }
+
+    public Path dir() {
+        return start;
+    }
+
+    public List<BuildState> builds() {
+        return builds;
+    }
+
+    /** Starts background resolution of all builds (once). */
+    public synchronized void start() {
+        if (started) return;
+        started = true;
+        lastCheck = System.currentTimeMillis();
+        for (BuildState b : builds) exec.submit(() -> resolve(b));
+    }
+
+    /**
+     * Index of JDK and resolved dependencies. Waits up to {@code maxWait} for builds that have no
+     * dependency list yet; builds being re-resolved keep serving their previous list.
+     */
+    public ClassIndex index(Duration maxWait) {
+        start();
+        recheckIfChanged();
+        long deadline = System.currentTimeMillis() + maxWait.toMillis();
+        synchronized (settled) {
+            while (waiting() && System.currentTimeMillis() < deadline) {
+                try {
+                    settled.wait(Math.max(1, Math.min(1000, deadline - System.currentTimeMillis())));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        ClassIndex ix = index;
+        if (ix == null) {
+            rebuildIndex();
+            ix = index;
+        }
+        return ix;
+    }
+
+    /** A build has no list yet, or its build files changed and the new list is being resolved. */
+    private boolean waiting() {
+        for (BuildState b : builds) {
+            if ((b.status == Status.PENDING || b.status == Status.RESOLVING) && (!b.hasResult() || b.refreshing)) return true;
+        }
+        return false;
+    }
+
+    private void resolve(BuildState b) {
+        try {
+            b.status = Status.RESOLVING;
+            b.startedAt = System.currentTimeMillis();
+            String key = BuildInputs.key(b.root);
+            b.key = key;
+
+            ResolvedBuild cached = ClasspathCache.load(key);
+            if (cached != null) {
+                ready(b, cached, false, null);
+                return;
+            }
+            if (!Trust.isTrusted(b.root.dir())) {
+                ResolvedBuild last = ClasspathCache.loadLast(b.root);
+                if (last != null) {
+                    ready(b, last, true, "build files changed since the last resolution, and the directory is not trusted to run " + b.root.label());
+                } else {
+                    b.status = Status.UNTRUSTED;
+                    b.message = "not trusted";
+                }
+                return;
+            }
+            if (verbose) {
+                System.err.println("jnav: resolving dependencies of " + b.name + " with " + b.root.label()
+                        + " (the first run can take several minutes)...");
+            }
+            ResolvedBuild res = ClasspathCache.withLock(key, () -> {
+                ResolvedBuild again = ClasspathCache.load(key);
+                if (again != null) return again;
+                Path work = ClasspathCache.workDir(key);
+                ResolvedBuild r = b.root.kind() == BuildRoot.Kind.GRADLE
+                        ? GradleResolver.resolve(b.root, key, work)
+                        : MavenResolver.resolve(b.root, key, work);
+                if (r.usable()) ClasspathCache.store(b.root, r);
+                return r;
+            });
+            if (res.usable()) {
+                ready(b, res, false, null);
+            } else {
+                String reason = b.root.label() + " failed: " + res.error();
+                ResolvedBuild last = ClasspathCache.loadLast(b.root);
+                if (last != null) {
+                    ready(b, last, true, reason);
+                } else {
+                    b.result = null;
+                    b.message = reason;
+                    b.status = Status.FAILED;
+                }
+            }
+        } catch (Throwable e) {
+            Log.error("resolution failed for " + b.root.dir(), e);
+            b.message = e instanceof java.io.IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
+            if (!b.hasResult()) {
+                ResolvedBuild last = ClasspathCache.loadLast(b.root);
+                if (last != null) b.result = last;
+            }
+            // A list kept from before (e.g. mvn is not on the agent's PATH) is outdated: say so, and retry later.
+            b.stale = b.hasResult();
+            b.status = b.hasResult() ? Status.READY : Status.FAILED;
+        } finally {
+            b.refreshing = false;
+            rebuildIndex();
+            synchronized (settled) {
+                settled.notifyAll();
+            }
+        }
+    }
+
+    private void ready(BuildState b, ResolvedBuild r, boolean stale, String why) {
+        b.result = r;
+        b.stale = stale;
+        b.message = why;
+        b.status = Status.READY;
+        Log.info("build " + b.root.dir() + ": " + r.artifacts().size() + " jars" + (stale ? " (stale: " + why + ")" : ""));
+    }
+
+    /** Classes of the project's own modules (source files), never treated as dependencies. */
+    public ProjectClasses projectClasses() {
+        ProjectClasses pc = projectClasses;
+        if (pc == null) {
+            synchronized (this) {
+                if (projectClasses == null) projectClasses = ProjectClasses.scan(roots());
+                pc = projectClasses;
+            }
+        }
+        return pc;
+    }
+
+    private List<BuildRoot> roots() {
+        List<BuildRoot> out = new ArrayList<>();
+        for (BuildState b : builds) out.add(b.root);
+        return out;
+    }
+
+    private synchronized void rebuildIndex() {
+        projectClasses = ProjectClasses.scan(roots());
+        List<Container> cs = new ArrayList<>();
+        cs.add(JdkContainer.get());
+        Set<Container> seen = new LinkedHashSet<>();
+        for (BuildState b : builds) {
+            ResolvedBuild r = b.result;
+            if (r == null || r.artifacts() == null) continue;
+            for (Artifact a : r.artifacts()) {
+                // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
+                if (projectClasses.isModule(b.root.dir(), a.coords())) continue;
+                JarContainer c = JarContainer.of(Path.of(a.jar()), a.coords(), a.sources() == null ? null : Path.of(a.sources()));
+                c.used(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope());
+                if (seen.add(c)) cs.add(c);
+            }
+        }
+        index = ClassIndex.build(cs);
+    }
+
+    /**
+     * Re-resolves builds whose build files changed (calls then wait for the new list), that became
+     * trusted, whose failure is old enough to retry, or whose partial list is old enough to retry
+     * (in the background). Re-reads jars that changed on disk.
+     */
+    private void recheckIfChanged() {
+        long now = System.currentTimeMillis();
+        synchronized (this) {
+            if (now - lastCheck < RECHECK_MS) return;
+            lastCheck = now;
+        }
+        for (BuildState b : builds) {
+            if (b.status == Status.PENDING || b.status == Status.RESOLVING) continue;
+            boolean again;
+            boolean wait = false;
+            if (b.status == Status.UNTRUSTED) {
+                again = Trust.isTrusted(b.root.dir());
+            } else if (b.status == Status.FAILED) {
+                again = now - b.startedAt > RETRY_FAILED_MS;
+            } else if (!BuildInputs.key(b.root).equals(b.key)) {
+                again = wait = true;
+            } else if (b.stale) {
+                again = wait = Trust.isTrusted(b.root.dir()) && now - b.startedAt > RETRY_FAILED_MS;
+            } else {
+                again = b.result != null && b.result.partial() && now - b.result.timestamp() > ClasspathCache.PARTIAL_TTL_MS
+                        && now - b.startedAt > ClasspathCache.PARTIAL_TTL_MS;
+            }
+            if (again) {
+                b.refreshing = wait;
+                b.status = Status.RESOLVING;
+                b.startedAt = now;
+                exec.submit(() -> resolve(b));
+            }
+        }
+        boolean jarsChanged = false;
+        ClassIndex ix = index;
+        if (ix != null) {
+            for (Container c : ix.containers()) {
+                if (c instanceof JarContainer j && j.refreshIfChanged()) {
+                    Log.info("jar changed on disk, re-reading: " + j.jar());
+                    jarsChanged = true;
+                }
+            }
+        }
+        if (jarsChanged) rebuildIndex();
+    }
+
+    /** Java release of each build whose release is known, by build name. */
+    public java.util.Map<String, Integer> javaReleases() {
+        java.util.Map<String, Integer> out = new java.util.LinkedHashMap<>();
+        for (BuildState b : builds) {
+            ResolvedBuild r = b.result;
+            if (r != null && r.javaRelease() != null) out.put(b.name, r.javaRelease());
+        }
+        return out;
+    }
+
+    /** Lowest Java release the builds compile for, or null if unknown. */
+    public Integer javaRelease() {
+        Integer min = null;
+        for (BuildState b : builds) {
+            ResolvedBuild r = b.result;
+            if (r != null && r.javaRelease() != null && (min == null || r.javaRelease() < min)) min = r.javaRelease();
+        }
+        return min;
+    }
+
+    /** The build whose directory contains the file (the innermost one), or null. */
+    public BuildState buildOf(Path file) {
+        Path f = file.isAbsolute() ? file.normalize() : start.resolve(file).normalize();
+        BuildState best = null;
+        for (BuildState b : builds) {
+            if (f.startsWith(b.root.dir()) && (best == null || b.root.dir().getNameCount() > best.root.dir().getNameCount())) best = b;
+        }
+        return best;
+    }
+
+    private static void resultNotes(BuildState b, List<String> notes) {
+        if (b.stale) notes.add(b.name + ": using an outdated dependency list (" + b.message + ")");
+        if (b.result != null && b.result.partial()) {
+            notes.add(b.name + ": " + b.result.failures().size() + " configuration(s) or module(s) could not be resolved, e.g. "
+                    + b.result.failures().get(0) + ". If a repository was unavailable, this is retried automatically "
+                    + "after " + ClasspathCache.PARTIAL_TTL_MS / 60_000 + " min; `jnav cache clean` retries at once");
+        }
+    }
+
+    /** Human-readable reasons why search results may be incomplete, or null if coverage is complete. */
+    public String incompleteNote() {
+        List<String> notes = new ArrayList<>();
+        if (builds.isEmpty()) {
+            notes.add("no Gradle or Maven build found in " + start
+                    + "; only JDK classes were searched (pass project_dir with the project path)");
+        }
+        long now = System.currentTimeMillis();
+        for (BuildState b : builds) {
+            switch (b.status) {
+                case PENDING, RESOLVING -> {
+                    long secs = b.startedAt == 0 ? 0 : (now - b.startedAt) / 1000;
+                    if (!b.hasResult()) {
+                        notes.add(b.name + ": dependencies are still being resolved by " + b.root.label()
+                                + " (" + secs + " s so far); repeat the call in a minute");
+                    } else if (b.refreshing) {
+                        notes.add(b.name + ": the build files changed and " + b.root.label() + " is resolving the new dependency list ("
+                                + secs + " s so far). This answer uses the PREVIOUS list: a dependency just added may be missing, "
+                                + "one just removed may still be shown. Repeat the call in a minute");
+                    } else {
+                        resultNotes(b, notes); // a background retry: the current list keeps its own warnings
+                    }
+                }
+                case UNTRUSTED -> notes.add(b.name + ": dependencies are not resolved because jnav is not allowed to run "
+                        + b.root.label() + " there. Ask the user to run: jnav trust \"" + b.root.dir() + "\"");
+                case FAILED -> notes.add(b.name + ": " + b.message);
+                case READY -> resultNotes(b, notes);
+                default -> { }
+            }
+        }
+        for (Container c : index == null ? List.<Container>of() : index.containers()) {
+            if (c.broken()) notes.add("unreadable jar skipped: " + c.label());
+        }
+        Integer release = javaRelease();
+        int jdk = Runtime.version().feature();
+        if (release != null && release > jdk) {
+            notes.add("the project compiles for Java " + release + ", but jnav runs on JDK " + jdk
+                    + ": JDK classes and methods added after Java " + jdk + " are missing. Ask the user to set JNAV_JAVA_HOME to a JDK "
+                    + release + " or newer");
+        }
+        if (release != null && release < jdk && !dev.jnav.index.JdkApi.get().available()) {
+            notes.add("jnav runs on a Java runtime without lib/ct.sym (a JRE?): JDK methods newer than Java " + release
+                    + " (the project's release) are NOT marked. Ask the user to set JNAV_JAVA_HOME to a full JDK");
+        }
+        return notes.isEmpty() ? null : "Note: results may be incomplete:\n- " + String.join("\n- ", notes);
+    }
+}

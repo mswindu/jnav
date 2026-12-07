@@ -1,0 +1,93 @@
+# CLAUDE.md
+
+jnav: MCP server and CLI that shows AI agents the real code of a Java project's jar dependencies and JDK classes,
+in the exact versions on the project's classpath. Java core (`core/`) + thin Node.js launcher (`npm/`), shipped as
+one npm package. User docs: `README.md` (English) and `README.ru.md` (Russian) — keep both in sync.
+
+## Commands
+
+Need JDK 21+ (25 recommended), Maven, Node.js 20+. Run from the repository root unless noted.
+
+```
+node tools/build.mjs                    # unit tests + shaded jar (npm/lib/jnav-core.jar) + dist/jnav-<ver>.tgz
+node tools/build.mjs --skip-tests       # same without tests
+cd core && mvn -q test                  # unit tests only
+cd core && mvn -q test -Dtest=QueryTest            # one class
+cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
+```
+
+After `build.mjs` (or `mvn package`) the launcher runs from the source tree: `node npm/bin/jnav.js <command>`.
+Manual checks against the fixture workspace (needs network on first run: Gradle wrapper, Maven Central):
+
+```
+export JNAV_HOME=$(mktemp -d)           # ALWAYS: keeps the real user cache and trusted.txt untouched
+node npm/bin/jnav.js trust testprojects/workspace
+node npm/bin/jnav.js status --project testprojects/workspace        # waits for Gradle/Maven resolution
+node npm/bin/jnav.js lookup "RestClient.Builder.baseUrl" --project testprojects/workspace
+node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.baseUrl" "TimeUnit"
+```
+
+`mcp-smoke.mjs` drives the server over stdio like an agent, fails on any non-JSON line on stdout, and prints the
+size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux, macOS and
+Windows with JDK 21 and 25.
+
+## Layout
+
+- `core/src/main/java/dev/jnav/`
+  - `Main` — CLI entry and command dispatch. `mcp/McpServer` — stdio JSON-RPC, tools only.
+  - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
+    "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes
+    (never indexed as dependencies; lookups redirect to the source file).
+  - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs`
+    (cache key = hash of build files), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
+    `MavenResolver` (`dependency:list` + sources, retry with `compile` for inter-module deps), `MavenTarget`
+    (Java release from POMs, parents included), `ClasspathCache` (jar lists shared across processes, file locks).
+  - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
+    `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
+  - `bytecode/ClassModel` — class structure from bytecode (ASM), rendered as Java.
+  - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `MemberExtractor`
+    (member ranges via JavaParser).
+  - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
+    `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
+  - `config/Trust`, `util/` (`Dirs`, `Log`, `Proc`, `Text`, `Hashing`).
+- `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
+  `mcp-config` and `java` itself (no JVM).
+- `tools/` — `build.mjs`, `mcp-smoke.mjs`. `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog,
+  toolchain 17, extra source set) and multi-module Maven with an uninstalled sibling module.
+
+## Rules that are easy to break
+
+- **stdout belongs to the protocol in `mcp` mode.** Never `System.out.print*` in core code. Diagnostics go to `Log`
+  (file in the cache dir); build tools run through `Proc` with output to a log file. The launcher turns JVM logging
+  to stderr for the same reason.
+- **Answers are plain text for a model, often a weak one.** Short, with an explicit next step; build hints with
+  `Style`, never hardcode `java_lookup(...)` or `jnav lookup ...`. Every answer passes through `Lookup.cap`
+  (hard limit 24k chars). Tool names, descriptions and schemas in `McpServer.toolsList` are product surface: keep
+  them small (smoke test prints the size) and do not rename tools or parameters.
+- **Negative answers must be trustworthy.** If any build is unresolved, stale or still resolving, the answer carries
+  `results may be incomplete`; without it "not found" means "not on the classpath". Preserve this when touching
+  `Workspace` or the ops.
+- **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
+  allowed by `Trust`. The Maven `compile` retry is the single documented exception (updates `target/`).
+- **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR` under `target/`; use
+  `@TempDir` for files.
+- **Cross-platform.** Windows matters: wrappers run as `.\gradlew.bat` (`cmd` may not search the
+  current dir), `.cmd` launchers, jar file locks (idle jars are closed), paths with
+  spaces. Cache dir rules exist twice — `util/Dirs.java` and `cacheDir()` in `npm/bin/jnav.js` — keep them equal.
+- **Timeouts.** MCP clients give up after ~60 s: `McpServer.FIRST_WAIT` (30 s) + `Decompiler.TIMEOUT_SECONDS` (20 s)
+  must stay below that.
+- **Baselines.** Core compiles with `--release 21`: no newer APIs. The launcher is CommonJS for Node 20 with no npm
+  dependencies. Decompiled output is Java only (Vineflower's Kotlin plugin is excluded in the shade config).
+
+## Conventions
+
+- English for code, comments, messages and commit subjects. Comments explain why, not what.
+- No frameworks: plain JDK + ASM, Vineflower, JavaParser, Gson. Adding a runtime dependency means adding it to
+  `THIRD-PARTY-NOTICES.md` with its license text (the shaded jar does not carry license files).
+- Operations are `final` classes with a static `run(...)` returning text. Tests are JUnit 5, package-private,
+  next to the code they test; prefer small synthetic inputs over the fixture workspace.
+- Version lives only in `core/pom.xml`; `npm/package.json` must match (`build.mjs` fails otherwise). The core reads
+  it from the filtered `jnav/version.properties`. Do not enable resource filtering for `gradle-init.gradle`.
+- `README.md`, `LICENSE`, `CHANGELOG.md`, `THIRD-PARTY-NOTICES.md` are edited at the root; `build.mjs` copies them
+  into `npm/` (those copies are git-ignored).
+- User-visible changes go to `CHANGELOG.md` under `Unreleased`. Release steps: `CONTRIBUTING.md`.

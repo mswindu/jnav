@@ -1,0 +1,99 @@
+# Contributing to jnav
+
+Thanks for your interest! Bug reports, ideas and pull requests are welcome.
+
+## Reporting a problem
+
+Open an [issue](https://github.com/mswindu/jnav/issues) with:
+
+- `jnav version` and `jnav java`;
+- your OS, build tool (Gradle/Maven and version) and agent/MCP client;
+- the output of `jnav status` in the project directory;
+- the query and the answer you got, and what you expected;
+- relevant lines from the log (its path is shown by `jnav status`).
+
+Remove internal names and code you cannot share.
+
+## Development setup
+
+You need JDK 21+ (25 recommended), Maven 3.9+ and Node.js 20+.
+
+```
+git clone https://github.com/mswindu/jnav.git
+cd jnav
+node tools/build.mjs
+```
+
+This runs the unit tests, builds the shaded core jar into `npm/lib/jnav-core.jar` and packs
+`dist/jnav-<version>.tgz`. Afterwards the launcher works straight from the source tree:
+
+```
+node npm/bin/jnav.js version
+```
+
+Unit tests only: `cd core && mvn test` (one class: `mvn test -Dtest=QueryTest`).
+
+### Manual and end-to-end checks
+
+`testprojects/workspace/` is a small workspace with a Gradle (Kotlin DSL, version catalog, toolchain, extra source
+set) and a multi-module Maven build. Point `JNAV_HOME` to a temporary directory so the checks do not touch your own
+cache and trusted directories:
+
+```
+export JNAV_HOME=$(mktemp -d)        # PowerShell: $env:JNAV_HOME = "$env:TEMP\jnav-dev"
+node npm/bin/jnav.js trust testprojects/workspace
+node npm/bin/jnav.js status --project testprojects/workspace
+node npm/bin/jnav.js lookup "RestClient.Builder.baseUrl" --project testprojects/workspace
+node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.baseUrl" "TimeUnit"
+```
+
+`mcp-smoke.mjs` talks to the MCP server over stdio as an agent would and fails if anything but JSON-RPC appears on
+stdout. CI runs the same steps on Linux, macOS and Windows.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
+| `npm/` | npm package: Node.js launcher `bin/jnav.js` and `package.json` |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test) |
+| `testprojects/` | fixture workspace for manual and CI checks |
+
+Packages of the core (`dev.jnav`):
+
+- `build/` — finding builds, cache keys from build files, running Gradle (init script) and Maven
+  (`maven-dependency-plugin`), jar lists shared between processes.
+- `workspace/` — builds of a workspace, background resolution, staleness, the project's own classes.
+- `index/` — names of all classes in jars and the JDK; JDK API per Java release from `ct.sym`.
+- `bytecode/` — class structure from bytecode (ASM) rendered as Java.
+- `source/` — sources from `sources.jar` / `src.zip`, decompilation (Vineflower), member ranges (JavaParser).
+- `ops/` — operations: `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`.
+- `mcp/` — MCP server over stdio (tools only).
+
+## Guidelines
+
+- **Keep stdout clean.** In MCP mode stdout carries only JSON-RPC: log through `dev.jnav.util.Log`, never
+  `System.out`.
+- **Answers are for models.** Plain text, short, with an explicit next step; respect the answer size cap. Changes to
+  tool names, descriptions or parameters change agent behaviour — discuss them in an issue first.
+- **Never write into the user's project.** Only into jnav's cache and config directories.
+- **Cross-platform.** Code paths for Windows, macOS and Linux; mind paths with spaces and Windows file locks.
+- **Java 21 baseline** for the core; Node.js 20, no npm dependencies for the launcher.
+- **New runtime dependency** → add it with its license text to `THIRD-PARTY-NOTICES.md`.
+- Add tests for behaviour changes; user-visible changes go to `CHANGELOG.md` under *Unreleased*.
+- English in code, comments and commit messages. Commit subjects in imperative mood ("Fix ...", "Add ...").
+
+## Releasing (maintainers)
+
+1. Set the version in `core/pom.xml` and `npm/package.json` (they must match; the build checks it).
+2. Move the *Unreleased* entries in `CHANGELOG.md` under the new version with the date.
+3. Commit, tag `vX.Y.Z`, push the tag.
+4. The `Release` workflow builds, publishes to npm with provenance and creates a GitHub release with the `.tgz`.
+
+The workflow uses npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (no token in the repository).
+For the very first release, publish once by hand (`npm publish ./dist/jnav-X.Y.Z.tgz`), then configure the trusted
+publisher for this repository and the `release.yml` workflow on npmjs.com.
+
+## License
+
+By contributing you agree that your contributions are licensed under the [MIT License](LICENSE).

@@ -1,0 +1,42 @@
+{
+  "name": "jnav",
+  "version": "0.1.0",
+  "description": "Show AI agents the real code of Java dependencies (jars) and JDK classes, in the exact versions a project uses. MCP server and CLI.",
+  "keywords": [
+    "java",
+    "jdk",
+    "maven",
+    "gradle",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "ai",
+    "agent",
+    "llm",
+    "decompiler",
+    "classpath"
+  ],
+  "homepage": "https://github.com/mswindu/jnav#readme",
+  "bugs": {
+    "url": "https://github.com/mswindu/jnav/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mswindu/jnav.git"
+  },
+  "license": "MIT",
+  "author": "mswindu",
+  "bin": {
+    "jnav": "bin/jnav.js"
+  },
+  "files": [
+    "bin/",
+    "lib/jnav-core.jar",
+    "README.md",
+    "CHANGELOG.md",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

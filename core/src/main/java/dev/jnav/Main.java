@@ -1,0 +1,211 @@
+package dev.jnav;
+
+import dev.jnav.build.BuildDiscovery;
+import dev.jnav.build.BuildRoot;
+import dev.jnav.config.Trust;
+import dev.jnav.index.ClassIndex;
+import dev.jnav.mcp.McpServer;
+import dev.jnav.ops.ExplainError;
+import dev.jnav.ops.Lookup;
+import dev.jnav.ops.SourceOp;
+import dev.jnav.ops.StatusOp;
+import dev.jnav.ops.Style;
+import dev.jnav.util.Dirs;
+import dev.jnav.util.Log;
+import dev.jnav.workspace.Workspace;
+
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Properties;
+import java.util.stream.Stream;
+
+public final class Main {
+    /** From the Maven project version (filtered {@code jnav/version.properties}). */
+    public static final String VERSION = readVersion();
+    private static final Duration CLI_WAIT = Duration.ofMinutes(25);
+    private static PrintStream out;
+
+    private Main() {}
+
+    public static void main(String[] argv) {
+        if (argv.length == 0) {
+            usage();
+            System.exit(2);
+        }
+        String cmd = argv[0];
+        List<String> args = new ArrayList<>(Arrays.asList(argv).subList(1, argv.length));
+        if (!cmd.equals("mcp")) out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+        int code = 0;
+        try {
+            switch (cmd) {
+                case "mcp" -> {
+                    McpServer.runStdio(projectDir(args));
+                    System.exit(0);
+                }
+                case "lookup" -> {
+                    Path dir = projectDir(args);
+                    boolean all = flag(args, "--all");
+                    if (args.isEmpty()) code = usageError("jnav lookup <class or member>");
+                    else {
+                        Workspace ws = new Workspace(dir, true);
+                        ClassIndex ix = ws.index(CLI_WAIT);
+                        out.println(Lookup.run(ix, ws, String.join(" ", args), all, Style.CLI));
+                    }
+                }
+                case "source" -> {
+                    Path dir = projectDir(args);
+                    String artifact = option(args, "--artifact");
+                    if (args.isEmpty()) code = usageError("jnav source <class or resource> [from_line] [to_line]");
+                    else {
+                        Integer from = args.size() > 1 ? parseInt(args.get(1)) : null;
+                        Integer to = args.size() > 2 ? parseInt(args.get(2)) : null;
+                        Workspace ws = new Workspace(dir, true);
+                        ClassIndex ix = ws.index(CLI_WAIT);
+                        out.println(SourceOp.run(ix, ws, args.get(0), from, to, artifact, Style.CLI));
+                    }
+                }
+                case "explain-error" -> {
+                    Path dir = projectDir(args);
+                    String text = args.isEmpty() || args.get(0).equals("-")
+                            ? new String(System.in.readAllBytes(), StandardCharsets.UTF_8)
+                            : Files.readString(Path.of(args.get(0)), StandardCharsets.UTF_8);
+                    Workspace ws = new Workspace(dir, true);
+                    ClassIndex ix = ws.index(CLI_WAIT);
+                    out.println(ExplainError.run(ix, ws, text, Style.CLI));
+                }
+                case "status" -> {
+                    Workspace ws = new Workspace(projectDir(args), true);
+                    ClassIndex ix = ws.index(CLI_WAIT);
+                    out.println(StatusOp.run(ws, ix));
+                }
+                case "trust" -> {
+                    Path dir = args.isEmpty() ? Path.of("") : Path.of(args.get(0));
+                    if (!Files.isDirectory(dir)) code = usageError("not a directory: " + dir.toAbsolutePath());
+                    else {
+                        Path t = Trust.add(dir);
+                        out.println("Trusted: " + t);
+                        out.println("jnav may now run Gradle/Maven (and so the build code) of projects in this directory.");
+                        out.println("It only reads dependency lists, except one case: in a Maven build whose modules depend on each other,");
+                        out.println("it runs 'mvn compile' (this updates target/ of the modules, like a normal build).");
+                        List<BuildRoot> builds = BuildDiscovery.discover(t);
+                        if (builds.isEmpty()) out.println("Note: no Gradle or Maven build found there.");
+                        for (BuildRoot b : builds) out.println("  " + b.label() + " build: " + b.dir());
+                    }
+                }
+                case "untrust" -> {
+                    if (args.isEmpty()) code = usageError("jnav untrust <dir>");
+                    else out.println(Trust.remove(Path.of(args.get(0))) ? "Removed." : "Was not in the list: " + Trust.list());
+                }
+                case "trusted" -> {
+                    List<Path> list = Trust.list();
+                    if (list.isEmpty()) out.println("No trusted directories. Add one with: jnav trust <dir>");
+                    for (Path p : list) out.println(p);
+                }
+                case "cache" -> {
+                    if (args.isEmpty() || !args.get(0).equals("clean")) code = usageError("jnav cache clean");
+                    else {
+                        for (String sub : List.of("classpath", "decompiled")) deleteTree(Dirs.cacheDir().resolve(sub));
+                        out.println("Cache cleaned: " + Dirs.cacheDir());
+                    }
+                }
+                case "version", "--version", "-v" -> out.println("jnav " + VERSION + " (Java " + Runtime.version() + ")");
+                case "help", "--help", "-h" -> usage();
+                default -> code = usageError("unknown command: " + cmd);
+            }
+        } catch (Throwable e) {
+            Log.error("command " + cmd + " failed", e);
+            System.err.println("jnav: " + e + " (details: " + Log.file() + ")");
+            code = 1;
+        }
+        if (out != null) out.flush();
+        System.exit(code);
+    }
+
+    private static String readVersion() {
+        try (InputStream in = Main.class.getResourceAsStream("/jnav/version.properties")) {
+            if (in != null) {
+                Properties p = new Properties();
+                p.load(in);
+                String v = p.getProperty("version");
+                if (v != null && !v.isBlank() && !v.startsWith("${")) return v.trim();
+            }
+        } catch (IOException ignored) {
+            // fall through
+        }
+        return "dev";
+    }
+
+    private static Path projectDir(List<String> args) {
+        String p = option(args, "--project");
+        if (p == null) p = option(args, "-p");
+        if (p == null) p = System.getenv("JNAV_PROJECT_DIR");
+        return Path.of(p == null || p.isBlank() ? "" : p).toAbsolutePath().normalize();
+    }
+
+    private static String option(List<String> args, String name) {
+        int i = args.indexOf(name);
+        if (i < 0 || i + 1 >= args.size()) return null;
+        String v = args.get(i + 1);
+        args.remove(i + 1);
+        args.remove(i);
+        return v;
+    }
+
+    private static boolean flag(List<String> args, String name) {
+        return args.remove(name);
+    }
+
+    private static Integer parseInt(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static int usageError(String msg) {
+        System.err.println("jnav: " + msg);
+        System.err.println("Run 'jnav help' for usage.");
+        return 2;
+    }
+
+    private static void deleteTree(Path dir) throws IOException {
+        if (!Files.exists(dir)) return;
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+        }
+    }
+
+    private static void usage() {
+        PrintStream o = out != null ? out : System.err;
+        o.println("""
+                jnav %s - navigate the code of Java dependencies (jars) and the JDK for AI agents
+
+                Usage:
+                  jnav mcp                                  MCP server on stdio (started by the agent)
+                  jnav lookup <class or member> [--all]     class outline or member code
+                  jnav source <class|resource> [from] [to] [--artifact <text>]
+                  jnav explain-error [file|-]               explain compile errors (reads stdin by default)
+                  jnav status                               builds, coverage, cache, JDK
+                  jnav trust [dir]                          allow running Gradle/Maven in dir (default: current)
+                  jnav untrust <dir> | jnav trusted         manage trusted directories
+                  jnav cache clean                          delete cached dependency lists and decompiled code
+                  jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
+                  jnav java                                 show which JDK runs jnav
+                  jnav version
+
+                Options: --project <dir> (default: current directory or JNAV_PROJECT_DIR)
+                """.formatted(VERSION));
+    }
+}
