@@ -21,6 +21,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         java: [21, 25]
+        exclude:
+          # macOS runners are scarce: a second macOS job often waits for a runner until it is cancelled.
+          # macOS-specific code (JDK discovery, paths) does not depend on the JDK version.
+          - os: macos-latest
+            java: 21
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

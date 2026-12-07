@@ -28,8 +28,9 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 ```
 
 `mcp-smoke.mjs` drives the server over stdio like an agent, fails on any non-JSON line on stdout, and prints the
-size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux, macOS and
-Windows with JDK 21 and 25.
+size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux and Windows
+with JDK 21 and 25, and on macOS with JDK 25. Run the unit tests on JDK 21 too when touching JDK handling: the
+local default JDK is usually newer and hides release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
 
 ## Layout
 
