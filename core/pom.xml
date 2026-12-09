@@ -6,7 +6,7 @@
 
   <groupId>dev.jnav</groupId>
   <artifactId>jnav-core</artifactId>
-  <version>0.1.1</version>
+  <version>0.2.0</version>
   <packaging>jar</packaging>
   <name>jnav core</name>
   <description>Navigate the code of Java dependencies (jars) and the JDK for AI agents: MCP server and CLI.</description>
