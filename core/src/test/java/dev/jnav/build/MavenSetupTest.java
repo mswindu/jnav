@@ -52,8 +52,9 @@ class MavenSetupTest {
     void mavenConfigArgumentsInBothLineForms() {
         Map<String, String> a = MavenSetup.parseArgs(List.of("-s", "conf/settings.xml", "-Dmaven.repo.local=/r", "-gs", "/g.xml"), dir);
         assertEquals(dir.resolve("conf/settings.xml").normalize().toString(), a.get("settings"));
-        assertEquals(Path.of("/r").toAbsolutePath().normalize().toString(), Path.of(a.get("repo")).toAbsolutePath().normalize().toString());
-        assertEquals(Path.of("/g.xml").toAbsolutePath().normalize().toString(), Path.of(a.get("globalSettings")).toAbsolutePath().normalize().toString());
+        // "/r" has no drive on Windows: like Maven, it is taken on the build directory's drive, not the JVM's.
+        assertEquals(dir.getRoot().resolve("r").toString(), a.get("repo"));
+        assertEquals(dir.getRoot().resolve("g.xml").toString(), a.get("globalSettings"));
         assertEquals(dir.resolve("s.xml").toString(), MavenSetup.parseArgs(List.of("--settings=s.xml"), dir).get("settings"));
     }
 
