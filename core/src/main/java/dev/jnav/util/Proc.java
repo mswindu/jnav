@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** Runs an external build tool with output going to a log file, never to our stdio. */
@@ -55,32 +56,89 @@ public final class Proc {
         return cmd;
     }
 
-    private static void requireOnPath(Path dir, String tool, String wrapper) throws IOException {
+    private static final java.util.regex.Pattern SECRET_PROPERTY =
+            java.util.regex.Pattern.compile("^(\"?-D[^=]*(?i:pass|secret|token|credential|auth|pwd|key)[^=]*=).+?(\"?)$");
+
+    /**
+     * A {@code -Dname=value} argument whose name looks like a secret, with the value hidden (for logs and
+     * reports); also when the argument is already wrapped in quotes for cmd.exe.
+     */
+    public static String masked(String arg) {
+        return SECRET_PROPERTY.matcher(arg).replaceFirst("$1***$2");
+    }
+
+    /**
+     * An argument for a command run through {@code cmd /c}, or null if it cannot be passed safely.
+     * Java quotes an argument only when it has spaces, so {@code & | < > ^ ( )} would be read by cmd
+     * (run another command, redirect into a file in the project, drop characters): such an argument is
+     * wrapped in quotes here, which cmd passes through unchanged. A {@code "} or {@code %} cannot be
+     * protected reliably ({@code %NAME%} is expanded even inside quotes).
+     */
+    public static String forCmd(String arg) {
+        if (arg.indexOf('"') >= 0 || arg.indexOf('%') >= 0) return null;
+        for (char c : new char[] {'&', '|', '<', '>', '^', '(', ')'}) {
+            if (arg.indexOf(c) >= 0) return "\"" + arg + "\"";
+        }
+        return arg;
+    }
+
+    /** JAVA_HOME is unset or invalid and there is no java on PATH. */
+    public static boolean needsJavaHome() {
+        String jh = System.getenv("JAVA_HOME");
+        if (jh != null && !jh.isBlank()) {
+            try {
+                if (Files.isDirectory(Path.of(jh.trim()))) return false;
+            } catch (RuntimeException ignored) {
+                // invalid path: treat as unset
+            }
+        }
+        return findOnPath(Dirs.isWindows() ? List.of("java.exe") : List.of("java")) == null;
+    }
+
+    /** First file with one of the names in a PATH directory, or null. */
+    public static Path findOnPath(List<String> names) {
         String path = System.getenv("PATH");
         if (path == null) path = System.getenv("Path");
-        List<String> names = Dirs.isWindows() ? List.of(tool + ".cmd", tool + ".bat", tool + ".exe") : List.of(tool);
-        if (path != null) {
-            for (String d : path.split(java.io.File.pathSeparator)) {
-                if (d.isBlank()) continue;
-                for (String n : names) {
-                    try {
-                        if (Files.isRegularFile(Path.of(d.trim(), n))) return;
-                    } catch (RuntimeException ignored) {
-                        // invalid PATH entry
-                    }
+        if (path == null) return null;
+        for (String d : path.split(java.io.File.pathSeparator)) {
+            if (d.isBlank()) continue;
+            for (String n : names) {
+                try {
+                    Path p = Path.of(d.trim(), n);
+                    if (Files.isRegularFile(p)) return p;
+                } catch (RuntimeException ignored) {
+                    // invalid PATH entry
                 }
             }
         }
+        return null;
+    }
+
+    private static void requireOnPath(Path dir, String tool, String wrapper) throws IOException {
+        List<String> names = Dirs.isWindows() ? List.of(tool + ".cmd", tool + ".bat", tool + ".exe") : List.of(tool);
+        if (findOnPath(names) != null) return;
         throw new IOException("no " + wrapper + " in " + dir + " and '" + tool + "' is not on PATH");
     }
 
     public static Result run(List<String> cmd, Path dir, Path logFile, Duration timeout) throws IOException {
+        return run(cmd, dir, logFile, timeout, Map.of());
+    }
+
+    /** Runs with extra environment variables for the child. */
+    public static Result run(List<String> cmd, Path dir, Path logFile, Duration timeout, Map<String, String> env) throws IOException {
         Files.createDirectories(logFile.getParent());
-        Log.info("run in " + dir + ": " + String.join(" ", cmd));
+        Log.info("run in " + dir + ": " + String.join(" ", cmd.stream().map(Proc::masked).toList())
+                + (env.isEmpty() ? "" : " with " + env.keySet()));
         ProcessBuilder pb = new ProcessBuilder(cmd)
                 .directory(dir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(logFile.toFile());
+        pb.environment().putAll(env);
+        if (!env.containsKey("JAVA_HOME") && needsJavaHome()) {
+            // An agent started from a GUI often has neither JAVA_HOME nor java on PATH, and then mvn/gradlew
+            // cannot start at all. The JDK jnav runs on is a working default for them.
+            pb.environment().put("JAVA_HOME", System.getProperty("java.home"));
+        }
         Process p = pb.start();
         // The child must never read our stdin: in MCP mode it carries the protocol.
         p.getOutputStream().close();

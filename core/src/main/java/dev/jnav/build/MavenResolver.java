@@ -1,87 +1,415 @@
 package dev.jnav.build;
 
+import dev.jnav.util.Dirs;
+import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
 import dev.jnav.util.Proc;
 import dev.jnav.util.Text;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Runs maven-dependency-plugin (list + sources) and parses the resolved file list. */
+/**
+ * Runs maven-dependency-plugin (list + sources) and parses the resolved file list.
+ *
+ * <p>Modules that depend on sibling modules of the same build cannot be resolved before the siblings are
+ * installed. Instead of building them, jnav reads the module graph with {@code dependency:tree} (it needs
+ * POMs only) and puts empty stand-ins for the sibling jars into a jnav-owned repository chained behind the
+ * local one ({@code maven.repo.local.tail}, Maven 3.9+); the siblings' POMs, and so their dependencies,
+ * come from the build itself. {@code mvn compile} is used only if the user allowed it.
+ */
 public final class MavenResolver {
-    static final String PLUGIN = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1";
+    static final String PLUGIN_GA = "org.apache.maven.plugins:maven-dependency-plugin";
+    static final String DEFAULT_PLUGIN_VERSION = "3.8.1";
+    /** Plugin "version" meaning: let Maven choose (the project's pluginManagement or Maven's default). */
+    static final String PROJECT_PLUGIN_VERSION = "";
     private static final Duration TIMEOUT = Duration.ofMinutes(20);
     private static final Set<String> SCOPES = Set.of("compile", "provided", "runtime", "test", "system", "import");
     private static final Pattern FAILED_PROJECT = Pattern.compile("Failed to execute goal(?: .*?)? on project ([^:\\s]+): (.*)");
+    private static final Pattern FOR_PROJECT = Pattern.compile("(?:for|on) project \\S+?:\\s");
+    /** An empty zip: what a stand-in jar of a sibling module contains. */
+    private static final byte[] EMPTY_ZIP = {'P', 'K', 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
     private MavenResolver() {}
 
     public static ResolvedBuild resolve(BuildRoot root, String key, Path workDir) throws IOException {
         Files.createDirectories(workDir);
+        MavenSetup setup = MavenSetup.detect(root.dir());
+        Runner run = new Runner(root.dir(), setup, workDir);
         List<String> notes = new ArrayList<>();
-        Attempt a = attempt(root, workDir, false);
-        if (a.failures.stream().anyMatch(f -> f.contains("Could not resolve dependencies"))) {
-            // Modules that depend on sibling modules of the same build cannot be resolved before the
-            // siblings are built. With the compile phase in the same run, Maven takes them from target/classes.
-            Log.info("maven: dependencies between modules, retrying with the compile phase in " + root.dir());
-            Attempt b = attempt(root, workDir, true);
-            if (b.res.artifacts().size() >= a.res.artifacts().size()) {
-                a = b;
-                notes.add("modules were compiled (mvn compile) to resolve dependencies between them; target/ was updated");
+        String hint = null;
+
+        Attempt a = run.list(List.of(), false, "maven.log");
+        // dependency:tree costs one more Maven run: only when the build has several modules and the error
+        // names one of them (a missing external artifact is not something stand-ins can fix).
+        if (a.result.output().contains("Could not resolve dependencies") && mentionsModule(a.result.output(), root.dir())) {
+            Tree tree = run.tree();
+            Set<String> siblings = tree == null ? Set.of() : tree.siblingDeps();
+            if (!siblings.isEmpty() && mentionsAny(a.result.output(), tree.siblingGa())) {
+                Path tail = workDir.resolve("reactor-stand-ins");
+                writeStandIns(tree, tail);
+                Log.info("maven: dependencies between modules, retrying with stand-ins for " + siblings + " in " + root.dir());
+                Attempt b = run.list(List.of("-Dmaven.repo.local.tail=" + tail), false, "maven-modules.log", tail);
+                if (b.res.artifacts().size() >= a.res.artifacts().size()) {
+                    a = b;
+                    if (!mentionsAny(b.result.output(), tree.siblingGa())) {
+                        notes.add("dependencies between modules were read from the modules' POMs (nothing was built)");
+                    }
+                }
+                if (mentionsAny(a.result.output(), tree.siblingGa())) {
+                    String siblingsHint = "modules depend on sibling modules that are not installed, and jnav could not read them "
+                            + "without building them (this needs Maven 3.9+): dependencies of those modules are missing. Ask the user "
+                            + "to use Maven 3.9+ (e.g. in .mvn/wrapper/maven-wrapper.properties) or to run `mvn install` once";
+                    if (setup.compileAllowed()) {
+                        Log.info("maven: retrying with the compile phase in " + root.dir());
+                        Attempt c = run.list(List.of(), true, "maven-compile.log");
+                        if (c.res.artifacts().size() >= a.res.artifacts().size()) {
+                            a = c;
+                            notes.add("modules were compiled (mvn compile) to resolve dependencies between them; target/ was updated");
+                        }
+                        if (mentionsAny(c.result.output(), tree.siblingGa())) {
+                            hint = siblingsHint + ". `mvn compile` was tried and failed: " + MavenErrors.summary(c.result.output(), 300);
+                        }
+                    } else {
+                        hint = siblingsHint + ", or to allow jnav to compile: jnav maven \"" + root.dir() + "\" --compile";
+                    }
+                }
             }
         }
+
         Resolution res = a.res;
         for (String f : a.failures) res.failure(f);
         String error = null;
         List<Artifact> artifacts = res.artifacts();
+        if (hint == null && (!a.result.ok() || !res.failures.isEmpty())) hint = MavenErrors.hint(a.result.output(), setup);
         if (!a.result.ok() && artifacts.isEmpty()) {
-            List<String> errors = a.result.output().lines().filter(l -> l.contains("[ERROR]")).limit(3).toList();
-            error = errors.isEmpty() ? "exit code " + a.result.exitCode() : Text.oneLine(String.join(" | ", errors), 400);
+            // With a hint the raw text is only evidence: keep it short so the hint stays visible.
+            String s = MavenErrors.summary(a.result.output(), hint != null ? 200 : 400);
+            error = run.notStartedNote() + (s.isEmpty() ? "exit code " + a.result.exitCode() : s);
         }
+        notes.add("ran " + run.launcherLabel() + ", maven-dependency-plugin " + run.pluginLabel());
         Integer release = null;
         try {
-            release = MavenTarget.of(root.dir());
+            release = MavenTarget.of(root.dir(), setup.localRepo().path());
         } catch (RuntimeException e) {
             Log.warn("cannot read the Java release of " + root.dir(), e);
         }
-        return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error, notes, release);
+        return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error, notes,
+                release, hint);
     }
 
     private record Attempt(Proc.Result result, Resolution res, List<String> failures) {}
 
-    private static Attempt attempt(BuildRoot root, Path workDir, boolean compile) throws IOException {
-        Path outFile = workDir.resolve("deps.txt");
-        Files.deleteIfExists(outFile);
-        List<String> cmd = Proc.toolCommand(root.dir(), "mvnw", "mvnw.cmd", "mvn");
-        cmd.addAll(List.of("-B", "-q", "-fae"));
-        if (compile) cmd.addAll(List.of("-DskipTests", "compile"));
-        cmd.addAll(List.of(
-                PLUGIN + ":list", PLUGIN + ":sources",
-                "-DoutputAbsoluteArtifactFilename=true",
-                "-DoutputFile=" + outFile,
-                "-DappendOutput=true",
-                "-DfailOnMissingClassifierArtifact=false"));
-        Proc.Result r = Proc.run(cmd, root.dir(), workDir.resolve(compile ? "maven-compile.log" : "maven.log"), TIMEOUT);
+    /** Starts Maven, falling back to the next Maven installation or plugin version when one cannot be used. */
+    static final class Runner {
+        private final Path dir;
+        private final MavenSetup setup;
+        private final Path work;
+        private final List<MavenSetup.Launcher> launchers;
+        private final List<String> versions;
+        private int launcher;
+        private int version;
+        private final List<String> notStarted = new ArrayList<>();
 
-        Resolution res = new Resolution();
-        if (Files.isRegularFile(outFile)) parse(Files.readAllLines(outFile, StandardCharsets.UTF_8), res);
-        List<String> failures = new ArrayList<>();
-        for (String line : Text.lines(r.output())) {
-            Matcher m = FAILED_PROJECT.matcher(line);
-            if (m.find()) failures.add("module " + m.group(1) + ": " + Text.oneLine(m.group(2), 300));
+        Runner(Path dir, MavenSetup setup, Path work) {
+            this.dir = dir;
+            this.setup = setup;
+            this.work = work;
+            this.launchers = setup.launchers();
+            this.versions = pluginVersions(setup, dir);
         }
-        if (r.timedOut()) failures.add("Maven timed out after " + TIMEOUT.toMinutes() + " min");
-        return new Attempt(r, res, failures);
+
+        Attempt list(List<String> extra, boolean compile, String log) throws IOException {
+            return list(extra, compile, log, null);
+        }
+
+        Attempt list(List<String> extra, boolean compile, String log, Path ignoreUnder) throws IOException {
+            Path outFile = work.resolve("deps.txt");
+            Proc.Result r = run(p -> {
+                List<String> goals = new ArrayList<>(extra);
+                if (compile) goals.addAll(List.of("-DskipTests", "compile"));
+                goals.addAll(List.of(p + "list", p + "sources",
+                        "-DoutputAbsoluteArtifactFilename=true",
+                        "-DoutputFile=" + outFile,
+                        "-DappendOutput=true"));
+                return goals;
+            }, outFile, log);
+            Resolution res = new Resolution();
+            res.ignoreUnder = ignoreUnder;
+            if (Files.isRegularFile(outFile)) parse(Files.readAllLines(outFile, StandardCharsets.UTF_8), res);
+            List<String> failures = new ArrayList<>();
+            for (String line : Text.lines(r.output())) {
+                Matcher m = FAILED_PROJECT.matcher(line);
+                if (m.find()) failures.add("module " + m.group(1) + ": " + Text.oneLine(m.group(2), 300));
+            }
+            if (r.timedOut()) failures.add("Maven timed out after " + TIMEOUT.toMinutes() + " min");
+            return new Attempt(r, res, failures);
+        }
+
+        /** The module graph from POMs only, or null if Maven could not produce it. */
+        Tree tree() throws IOException {
+            Path outFile = work.resolve("tree.txt");
+            run(p -> List.of(p + "tree", "-DoutputFile=" + outFile, "-DappendOutput=true"), outFile, "maven-tree.log");
+            if (!Files.isRegularFile(outFile)) return null;
+            return parseTree(Files.readAllLines(outFile, StandardCharsets.UTF_8));
+        }
+
+        private Proc.Result run(Function<String, List<String>> goals, Path outFile, String log) throws IOException {
+            if (launchers.isEmpty()) {
+                throw new IOException("Maven not found: no mvnw in " + dir + ", no mvn on PATH, no IntelliJ IDEA with bundled Maven."
+                        + " Ask the user to install Maven or to run: jnav maven \"" + dir + "\" --home <Maven directory>");
+            }
+            while (true) {
+                MavenSetup.Launcher l = launchers.get(launcher);
+                String v = versions.get(version);
+                Files.deleteIfExists(outFile);
+                List<String> cmd = setup.command(l);
+                cmd.addAll(List.of("-B", "-q", "-fae"));
+                List<String> mavenArgs = new ArrayList<>(setup.args());
+                mavenArgs.addAll(goals.apply(v.isEmpty() ? PLUGIN_GA + ":" : PLUGIN_GA + ":" + v + ":"));
+                for (String a : mavenArgs) {
+                    String safe = Dirs.isWindows() ? Proc.forCmd(a) : a;
+                    if (safe != null) cmd.add(safe);
+                    else Log.warn("maven: argument not passed (contains '\"' or '%', which cmd.exe cannot take safely): "
+                            + Proc.masked(a), null);
+                }
+                Proc.Result r;
+                try {
+                    r = Proc.run(cmd, dir, work.resolve(log), TIMEOUT, setup.environment(l));
+                } catch (IOException e) {
+                    // the process could not be created at all (no such file, permission denied)
+                    r = new Proc.Result(-1, false, String.valueOf(e.getMessage()));
+                }
+                if (MavenErrors.notStarted(r) && !Files.isRegularFile(outFile) && !l.explicit() && launcher + 1 < launchers.size()) {
+                    String why = MavenErrors.summary(r.output(), 200);
+                    Log.info("maven: " + l.label() + " did not start (" + why + "), trying the next one");
+                    notStarted.add(l.label() + ": " + (why.isEmpty() ? "exit code " + r.exitCode() : why));
+                    launcher++;
+                    continue;
+                }
+                if (MavenErrors.pluginUnavailable(r.output()) && version + 1 < versions.size()) {
+                    Log.info("maven: maven-dependency-plugin " + pluginLabel() + " cannot be used, trying the next version");
+                    version++;
+                    continue;
+                }
+                // Remember only a version that worked in a healthy run: one picked while the repository was down
+                // (e.g. an old copy in the local repository) would otherwise stay first after the network is back.
+                if (r.ok() || !MavenErrors.notStarted(r) && !MavenErrors.pluginUnavailable(r.output()) && !MavenErrors.network(r.output())) {
+                    rememberPluginVersion(dir, v);
+                }
+                return r;
+            }
+        }
+
+        String launcherLabel() {
+            return launchers.isEmpty() ? "no Maven" : launchers.get(launcher).label();
+        }
+
+        String pluginLabel() {
+            String v = versions.get(version);
+            return v.isEmpty() ? "(version chosen by the project/Maven)" : v;
+        }
+
+        /** Maven installations that could not start before the one used, for the error text. */
+        String notStartedNote() {
+            return notStarted.isEmpty() ? "" : "could not start " + String.join("; ", notStarted) + ". ";
+        }
     }
+
+    /**
+     * Plugin versions to try: the configured one, the one that worked last time for this build, jnav's
+     * default, the one the project or Maven chooses (in a closed network the corporate repository surely
+     * has the version the project builds with), the newest 3.x already in the local repository.
+     */
+    static List<String> pluginVersions(MavenSetup setup, Path dir) {
+        Set<String> out = new LinkedHashSet<>();
+        if (setup.pluginVersion() != null) {
+            out.add(setup.pluginVersion());
+            return List.copyOf(out);
+        }
+        String last = rememberedPluginVersion(dir);
+        if (last != null) out.add(last);
+        out.add(DEFAULT_PLUGIN_VERSION);
+        out.add(PROJECT_PLUGIN_VERSION);
+        String local = newestLocalPlugin(setup.localRepo().path());
+        if (local != null) out.add(local);
+        return List.copyOf(out);
+    }
+
+    private static Path rememberFile(Path dir) {
+        return ClasspathCache.dir().resolve("maven-plugin-" + Hashing.of(dir.toAbsolutePath().normalize().toString()) + ".txt");
+    }
+
+    private static String rememberedPluginVersion(Path dir) {
+        try {
+            Path f = rememberFile(dir);
+            if (!Files.isRegularFile(f)) return null;
+            String v = Files.readString(f, StandardCharsets.UTF_8).trim();
+            return v.equals("project") ? PROJECT_PLUGIN_VERSION : v.isEmpty() ? null : v;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static void rememberPluginVersion(Path dir, String v) {
+        try {
+            Path f = rememberFile(dir);
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, v.isEmpty() ? "project" : v, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.warn("cannot remember the plugin version for " + dir, e);
+        }
+    }
+
+    /** Newest maven-dependency-plugin 3.x+ whose jar is in the local repository, or null. */
+    static String newestLocalPlugin(Path localRepo) {
+        if (localRepo == null) return null;
+        Path base = localRepo.resolve("org/apache/maven/plugins/maven-dependency-plugin");
+        String best = null;
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(base, Files::isDirectory)) {
+            for (Path d : ds) {
+                String v = d.getFileName().toString();
+                if (!Files.isRegularFile(d.resolve("maven-dependency-plugin-" + v + ".jar"))) continue;
+                if (compareVersions(v, "3.0") < 0) continue;
+                if (best == null || compareVersions(v, best) > 0) best = v;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // no local copy
+        }
+        return best;
+    }
+
+    /** Numeric comparison of dotted versions; qualifiers after the numbers count as lower. */
+    static int compareVersions(String a, String b) {
+        String[] x = a.split("[.-]");
+        String[] y = b.split("[.-]");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            Integer p = i < x.length ? num(x[i]) : Integer.valueOf(0);
+            Integer q = i < y.length ? num(y[i]) : Integer.valueOf(0);
+            if (p == null || q == null) {
+                if (p == null && q == null) return 0;
+                return p == null ? -1 : 1;
+            }
+            if (!p.equals(q)) return Integer.compare(p, q);
+        }
+        return 0;
+    }
+
+    private static Integer num(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    // ---- module graph ------------------------------------------------------------------------------------
+
+    /** A dependency node of {@code dependency:tree}. */
+    record Node(String group, String artifact, String type, String classifier, String version) {
+        String gav() {
+            return group + ":" + artifact + ":" + version;
+        }
+    }
+
+    /** Modules of the build ({@code g:a:v}) and every dependency node of their trees. */
+    record Tree(Set<String> modules, List<Node> nodes) {
+        /** Dependencies on modules of the same build. */
+        Set<String> siblingDeps() {
+            Set<String> out = new LinkedHashSet<>();
+            for (Node n : nodes) if (modules.contains(n.gav())) out.add(n.gav());
+            return out;
+        }
+
+        /** {@code g:a:} of sibling dependencies, as Maven prints them in errors. */
+        Set<String> siblingGa() {
+            Set<String> out = new LinkedHashSet<>();
+            for (Node n : nodes) if (modules.contains(n.gav())) out.add(n.group + ":" + n.artifact + ":");
+            return out;
+        }
+    }
+
+    /** Parses the text output of {@code dependency:tree} (stable since plugin 3.0) for all modules. */
+    static Tree parseTree(List<String> lines) {
+        Set<String> modules = new LinkedHashSet<>();
+        List<Node> nodes = new ArrayList<>();
+        for (String raw : lines) {
+            if (raw.isBlank()) continue;
+            int i = 0;
+            while (i < raw.length() && "|+-\\ ".indexOf(raw.charAt(i)) >= 0) i++;
+            String coords = raw.substring(i).trim();
+            int sp = coords.indexOf(' ');
+            if (sp > 0) coords = coords.substring(0, sp); // " (optional)", " (version managed from ...)"
+            String[] p = coords.split(":");
+            if (i == 0) {
+                if (p.length >= 4) modules.add(p[0] + ":" + p[1] + ":" + p[p.length - 1]);
+                continue;
+            }
+            switch (p.length) {
+                case 4 -> nodes.add(new Node(p[0], p[1], p[2], null, p[3]));
+                case 5 -> nodes.add(new Node(p[0], p[1], p[2], null, p[3]));
+                case 6 -> nodes.add(new Node(p[0], p[1], p[2], p[3], p[4]));
+                default -> { }
+            }
+        }
+        return new Tree(modules, nodes);
+    }
+
+    /** Writes an empty jar (or war, ...) for every dependency on a sibling module into a tail repository. */
+    static void writeStandIns(Tree tree, Path repo) throws IOException {
+        for (Node n : tree.nodes()) {
+            if (!tree.modules().contains(n.gav()) || "pom".equals(n.type())) continue;
+            String ext = switch (n.type()) {
+                case "jar", "test-jar", "ejb", "ejb-client", "maven-plugin", "bundle", "java-source", "javadoc" -> "jar";
+                default -> n.type();
+            };
+            String classifier = n.classifier() != null ? n.classifier() : switch (n.type()) {
+                case "test-jar" -> "tests";
+                case "ejb-client" -> "client";
+                case "java-source" -> "sources";
+                case "javadoc" -> "javadoc";
+                default -> null;
+            };
+            Path d = repo.resolve(n.group().replace('.', '/')).resolve(n.artifact()).resolve(n.version());
+            Files.createDirectories(d);
+            Path f = d.resolve(n.artifact() + "-" + n.version() + (classifier == null ? "" : "-" + classifier) + "." + ext);
+            if (!Files.isRegularFile(f)) Files.write(f, EMPTY_ZIP);
+        }
+    }
+
+    /** The build has several modules and the error names one of them as a dependency ({@code :artifactId:}). */
+    static boolean mentionsModule(String output, Path root) {
+        Set<String> ids = MavenTarget.moduleArtifactIds(root);
+        if (ids.size() < 2) return false;
+        Set<String> patterns = new LinkedHashSet<>();
+        for (String id : ids) patterns.add(":" + id + ":");
+        return mentionsAny(output, patterns);
+    }
+
+    /** The output names one of the artifacts in an error, not counting "for/on project X:" prefixes. */
+    static boolean mentionsAny(String output, Set<String> gaPrefixes) {
+        if (gaPrefixes.isEmpty()) return false;
+        String o = FOR_PROJECT.matcher(output).replaceAll("");
+        for (String line : o.split("\\R")) {
+            if (!line.contains("[ERROR]") && !line.contains("dependency:") && !line.contains("artifact")) continue;
+            for (String ga : gaPrefixes) if (line.contains(ga)) return true;
+        }
+        return false;
+    }
+
+    // ---- list output -------------------------------------------------------------------------------------
 
     static void parse(List<String> lines, Resolution res) {
         boolean resolvedSection = true;
@@ -120,6 +448,13 @@ public final class MavenResolver {
         String coords = t[0] + ":" + t[1] + ":" + version;
         String path = String.join(":", Arrays.copyOfRange(t, pathAt, t.length)).trim();
         if (path.isEmpty()) return;
+        if (res.ignoreUnder != null) {
+            try {
+                if (Path.of(path).toAbsolutePath().normalize().startsWith(res.ignoreUnder.toAbsolutePath().normalize())) return;
+            } catch (RuntimeException ignored) {
+                // not a path: handled below
+            }
+        }
         if ("sources".equals(classifier)) res.sources(coords, path);
         else if (!"javadoc".equals(classifier)) {
             String scope = scopeAt >= 0 ? t[scopeAt] : "unknown scope";

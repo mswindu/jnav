@@ -30,7 +30,8 @@ jnav — MCP-сервер и CLI. Агент получает классы, ме
 - **JDK 21+** (рекомендуется 25) для запуска jnav. Версия не обязана совпадать с версией Java проекта.
   Лучше полная JDK: её `lib/ct.sym` нужен для сверки API JDK с версией проекта (в JRE его нет).
 - **Node.js 20+** (команда `jnav` — небольшая обёртка на Node.js).
-- **Gradle или Maven** проекта: wrapper (`gradlew`, `mvnw`) или команда в `PATH`.
+- **Gradle или Maven** проекта: wrapper (`gradlew`, `mvnw`), команда в `PATH` или (Maven) встроенный в IntelliJ IDEA.
+  Для многомодульных сборок рекомендуется Maven 3.9+ (см. [Maven](#maven)).
 
 Поддерживаются Windows, macOS и Linux.
 
@@ -107,6 +108,54 @@ jnav lookup "ObjectMapper.readValue(String, Class)"
 в проекте ждёт Gradle/Maven (минуты при пустом кэше); дальше список jar берётся из кэша и пересобирается только при
 изменении build-файлов.
 
+## Maven
+
+Обычно настраивать ничего не нужно: для каждой Maven-сборки jnav сам определяет, как вы её собираете, и показывает
+это в `jnav trust` и `jnav status`:
+
+- **settings.xml и локальный репозиторий** в таком порядке: параметры `jnav maven` (ниже), `.mvn/maven.config`
+  проекта (`-s`, `-Dmaven.repo.local=`), `MAVEN_ARGS`, настройки Maven проекта IntelliJ IDEA (`.idea/workspace.xml`:
+  *User settings file*, *Local repository*), затем умолчания Maven (`~/.m2/settings.xml` и `conf/settings.xml`
+  установки Maven).
+- **Сам Maven**: выбранный в IntelliJ IDEA свой Maven, `mvnw` проекта, `mvn` из `PATH`, Maven из установленной
+  IntelliJ IDEA. Если один не запускается (например, `mvnw` не может скачать Maven в закрытом контуре), берётся
+  следующий. Если нет ни `JAVA_HOME`, ни `java` в `PATH`, Maven запускается на JDK самого jnav.
+- **maven-dependency-plugin**: 3.8.1; если его нет в вашем репозитории — версия, которую использует проект, затем
+  самая новая из уже скачанных в локальный репозиторий.
+
+У каждой сборки workspace свои настройки, поэтому в одном workspace могут быть приложения с разными `settings.xml`.
+Если Maven падает (нет доступа к Maven Central, неизвестный хост, сертификат, 401/403), в ответе сказано, какой
+settings.xml использовался и какой командой это исправить. Задать явно для каталога и всех сборок внутри (более
+глубокий каталог переопределяет отдельные параметры):
+
+```
+jnav maven C:\work\my-workspace --settings C:\corp\settings.xml
+jnav maven C:\work\my-workspace\app2 --repo D:\m2 --arg -Pcorp
+jnav maven C:\work\my-workspace               # что использует каждая сборка и почему
+jnav maven C:\work\my-workspace --reset
+```
+
+Другие параметры: `--global-settings <файл>`, `--home <каталог Maven>`, `--plugin-version <v>`, `--no-args`,
+`--compile`. В `.mvn/maven.config` пишите `-s` и путь двумя строками: Maven 3.9+ читает каждую строку как один аргумент.
+
+**Переменные окружения в settings.xml** (`${env.NEXUS_PASSWORD}` и подобные) попадают в Maven:
+- из окружения, в котором запущен jnav. Агент, запущенный из GUI, не получает переменные из `~/.bashrc` и `~/.zshrc`;
+- из файлов, которые `mvn` выполняет сам перед стартом: `~/.mavenrc` на Linux/macOS (`export NAME=value`),
+  `%USERPROFILE%\mavenrc_pre.cmd` на Windows (`set NAME=value`; `mvn.cmd` не читает `~/.mavenrc`);
+- из настроек Maven Runner в IntelliJ IDEA (*Environment variables*). Также передаются опции `-D` из *VM options*
+  импорта (с ними IDEA сама разрешает зависимости) и сетевые/TLS-опции (прокси, truststore) из *VM options*
+  и *Properties* Runner'а;
+- из `jnav maven <dir> --env NAME=value` (`NAME=` снимает переменную, `--no-env` очищает все). Значения хранятся
+  открытым текстом, как и настройки самой IDEA в `.idea/workspace.xml`: пароли лучше задавать через системное
+  окружение или rc-файлы.
+
+`jnav status` показывает имена переменных, но никогда не значения, и отмечает `${env.X}`, которую не задаёт ни один
+из этих источников. Это же сказано в пометке о неудачном разрешении зависимостей.
+
+**Модули, зависящие друг от друга**, не нужно собирать или устанавливать: jnav читает их из POM модулей (Maven 3.9+).
+Со старым Maven их зависимости не попадают в список, и ответ об этом говорит; тогда `jnav maven <dir> --compile`
+разрешает jnav запускать `mvn compile` (обновляет `target/`).
+
 ## Инструменты MCP
 
 | Инструмент | Что делает |
@@ -128,6 +177,7 @@ jnav source <класс|ресурс> [from] [to] [--artifact <текст>]
 jnav explain-error [файл|-]                            разбор ошибок компиляции (по умолчанию stdin)
 jnav status                                            сборки, покрытие, кэш, JDK
 jnav trust [dir] | jnav untrust <dir> | jnav trusted   доверенные каталоги
+jnav maven [dir] [параметры]                           как запускается Maven для сборок в dir (см. Maven)
 jnav cache clean                                       очистить кэш списков jar и декомпиляции
 jnav mcp-config [--project <dir>]                      запись MCP-сервера для настроек агента
 jnav java | jnav version
@@ -154,8 +204,9 @@ jnav java | jnav version
 
 - В каталог проекта jnav сам ничего не пишет. Gradle и Maven при запуске создают свои обычные служебные каталоги
   (`.gradle/`, `build/` у `buildSrc`).
-- Многомодульный Maven, где модули зависят друг от друга, не разрешается без сборки этих модулей: jnav повторяет запуск
-  с фазой `compile` (обновляется `target/`). Это видно в `jnav status`.
+- jnav ничего не собирает: модули Maven, зависящие друг от друга, читаются из их POM. `mvn compile` (обновляет
+  `target/`) запускается, только если вы это разрешили через `jnav maven <dir> --compile` (нужно для Maven старше 3.9).
+- Maven 4 сам создаёт каталоги `target/` (`project-local-repo`), даже когда только читает зависимости.
 - Если в Gradle настроен toolchain, а такого JDK на машине нет, зависимости разрешаются по версии языка из toolchain
   без самого JDK (пометка в `jnav status`).
 - После правки build-файла следующий вызов ждёт нового списка зависимостей (до 30 с), а не отвечает по старому.
@@ -170,6 +221,7 @@ jnav java | jnav version
 |---|---|---|---|
 | Кэш (списки jar, декомпиляция, лог) | `%LOCALAPPDATA%\jnav\cache` | `~/Library/Caches/jnav` | `$XDG_CACHE_HOME/jnav` (`~/.cache/jnav`) |
 | Доверенные каталоги | `%APPDATA%\jnav\trusted.txt` | `~/Library/Application Support/jnav/trusted.txt` | `$XDG_CONFIG_HOME/jnav/trusted.txt` (`~/.config/jnav`) |
+| Параметры Maven (`jnav maven`) | `%APPDATA%\jnav\maven.json` | `~/Library/Application Support/jnav/maven.json` | `$XDG_CONFIG_HOME/jnav/maven.json` |
 
 | Переменная | Что делает |
 |---|---|

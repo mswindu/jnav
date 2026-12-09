@@ -13,6 +13,8 @@ final class Resolution {
     private final Map<String, Artifact> byJar = new LinkedHashMap<>();
     private final Map<String, String> sources = new LinkedHashMap<>();
     final List<String> failures = new ArrayList<>();
+    /** Files below this directory are jnav's own stand-ins, not dependencies. */
+    Path ignoreUnder;
     /** Lowest Java release the build's modules compile for, or null if unknown. */
     Integer javaRelease;
 

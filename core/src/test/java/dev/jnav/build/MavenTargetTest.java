@@ -28,16 +28,16 @@ class MavenTargetTest {
         pom(root.resolve("b"), "<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>b</artifactId>"
                 + "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
                 + "<configuration><release>17</release></configuration></plugin></plugins></build>");
-        assertEquals(17, MavenTarget.of(root)); // the lowest module wins
+        assertEquals(17, MavenTarget.of(root, root.resolve("repo"))); // the lowest module wins
     }
 
     @Test
     void legacyTargetAndUnknown() throws IOException {
         pom(root, "<artifactId>x</artifactId><properties><maven.compiler.target>1.8</maven.compiler.target></properties>");
-        assertEquals(8, MavenTarget.of(root));
+        assertEquals(8, MavenTarget.of(root, root.resolve("repo")));
         Path other = root.resolve("none");
         pom(other, "<artifactId>y</artifactId>");
-        assertNull(MavenTarget.of(other));
+        assertNull(MavenTarget.of(other, root.resolve("repo")));
     }
 
     @Test

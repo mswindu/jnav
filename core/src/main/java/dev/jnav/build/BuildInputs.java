@@ -16,11 +16,11 @@ import java.util.Set;
 /**
  * Cache key of a build's dependency list: hash of every file that can change the list.
  * Gradle: build scripts, properties, version catalogs, lock files, wrapper, buildSrc/build-logic.
- * Maven: all pom.xml, .mvn/, user settings.xml.
+ * Maven: all pom.xml, .mvn/, and the Maven setup (settings files, local repository, arguments; see {@link MavenSetup}).
  */
 public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
-    static final String RESOLVER_VERSION = "r2";
+    static final String RESOLVER_VERSION = "r3";
     private static final Set<String> SKIP = Set.of(".git", ".gradle", ".idea", "node_modules", "build", "target", "out");
 
     private BuildInputs() {}
@@ -39,9 +39,19 @@ public final class BuildInputs {
                 h.add("<unreadable>");
             }
         }
-        Path userFile = root.kind() == BuildRoot.Kind.MAVEN
-                ? Dirs.home().resolve(".m2").resolve("settings.xml")
-                : Dirs.home().resolve(".gradle").resolve("gradle.properties");
+        if (root.kind() == BuildRoot.Kind.MAVEN) {
+            try {
+                h.add(MavenSetup.detect(root.dir()).fingerprint());
+            } catch (RuntimeException e) {
+                // Never let an odd setting break every request: fall back to the raw inputs.
+                dev.jnav.util.Log.warn("cannot read the Maven setup of " + root.dir(), e);
+                h.add("setup-error");
+                String env = System.getenv("MAVEN_ARGS");
+                h.add(env == null ? "" : env);
+            }
+            return h.hex();
+        }
+        Path userFile = Dirs.home().resolve(".gradle").resolve("gradle.properties");
         try {
             h.add(Files.isRegularFile(userFile) ? Files.readAllBytes(userFile) : new byte[0]);
         } catch (IOException e) {

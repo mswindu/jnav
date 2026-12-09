@@ -177,7 +177,7 @@ public final class Workspace {
             if (res.usable()) {
                 ready(b, res, false, null);
             } else {
-                String reason = b.root.label() + " failed: " + res.error();
+                String reason = b.root.label() + " failed: " + res.error() + (res.hint() != null ? ". " + res.hint() : "");
                 ResolvedBuild last = ClasspathCache.loadLast(b.root);
                 if (last != null) {
                     ready(b, last, true, reason);
@@ -335,6 +335,7 @@ public final class Workspace {
                     + b.result.failures().get(0) + ". If a repository was unavailable, this is retried automatically "
                     + "after " + ClasspathCache.PARTIAL_TTL_MS / 60_000 + " min; `jnav cache clean` retries at once");
         }
+        if (!b.stale && b.result != null && b.result.hint() != null) notes.add(b.name + ": " + b.result.hint());
     }
 
     /** Human-readable reasons why search results may be incomplete, or null if coverage is complete. */

@@ -45,6 +45,10 @@ public final class StatusOp {
                 }
             }
             if (b.message != null && !b.message.equals("not trusted")) sb.append("    ").append(b.message).append('\n');
+            if (b.result != null && b.result.hint() != null && !b.stale) sb.append("    hint: ").append(b.result.hint()).append('\n');
+            if (b.root.kind() == dev.jnav.build.BuildRoot.Kind.MAVEN) {
+                for (String line : dev.jnav.build.MavenSetup.detect(b.root.dir()).describe()) sb.append("    ").append(line).append('\n');
+            }
             if (b.status == Workspace.Status.UNTRUSTED) {
                 sb.append("    not trusted: run `jnav trust \"").append(b.root.dir()).append("\"` to allow running ").append(b.root.label()).append('\n');
             }

@@ -99,7 +99,13 @@
             <!-- tests never touch the user's real cache or trusted directories -->
             <JNAV_HOME>${project.build.directory}/jnav-home</JNAV_HOME>
             <JNAV_CACHE_DIR>${project.build.directory}/jnav-home/cache</JNAV_CACHE_DIR>
+            <!-- nor the developer's Maven setup: ~/.mavenrc, %USERPROFILE%\mavenrc_pre.cmd, MAVEN_ARGS -->
+            <USERPROFILE>${project.build.directory}/test-home</USERPROFILE>
+            <MAVEN_ARGS></MAVEN_ARGS>
           </environmentVariables>
+          <systemPropertyVariables>
+            <user.home>${project.build.directory}/test-home</user.home>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <plugin>

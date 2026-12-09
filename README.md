@@ -58,7 +58,8 @@ $ jnav explain-error build.log
 - **JDK 21 or newer** (25 recommended) to run jnav. It does not have to match the project's Java version.
   A full JDK is preferred: its `lib/ct.sym` is used to check JDK API against the project's release (a JRE lacks it).
 - **Node.js 20+** (the `jnav` command is a small Node.js launcher).
-- **Gradle or Maven** for your projects: a wrapper (`gradlew`, `mvnw`) or the command on `PATH`.
+- **Gradle or Maven** for your projects: a wrapper (`gradlew`, `mvnw`), the command on `PATH`, or (Maven) the one
+  bundled with IntelliJ IDEA. Maven 3.9+ is recommended for multi-module builds (see [Maven](#maven)).
 
 Windows, macOS and Linux are supported.
 
@@ -132,6 +133,54 @@ jnav lookup "ObjectMapper.readValue(String, Class)"
 project waits for Gradle/Maven (minutes with a cold cache); after that the jar list comes from the cache and is
 re-resolved only when build files change.
 
+## Maven
+
+Nothing to configure in the usual case: for every Maven build jnav detects how you build it and shows it in
+`jnav trust` and `jnav status`:
+
+- **settings.xml and local repository**, in this order: `jnav maven` options (below), the project's
+  `.mvn/maven.config` (`-s`, `-Dmaven.repo.local=`), `MAVEN_ARGS`, the IntelliJ IDEA project's Maven settings
+  (`.idea/workspace.xml`: *User settings file*, *Local repository*), then Maven's defaults (`~/.m2/settings.xml` and
+  the installation's `conf/settings.xml`).
+- **Maven itself**: a custom Maven chosen in IntelliJ IDEA, the project's `mvnw`, `mvn` on `PATH`, the Maven bundled
+  with an installed IntelliJ IDEA. If one cannot start (for example `mvnw` cannot download Maven in a closed network),
+  the next is used. Without `JAVA_HOME` and `java` on `PATH`, Maven runs on jnav's JDK.
+- **maven-dependency-plugin**: 3.8.1; if your repository does not have it, the version your project uses, then the
+  newest one already in the local repository.
+
+Each build of a workspace gets its own settings, so a workspace may hold applications built with different
+`settings.xml` files. When Maven fails (no access to Maven Central, unknown host, certificate, 401/403), the answer
+says which settings.xml was used and the command to fix it. To set things explicitly for a directory and every build
+below it (deeper directories override single options):
+
+```
+jnav maven ~/work/my-workspace --settings ~/corp/settings.xml
+jnav maven ~/work/my-workspace/app2 --repo D:/m2 --arg -Pcorp
+jnav maven ~/work/my-workspace               # show what each build uses and why
+jnav maven ~/work/my-workspace --reset
+```
+
+Other options: `--global-settings <file>`, `--home <Maven directory>`, `--plugin-version <v>`, `--no-args`,
+`--compile`. In `.mvn/maven.config` put `-s` and the path on two lines: Maven 3.9+ reads each line as one argument.
+
+**Environment variables in settings.xml** (`${env.NEXUS_PASSWORD}` and the like) reach Maven from:
+- the environment jnav was started with. An agent started from the GUI does not get variables from `~/.bashrc` or
+  `~/.zshrc`;
+- the files `mvn` itself runs first: `~/.mavenrc` on Linux/macOS (`export NAME=value`),
+  `%USERPROFILE%\mavenrc_pre.cmd` on Windows (`set NAME=value`; `mvn.cmd` does not read `~/.mavenrc`);
+- IntelliJ IDEA's Maven Runner settings (*Environment variables*). Also passed: the `-D` options of the importer's
+  *VM options* (IDEA resolves dependencies with them) and the network/TLS ones (proxy, truststore) of the Runner's
+  *VM options* and *Properties*;
+- `jnav maven <dir> --env NAME=value` (`NAME=` unsets, `--no-env` clears). Stored in plain text, like IDEA's own
+  settings in `.idea/workspace.xml`: for passwords prefer the system environment or the rc files.
+
+`jnav status` lists the variable names, never their values, and flags a `${env.X}` that none of these sets. The note
+on a failed resolution names it too.
+
+**Modules that depend on each other** do not need to be built or installed: jnav reads them from the modules' POMs
+(Maven 3.9+). With an older Maven their dependencies are missing and the answer says so; `jnav maven <dir> --compile`
+then allows jnav to run `mvn compile` (it updates `target/`).
+
 ## MCP tools
 
 | Tool | What it does |
@@ -152,6 +201,7 @@ jnav source <class|resource> [from] [to] [--artifact <text>]
 jnav explain-error [file|-]                           explain compile errors (stdin by default)
 jnav status                                           builds, coverage, cache, JDK
 jnav trust [dir] | jnav untrust <dir> | jnav trusted  manage trusted directories
+jnav maven [dir] [options]                            how Maven runs for the builds in dir (see Maven)
 jnav cache clean                                      delete cached dependency lists and decompiled code
 jnav mcp-config [--project <dir>]                     print the MCP server entry
 jnav java | jnav version
@@ -177,8 +227,9 @@ jnav java | jnav version
 
 - jnav writes nothing into project directories itself. Gradle and Maven create their usual service directories when
   run (`.gradle/`, `build/` of `buildSrc`).
-- Multi-module Maven builds whose modules depend on each other cannot be resolved without building those modules;
-  in that case jnav reruns Maven with the `compile` phase, which updates `target/`. `jnav status` reports it.
+- jnav builds nothing: Maven modules that depend on each other are read from their POMs. Only if you allow it with
+  `jnav maven <dir> --compile` (needed for Maven older than 3.9) does it run `mvn compile`, which updates `target/`.
+- Maven 4 itself creates `target/` directories (`project-local-repo`) even when it only reads dependencies.
 - If a Gradle toolchain JDK is not installed, dependencies are resolved for the toolchain's language version without
   that JDK (noted in `jnav status`).
 - After a build file changes, the next call waits (up to 30 s) for the new dependency list instead of answering from
@@ -193,6 +244,7 @@ See [SECURITY.md](https://github.com/mswindu/jnav/blob/main/SECURITY.md) for the
 |---|---|---|---|
 | Cache (jar lists, decompiled code, log) | `%LOCALAPPDATA%\jnav\cache` | `~/Library/Caches/jnav` | `$XDG_CACHE_HOME/jnav` (`~/.cache/jnav`) |
 | Trusted directories | `%APPDATA%\jnav\trusted.txt` | `~/Library/Application Support/jnav/trusted.txt` | `$XDG_CONFIG_HOME/jnav/trusted.txt` (`~/.config/jnav`) |
+| Maven options (`jnav maven`) | `%APPDATA%\jnav\maven.json` | `~/Library/Application Support/jnav/maven.json` | `$XDG_CONFIG_HOME/jnav/maven.json` |
 
 | Variable | Effect |
 |---|---|

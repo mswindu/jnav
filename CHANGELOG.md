@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Maven setup is detected per build without configuration: settings.xml and local repository from
+  `.mvn/maven.config`, `MAVEN_ARGS` or the IntelliJ IDEA project's Maven settings; Maven from IntelliJ IDEA (custom
+  or bundled) when there is no `mvnw` and no `mvn` on `PATH`. `jnav trust` and `jnav status` show what is used and why.
+- `jnav maven [dir]` shows the Maven setup of each build and overrides it for a directory and the builds below it:
+  `--settings`, `--global-settings`, `--repo`, `--home`, `--arg`, `--plugin-version`, `--compile`, `--reset`.
+- Environment variables for Maven from IntelliJ IDEA's Maven Runner settings and from
+  `jnav maven <dir> --env NAME=value`; `-D` options of IDEA's importer, and network/TLS ones (proxy, truststore) of
+  its Runner. A `${env.X}` used
+  in settings.xml that nothing sets (environment, `~/.mavenrc` / `mavenrc_pre.cmd`, IDEA, jnav) is flagged in
+  `jnav status` and named in the failure note. Variable values are never shown; secret-looking `-D` values are
+  masked in the log.
+- Maven failures explain themselves: no access to Maven Central (mirror not configured), unknown host, untrusted
+  certificate, 401/403, missing parent POM or settings file; the note names the settings.xml used and the fix.
+
+### Changed
+
+- Maven modules that depend on each other are resolved from the modules' POMs (Maven 3.9+) instead of running
+  `mvn compile`: nothing is built and `target/` is not touched. `mvn compile` runs only if allowed with
+  `jnav maven <dir> --compile`, and only when a sibling module is really what is missing.
+- maven-dependency-plugin falls back to the version the project uses, then to the newest one in the local
+  repository, when 3.8.1 is not available; the version that worked is remembered.
+- If `mvnw` cannot start (e.g. it cannot download Maven), jnav uses the next available Maven. Maven and Gradle get
+  jnav's JDK as `JAVA_HOME` when neither `JAVA_HOME` nor `java` on `PATH` is available.
+- The cache key of a Maven build includes the settings files, local repository, arguments, rc files and
+  environment variables in use.
+
 ## [0.1.1] - 2026-12-07
 
 ### Added

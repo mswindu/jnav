@@ -53,7 +53,7 @@ public final class GradleResolver {
             else res.failure("Gradle finished with errors: " + reason);
         }
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), res.artifacts(), res.failures, error, notes,
-                res.javaRelease);
+                res.javaRelease, null);
     }
 
     private static Attempt attempt(BuildRoot root, Path init, Path workDir, Integer jvm) throws IOException {

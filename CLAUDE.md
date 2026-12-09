@@ -41,8 +41,12 @@ local default JDK is usually newer and hides release-specific gaps (e.g. JDK 21'
     (never indexed as dependencies; lookups redirect to the source file).
   - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs`
     (cache key = hash of build files), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
-    `MavenResolver` (`dependency:list` + sources, retry with `compile` for inter-module deps), `MavenTarget`
-    (Java release from POMs, parents included), `ClasspathCache` (jar lists shared across processes, file locks).
+    `MavenResolver` (`dependency:list` + sources; sibling modules get empty stand-in jars from `dependency:tree`
+    passed via `maven.repo.local.tail`; `compile` only if allowed; launcher and plugin-version fallbacks),
+    `MavenSetup` (settings, repo, Maven home, args and env per build: jnav config > `.mvn/maven.config` >
+    `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files via `MavenRc`),
+    `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included), `ClasspathCache`
+    (jar lists shared across processes, file locks).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
   - `bytecode/ClassModel` — class structure from bytecode (ASM), rendered as Java.
@@ -50,7 +54,8 @@ local default JDK is usually newer and hides release-specific gaps (e.g. JDK 21'
     (member ranges via JavaParser).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
     `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
-  - `config/Trust`, `util/` (`Dirs`, `Log`, `Proc`, `Text`, `Hashing`).
+  - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
+    `Text`, `Hashing`).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
   `mcp-config` and `java` itself (no JVM). Its `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md`;
   both READMEs quote it verbatim and `build.mjs` fails if they drift apart.
@@ -70,9 +75,13 @@ local default JDK is usually newer and hides release-specific gaps (e.g. JDK 21'
   `results may be incomplete`; without it "not found" means "not on the classpath". Preserve this when touching
   `Workspace` or the ops.
 - **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
-  allowed by `Trust`. The Maven `compile` retry is the single documented exception (updates `target/`).
-- **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR` under `target/`; use
-  `@TempDir` for files.
+  allowed by `Trust`. The Maven `compile` retry is the single documented exception (updates `target/`), and it runs
+  only when the user allowed it with `jnav maven <dir> --compile`. Never log env values or secret `-D` values
+  (`Proc.masked`).
+- **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR`, `user.home` and
+  `USERPROFILE` under `target/` and clears `MAVEN_ARGS` (no developer `~/.mavenrc`/`settings.xml` leaks in); use
+  `@TempDir` for files. Maven setup can still be found on the machine (`mvn` on PATH, IntelliJ installs): pass
+  explicit values (e.g. global settings) when a test depends on them.
 - **Cross-platform.** Windows matters: wrappers run as `.\gradlew.bat` (`cmd` may not search the
   current dir), `.cmd` launchers, jar file locks (idle jars are closed), paths with
   spaces. Cache dir rules exist twice — `util/Dirs.java` and `cacheDir()` in `npm/bin/jnav.js` — keep them equal.

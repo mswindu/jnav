@@ -2,6 +2,8 @@ package dev.jnav;
 
 import dev.jnav.build.BuildDiscovery;
 import dev.jnav.build.BuildRoot;
+import dev.jnav.build.MavenSetup;
+import dev.jnav.config.MavenConfig;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.mcp.McpServer;
@@ -96,11 +98,25 @@ public final class Main {
                         Path t = Trust.add(dir);
                         out.println("Trusted: " + t);
                         out.println("jnav may now run Gradle/Maven (and so the build code) of projects in this directory.");
-                        out.println("It only reads dependency lists, except one case: in a Maven build whose modules depend on each other,");
-                        out.println("it runs 'mvn compile' (this updates target/ of the modules, like a normal build).");
+                        out.println("It only reads dependency lists; it builds nothing unless you allow it (jnav maven <dir> --compile).");
                         List<BuildRoot> builds = BuildDiscovery.discover(t);
                         if (builds.isEmpty()) out.println("Note: no Gradle or Maven build found there.");
-                        for (BuildRoot b : builds) out.println("  " + b.label() + " build: " + b.dir());
+                        for (BuildRoot b : builds) {
+                            out.println("  " + b.label() + " build: " + b.dir());
+                            if (b.kind() == BuildRoot.Kind.MAVEN) {
+                                for (String line : MavenSetup.detect(b.dir()).describe()) out.println("    " + line);
+                            }
+                        }
+                        if (builds.stream().anyMatch(b -> b.kind() == BuildRoot.Kind.MAVEN)) {
+                            out.println("Detected automatically; to change: jnav maven <dir> --settings <file> (see jnav help).");
+                        }
+                    }
+                }
+                case "maven" -> {
+                    try {
+                        code = maven(args);
+                    } catch (java.nio.file.InvalidPathException e) {
+                        code = usageError("invalid path: " + e.getInput());
                     }
                 }
                 case "untrust" -> {
@@ -130,6 +146,91 @@ public final class Main {
         }
         if (out != null) out.flush();
         System.exit(code);
+    }
+
+    /** {@code jnav maven [dir] [options]}: shows or changes how jnav runs Maven for the builds in dir. */
+    private static int maven(List<String> args) throws IOException {
+        boolean reset = flag(args, "--reset");
+        String settings = option(args, "--settings");
+        String global = option(args, "--global-settings");
+        String repo = option(args, "--repo");
+        String home = option(args, "--home");
+        String plugin = option(args, "--plugin-version");
+        List<String> extra = new ArrayList<>();
+        for (String a; (a = option(args, "--arg")) != null; ) extra.add(a);
+        boolean clearArgs = flag(args, "--no-args");
+        java.util.Map<String, String> env = new java.util.TreeMap<>();
+        for (String a; (a = option(args, "--env")) != null; ) {
+            int eq = a.indexOf('=');
+            if (eq <= 0 || !a.substring(0, eq).matches("[A-Za-z_][A-Za-z0-9_.\\-]*")) {
+                return usageError("--env takes NAME=value (an empty value removes NAME): " + a);
+            }
+            env.put(a.substring(0, eq), a.substring(eq + 1));
+        }
+        boolean clearEnv = flag(args, "--no-env");
+        if (clearEnv && !env.isEmpty()) return usageError("--env and --no-env together: clear first, then set");
+        Boolean compile = flag(args, "--compile") ? Boolean.TRUE : flag(args, "--no-compile") ? Boolean.FALSE : null;
+        if (args.size() > 1 || args.stream().anyMatch(s -> s.startsWith("--"))) {
+            return usageError("jnav maven [dir] [--settings <file>] [--global-settings <file>] [--repo <dir>] [--home <maven dir>]"
+                    + " [--plugin-version <v>] [--arg <maven argument>]... [--no-args] [--env NAME=value]... [--no-env]"
+                    + " [--compile|--no-compile] [--reset]");
+        }
+        Path dir = (args.isEmpty() ? Path.of("") : Path.of(args.get(0))).toAbsolutePath().normalize();
+        if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir);
+        if (settings != null && !Files.isRegularFile(Path.of(settings))) return usageError("no such file: " + Path.of(settings).toAbsolutePath());
+        if (global != null && !Files.isRegularFile(Path.of(global))) return usageError("no such file: " + Path.of(global).toAbsolutePath());
+        if (home != null && !Files.isRegularFile(Path.of(home, "bin", Dirs.isWindows() ? "mvn.cmd" : "mvn"))) {
+            return usageError("not a Maven installation (no bin/" + (Dirs.isWindows() ? "mvn.cmd" : "mvn") + "): " + Path.of(home).toAbsolutePath());
+        }
+        if (Dirs.isWindows()) {
+            // Maven runs through cmd.exe, which would expand %NAME% inside arguments.
+            for (String s : concat(extra, settings, global, repo, home)) {
+                if (s.contains("%") || s.contains("\"")) {
+                    return usageError("'%' and '\"' are not supported in Maven arguments and paths on Windows: " + s);
+                }
+            }
+        }
+        if (reset) out.println(MavenConfig.reset(dir) ? "Removed the jnav Maven options for " + Trust.canonical(dir) : "No jnav Maven options for " + dir);
+        boolean change = settings != null || global != null || repo != null || home != null || plugin != null || !extra.isEmpty()
+                || clearArgs || compile != null || !env.isEmpty() || clearEnv;
+        if (change) {
+            MavenConfig.update(dir, new MavenConfig.Entry(absolute(settings), absolute(global), absolute(repo), absolute(home),
+                    plugin, clearArgs ? List.of() : extra.isEmpty() ? null : extra, compile,
+                    clearEnv ? java.util.Map.of() : env.isEmpty() ? null : env));
+            if (!env.isEmpty()) out.println("Note: --env values are stored in plain text in " + MavenConfig.file() + ".");
+            out.println("Saved in " + MavenConfig.file() + " for " + Trust.canonical(dir) + " and the builds below it.");
+            out.println("The dependency lists are resolved again on the next call.");
+        }
+        List<BuildRoot> builds = BuildDiscovery.discover(dir).stream().filter(b -> b.kind() == BuildRoot.Kind.MAVEN).toList();
+        if (builds.isEmpty()) {
+            out.println("No Maven build found in " + dir + ".");
+            return 0;
+        }
+        for (BuildRoot b : builds) {
+            out.println("Maven build " + b.dir() + ":");
+            for (String line : MavenSetup.detect(b.dir()).describe()) out.println("  " + line);
+        }
+        if (!change && !reset) {
+            out.println("""
+                    Detected automatically. To change for a directory and the builds below it:
+                      jnav maven <dir> --settings <settings.xml>   --repo <local repository>   --home <Maven directory>
+                      jnav maven <dir> --arg -Pprofile --arg -Dprop=value   (--no-args clears)
+                      jnav maven <dir> --env NAME=value   variables for ${env.NAME} in settings.xml (NAME= removes, --no-env clears)
+                      jnav maven <dir> --plugin-version <maven-dependency-plugin version>
+                      jnav maven <dir> --compile      allow 'mvn compile' when Maven < 3.9 cannot resolve modules otherwise
+                      jnav maven <dir> --reset""");
+        }
+        return 0;
+    }
+
+    private static List<String> concat(List<String> list, String... more) {
+        List<String> out = new ArrayList<>(list);
+        for (String s : more) if (s != null) out.add(s);
+        return out;
+    }
+
+    private static String absolute(String p) {
+        return p == null ? null : Path.of(p).toAbsolutePath().normalize().toString();
     }
 
     private static String readVersion() {
@@ -200,6 +301,11 @@ public final class Main {
                   jnav status                               builds, coverage, cache, JDK
                   jnav trust [dir]                          allow running Gradle/Maven in dir (default: current)
                   jnav untrust <dir> | jnav trusted         manage trusted directories
+                  jnav maven [dir] [options]                show how Maven is run for the builds in dir (detected:
+                                                            IntelliJ IDEA settings, .mvn/maven.config, mvnw, PATH);
+                                                            change with --settings <file>, --repo <dir>, --home <dir>,
+                                                            --arg <arg>, --env NAME=value, --plugin-version <v>,
+                                                            --compile, --reset
                   jnav cache clean                          delete cached dependency lists and decompiled code
                   jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
                   jnav java                                 show which JDK runs jnav

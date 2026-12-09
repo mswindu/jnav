@@ -1,6 +1,5 @@
 package dev.jnav.build;
 
-import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -41,9 +40,9 @@ final class MavenTarget {
         this.localRepo = localRepo;
     }
 
-    /** Lowest release over the build's modules, or null if no module says. */
-    static Integer of(Path root) {
-        MavenTarget t = new MavenTarget(localRepository());
+    /** Lowest release over the build's modules, or null if no module says; parents are looked up in {@code localRepo}. */
+    static Integer of(Path root, Path localRepo) {
+        MavenTarget t = new MavenTarget(localRepo);
         Integer min = null;
         for (Path pom : modulePoms(root)) {
             Integer r = t.release(pom);
@@ -159,6 +158,20 @@ final class MavenTarget {
         return s;
     }
 
+    /** artifactIds of the build's modules, read from their POMs. */
+    static Set<String> moduleArtifactIds(Path root) {
+        Set<String> out = new java.util.LinkedHashSet<>();
+        for (Path pom : modulePoms(root)) {
+            try {
+                String id = text(parse(pom).getDocumentElement(), "artifactId");
+                if (id != null && !id.isEmpty()) out.add(id);
+            } catch (Exception e) {
+                Log.warn("cannot read " + pom, e);
+            }
+        }
+        return out;
+    }
+
     private static List<Path> modulePoms(Path root) {
         List<Path> out = new ArrayList<>();
         try {
@@ -181,21 +194,6 @@ final class MavenTarget {
             Log.warn("cannot list modules of " + root, e);
         }
         return out;
-    }
-
-    /** ~/.m2/repository, or the localRepository of ~/.m2/settings.xml. */
-    private static Path localRepository() {
-        Path m2 = Dirs.home().resolve(".m2");
-        Path settings = m2.resolve("settings.xml");
-        if (Files.isRegularFile(settings)) {
-            try {
-                String lr = text(parse(settings).getDocumentElement(), "localRepository");
-                if (lr != null && !lr.isEmpty() && !lr.contains("${")) return Path.of(lr);
-            } catch (Exception ignored) {
-                // default location
-            }
-        }
-        return m2.resolve("repository");
     }
 
     static Document parse(Path f) throws Exception {
