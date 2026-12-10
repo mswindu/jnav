@@ -49,6 +49,11 @@ public final class Resolver {
         this.target = min;
     }
 
+    /** The class's jar and the builds of this workspace that use it: {@link ClassIndex#where}. */
+    public String where(ClassRef ref) {
+        return ix.where(ref.container());
+    }
+
     public ClassIndex index() {
         return ix;
     }

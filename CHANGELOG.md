@@ -6,8 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `From:` and other places that name a jar: when the builds of a workspace use the jar differently, the note says in
+  which builds it is not available to main code, e.g. `(build: one, two) [in one: test classpath only ...]`; before,
+  the note was dropped as soon as one build had the jar on its main classpath. Lists of more than 6 builds are cut
+  (`+N more`).
+
 ### Fixed
 
+- One MCP server used with several `project_dir` values (e.g. a folder of repositories, then one repository or
+  module): answers named the builds of other projects in `From:`, "Package ... is in:" and the `project_dir` hint for
+  another version, and a jar test-only in one project lost its `[test classpath only ...]` note once another project
+  used it on its main classpath.
+- A build re-resolved without a jar (e.g. after a build file change, while the MCP server runs) was still named
+  for that jar in `From:`.
 - `java_explain_error` / `explain-error`, "package ... does not exist": when several jars of the failing file's build
   have the package, the advice to change the scope names the jar that scope belongs to, not the first jar found.
 - `java_lookup` / `java_source` (and `lookup` / `source`): a nested class written as `Outer$Inner` without its package

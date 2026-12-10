@@ -119,7 +119,7 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder();
         sb.append(cm.declaration()).append('\n');
         sb.append("Full name: ").append(ref.javaName()).append('\n');
-        sb.append("From: ").append(ref.container().where()).append('\n');
+        sb.append("From: ").append(rs.where(ref)).append('\n');
         String classUnavailable = rs.unavailable(rs.since(ref));
         if (classUnavailable != null) {
             sb.append("WARNING: this class appeared in Java ").append(rs.since(ref)).append(" and is ").append(classUnavailable).append(".\n");
@@ -191,10 +191,10 @@ public final class Lookup {
         for (ClassRef r : refs) {
             if (r.container() == ref.container()) continue;
             if (lib != null && lib.equals(groupArtifact(r.container().label()))) {
-                versions.add(r.container().where());
-                for (Container.Use u : r.container().uses()) dirs.add(u.dir());
+                versions.add(rs.where(r));
+                for (Container.Use u : rs.index().uses(r.container())) dirs.add(u.dir());
             } else {
-                others.add(r.container().where());
+                others.add(rs.where(r));
             }
         }
         StringBuilder sb = new StringBuilder();
@@ -224,7 +224,7 @@ public final class Lookup {
                 break;
             }
             ClassRef r = rs.ref(b);
-            sb.append("- ").append(r.javaName()).append("  (").append(kindOf(r)).append(", ").append(r.container().where()).append(")").append(rs.sinceMark(rs.since(r))).append('\n');
+            sb.append("- ").append(r.javaName()).append("  (").append(kindOf(r)).append(", ").append(rs.where(r)).append(")").append(rs.sinceMark(rs.since(r))).append('\n');
         }
         sb.append("Example: ").append(st.lookup(rs.ref(classes.get(0)).javaName())).append('\n');
         return sb.toString();
@@ -249,7 +249,7 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder("\nOther classes named '" + q + "' (call again with the full name if you meant one of them):\n");
         for (String b : others.subList(0, Math.min(5, others.size()))) {
             ClassRef r = rs.ref(b);
-            sb.append("- ").append(r.javaName()).append("  (").append(r.container().where()).append(")").append(rs.sinceMark(rs.since(r))).append('\n');
+            sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")").append(rs.sinceMark(rs.since(r))).append('\n');
         }
         if (others.size() > 5) sb.append("... and ").append(others.size() - 5).append(" more\n");
         return sb.toString();
@@ -314,7 +314,7 @@ public final class Lookup {
                     + "'. Call again with the full class name:\n");
             for (ClassRef r : having) {
                 String next = q.member().equals("<init>") ? "new " + r.javaName() : r.javaName() + "." + q.member();
-                sb.append("- ").append(r.javaName()).append("  (").append(r.container().where()).append(")  -> ").append(st.lookup(next)).append('\n');
+                sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(next)).append('\n');
             }
             return sb.toString();
         }
@@ -322,7 +322,7 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder("Classes named '" + q.classPart() + "' were found, but none has a member '" + shownMember + "':\n");
         for (String b : classes.subList(0, Math.min(10, classes.size()))) {
             ClassRef r = rs.ref(b);
-            sb.append("- ").append(r.javaName()).append("  (").append(r.container().where()).append(")  -> ").append(st.lookup(r.javaName())).append('\n');
+            sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(r.javaName())).append('\n');
         }
         return sb.toString();
     }
@@ -331,7 +331,7 @@ public final class Lookup {
         ClassModel cm = ClassModel.read(ref);
         StringBuilder sb = new StringBuilder();
         String shown = member.equals("<init>") ? "constructor" : "member '" + member + "'";
-        sb.append(ref.javaName()).append(" (").append(ref.container().where()).append(") has no ").append(shown)
+        sb.append(ref.javaName()).append(" (").append(rs.where(ref)).append(") has no ").append(shown)
                 .append(", neither declared nor inherited.\n");
         List<String> similar = similarMembers(rs, cm, member, 10);
         if (!similar.isEmpty()) {
@@ -403,7 +403,7 @@ public final class Lookup {
                 + (inherited ? ", including inherited ones" : "") + ")" : "");
         sb.append(title).append('\n');
         if (!inherited) sb.append(declared);
-        sb.append("From: ").append(cm.ref.container().where()).append('\n');
+        sb.append("From: ").append(rs.where(cm.ref)).append('\n');
         sb.append(alsoIn(rs, cm.ref));
 
         if (selected.isEmpty()) {
@@ -431,7 +431,7 @@ public final class Lookup {
             if (oc != lastOwner) {
                 if (!oc.ref.binaryName().equals(requested.binaryName())) {
                     sb.append("Declared in ").append(oc.ref.javaName()).append(" (inherited by ").append(requested.javaName()).append(")");
-                    if (oc.ref.container() != cm.ref.container()) sb.append(", from ").append(oc.ref.container().where());
+                    if (oc.ref.container() != cm.ref.container()) sb.append(", from ").append(rs.where(oc.ref));
                     sb.append('\n');
                 }
                 if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
@@ -466,7 +466,7 @@ public final class Lookup {
     private static String fieldView(Resolver rs, ClassModel cm, FieldNode f, String declared, Style st) {
         StringBuilder sb = new StringBuilder();
         sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
-        sb.append("From: ").append(cm.ref.container().where()).append('\n');
+        sb.append("From: ").append(rs.where(cm.ref)).append('\n');
         sb.append(alsoIn(rs, cm.ref));
         sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
         SourceText stx = SourceProvider.get(cm.ref);
@@ -603,7 +603,7 @@ public final class Lookup {
             for (String b : sugg) {
                 if (n++ >= 10) break;
                 ClassRef r = rs.ref(b);
-                sb.append("- ").append(r.javaName()).append("  (").append(r.container().where()).append(")\n");
+                sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")\n");
             }
         }
         return sb.toString();

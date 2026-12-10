@@ -51,7 +51,7 @@ public final class SourceOp {
         ClassRef ref = rs.ref(classes.get(0));
         SourceText stx = SourceProvider.get(ref);
         if (stx == null) {
-            return Lookup.withNote("No source for " + ref.javaName() + " (" + ref.container().where()
+            return Lookup.withNote("No source for " + ref.javaName() + " (" + rs.where(ref)
                     + "): no sources jar and decompilation failed. The structure is available: " + st.lookup(ref.javaName()), note);
         }
         String[] lines = stx.lines();
@@ -72,7 +72,7 @@ public final class SourceOp {
 
         String file = ref.topLevelBinary();
         StringBuilder sb = new StringBuilder();
-        sb.append(stx.path).append(" — ").append(stx.originLabel()).append(", from ").append(ref.container().where()).append('\n');
+        sb.append(stx.path).append(" — ").append(stx.originLabel()).append(", from ").append(rs.where(ref)).append('\n');
         sb.append("Lines ").append(a).append('-').append(b).append(" of ").append(total).append(":\n");
         sb.append(Text.numbered(lines, a, b));
         if (b < total) sb.append("More: ").append(st.source(file, b + 1, Math.min(total, b + DEFAULT_LINES))).append('\n');
@@ -134,7 +134,7 @@ public final class SourceOp {
         for (Hit h : hits) {
             if (shown >= 3 || sb.length() > 16_000) break;
             shown++;
-            sb.append("\n== ").append(h.path()).append("  (").append(h.c().where()).append(")\n");
+            sb.append("\n== ").append(h.path()).append("  (").append(ix.where(h.c())).append(")\n");
             try {
                 byte[] b = h.c().readResource(h.path());
                 String text = b == null ? null : decodeText(b);

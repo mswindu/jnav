@@ -2,6 +2,8 @@ package dev.jnav.workspace;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.ops.Lookup;
+import dev.jnav.ops.Style;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,6 +37,29 @@ class WorkspaceTest {
 
     private Path jar(String name) throws IOException {
         return TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), name, Map.of("META-INF/x.properties", "a=1\n"));
+    }
+
+    private static String from(Workspace ws, String query) {
+        String out = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, false, Style.CLI);
+        return out.lines().filter(l -> l.startsWith("From: ")).findFirst().orElse(out);
+    }
+
+    @Test
+    void buildThatNoLongerUsesAJarIsNotNamedForIt() throws IOException, InterruptedException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path a = dir.resolve("a");
+        TestBuilds.build(a, TestBuilds.mainDep(TestBuilds.TOOL, x));
+        TestBuilds.build(dir.resolve("b"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        Workspace ws = resolved(dir);
+        assertEquals("From: org.x:x:1 (build: a, b)", from(ws, "org.x.Tool"));
+
+        // build a is re-resolved without the jar: new build files, new list in the cache
+        Files.writeString(a.resolve("settings.gradle"), "rootProject.name = 'a2'\n");
+        TestBuilds.build(a);
+        Thread.sleep(Workspace.RECHECK_MS + 200);
+
+        assertEquals("From: org.x:x:1 (build: b)", from(ws, "org.x.Tool"));
+        assertEquals("From: org.x:x:1 (build: b)", from(resolved(dir), "org.x.Tool"));
     }
 
     @Test

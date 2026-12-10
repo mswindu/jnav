@@ -242,7 +242,8 @@ jnav java | jnav version
 
 - `From:` — the artifact and version a class comes from and the build that uses it. Bracketed notes appear when the
   jar is not on the main compile classpath: `[test classpath only ...]`, `[runtime only ...]`,
-  `[only in integrationTestCompileClasspath ...]`.
+  `[only in integrationTestCompileClasspath ...]`. When builds of the workspace use the jar differently, the note
+  names the builds it applies to: `(build: one, two) [in one: test classpath only ...]`.
 - `NOTE: the builds of this workspace use different versions of this library` — one version is shown; pass
   `project_dir` of the other build to see its version.
 - `NOT available in Java N` — a JDK method or class is newer than the release the project compiles for.

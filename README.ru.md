@@ -216,7 +216,8 @@ jnav java | jnav version
 
 - `From:` — артефакт и версия, из которых взят класс, и сборка, которая его использует. В квадратных скобках — если
   jar недоступен основному коду: `[test classpath only ...]`, `[runtime only ...]`,
-  `[only in integrationTestCompileClasspath ...]`.
+  `[only in integrationTestCompileClasspath ...]`. Если сборки workspace подключают jar по-разному, в скобках
+  указано, к каким сборкам это относится: `(build: one, two) [in one: test classpath only ...]`.
 - `NOTE: the builds of this workspace use different versions of this library` — сборки подключают разные версии;
   показана одна, для другой нужен `project_dir` этой сборки.
 - `NOT available in Java N` — метод или класс JDK новее версии Java, под которую собирается проект.

@@ -21,10 +21,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,7 +34,7 @@ public final class Workspace {
     public enum Status { PENDING, RESOLVING, READY, UNTRUSTED, FAILED }
 
     /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
-    private static final long RECHECK_MS = 2_000;
+    static final long RECHECK_MS = 2_000;
     private static final long RETRY_FAILED_MS = 120_000;
 
     public static final class BuildState {
@@ -240,7 +238,8 @@ public final class Workspace {
         projectClasses = ProjectClasses.scan(roots());
         List<Container> cs = new ArrayList<>();
         cs.add(JdkContainer.get());
-        Set<Container> seen = new LinkedHashSet<>();
+        // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
+        Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
             if (r == null || r.artifacts() == null) continue;
@@ -248,11 +247,16 @@ public final class Workspace {
                 // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
                 if (projectClasses.isModule(b.root.dir(), a.coords())) continue;
                 JarContainer c = JarContainer.of(Path.of(a.jar()), a.coords(), a.sources() == null ? null : Path.of(a.sources()));
-                c.used(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope());
-                if (seen.add(c)) cs.add(c);
+                List<Container.Use> us = uses.get(c);
+                if (us == null) {
+                    us = new ArrayList<>();
+                    uses.put(c, us);
+                    cs.add(c);
+                }
+                us.add(new Container.Use(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope()));
             }
         }
-        index = ClassIndex.build(cs);
+        index = ClassIndex.build(cs, uses);
     }
 
     /**

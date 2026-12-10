@@ -5,7 +5,7 @@ import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -48,8 +48,11 @@ class SourceOpTest {
         ix = ws.index(Duration.ofSeconds(10));
     }
 
-    @AfterAll
-    static void closeJars() {
+    @TempDir
+    Path dir;
+
+    @AfterEach
+    void closeJars() {
         ZipsAccess.closeAll();
     }
 
@@ -61,6 +64,20 @@ class SourceOpTest {
 
     private static String source(String name, Integer from, Integer to) {
         return SourceOp.run(ix, ws, name, from, to, null, Style.CLI);
+    }
+
+    @Test
+    void sourceNamesOnlyBuildsOfThisWorkspace() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        TestBuilds.build(dir.resolve("foreign"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        new Workspace(dir.resolve("foreign"), false).index(Duration.ofSeconds(10));
+        Path own = dir.resolve("own");
+        TestBuilds.build(own, TestBuilds.testDep(TestBuilds.TOOL, x));
+
+        Workspace w = new Workspace(own, false);
+        String out = SourceOp.run(w.index(Duration.ofSeconds(10)), w, "org.x.Tool", null, null, null, Style.CLI);
+        assertTrue(out.startsWith("org/x/Tool.java — source (sources.jar), from org.x:x:1 (build: own) "
+                + "[test classpath only: NOT available to main code]\n"), out);
     }
 
     @Test

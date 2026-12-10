@@ -233,7 +233,7 @@ public final class ExplainError {
             }
         }
         ClassModel cm = ClassModel.read(ref);
-        String head = ref.javaName() + " (" + ref.container().where() + ")";
+        String head = ref.javaName() + " (" + rs.where(ref) + ")";
 
         if (kind.equals("abstract")) return abstractMethods(rs, cm, head);
 
@@ -313,7 +313,7 @@ public final class ExplainError {
             StringBuilder sb = new StringBuilder("Found on the classpath:\n");
             for (String b : classes.subList(0, Math.min(8, classes.size()))) {
                 ClassRef r = rs.ref(b);
-                sb.append("  import ").append(r.javaName()).append(";   // ").append(r.container().where())
+                sb.append("  import ").append(r.javaName()).append(";   // ").append(rs.where(r))
                         .append(rs.sinceMark(rs.since(r))).append('\n');
             }
             ClassRef first = rs.ref(classes.get(0));
@@ -339,7 +339,7 @@ public final class ExplainError {
             sb.append("Similar classes:\n");
             for (String b : similar) {
                 ClassRef r = rs.ref(b);
-                sb.append("  ").append(r.javaName()).append("   // ").append(r.container().where()).append('\n');
+                sb.append("  ").append(r.javaName()).append("   // ").append(rs.where(r)).append('\n');
             }
         }
         return sb.toString();
@@ -374,9 +374,9 @@ public final class ExplainError {
             int k = 0;
             for (Map.Entry<Container, String> e : hits.entrySet()) {
                 if (k++ >= 5) break;
-                sb.append("  ").append(e.getKey().where()).append("   e.g. ").append(e.getValue().replace('$', '.')).append('\n');
+                sb.append("  ").append(rs.index().where(e.getKey())).append("   e.g. ").append(e.getValue().replace('$', '.')).append('\n');
             }
-            sb.append(buildAdvice(hits.keySet(), buildOf(ws, file)));
+            sb.append(buildAdvice(rs.index(), hits.keySet(), buildOf(ws, file)));
             return sb.toString();
         }
         String last = pkg.substring(pkg.lastIndexOf('.') + 1);
@@ -398,7 +398,7 @@ public final class ExplainError {
     }
 
     /** What to change so that the build of the failing file gets the package; general advice when that build is unknown. */
-    private static String buildAdvice(Set<Container> containers, Workspace.BuildState b) {
+    private static String buildAdvice(ClassIndex ix, Set<Container> containers, Workspace.BuildState b) {
         if (b == null) {
             return "If the failing file is in a module or build that does not declare this dependency, add it there; "
                     + "if the dependency is test-only or runtime-only, change its scope (Maven) or configuration (Gradle) "
@@ -408,7 +408,7 @@ public final class ExplainError {
         List<Container> inBuild = new ArrayList<>();
         for (Container c : containers) {
             if (c.isJdk()) continue;
-            for (Container.Use u : c.uses()) {
+            for (Container.Use u : ix.uses(c)) {
                 if (u.dir().equals(b.root.dir().toString())) {
                     uses.add(u);
                     inBuild.add(c);
