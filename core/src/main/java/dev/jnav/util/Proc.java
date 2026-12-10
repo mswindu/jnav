@@ -1,6 +1,9 @@
 package dev.jnav.util;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /** Runs an external build tool with output going to a log file, never to our stdio. */
 public final class Proc {
@@ -56,8 +60,8 @@ public final class Proc {
         return cmd;
     }
 
-    private static final java.util.regex.Pattern SECRET_PROPERTY =
-            java.util.regex.Pattern.compile("^(\"?-D[^=]*(?i:pass|secret|token|credential|auth|pwd|key)[^=]*=).+?(\"?)$");
+    private static final Pattern SECRET_PROPERTY =
+            Pattern.compile("^(\"?-D[^=]*(?i:pass|secret|token|credential|auth|pwd|key)[^=]*=).+?(\"?)$");
 
     /**
      * A {@code -Dname=value} argument whose name looks like a secret, with the value hidden (for logs and
@@ -100,7 +104,7 @@ public final class Proc {
         String path = System.getenv("PATH");
         if (path == null) path = System.getenv("Path");
         if (path == null) return null;
-        for (String d : path.split(java.io.File.pathSeparator)) {
+        for (String d : path.split(File.pathSeparator)) {
             if (d.isBlank()) continue;
             for (String n : names) {
                 try {
@@ -165,8 +169,8 @@ public final class Proc {
             return "";
         }
         try {
-            return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(b)).toString();
-        } catch (java.nio.charset.CharacterCodingException e) {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(b)).toString();
+        } catch (CharacterCodingException e) {
             String nativeEnc = System.getProperty("native.encoding");
             try {
                 return new String(b, nativeEnc != null ? Charset.forName(nativeEnc) : Charset.defaultCharset());

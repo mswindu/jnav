@@ -49,45 +49,11 @@ public final class MavenResolver {
         MavenSetup setup = MavenSetup.detect(root.dir());
         Runner run = new Runner(root.dir(), setup, workDir);
         List<String> notes = new ArrayList<>();
-        String hint = null;
 
-        Attempt a = run.list(List.of(), false, "maven.log");
-        // dependency:tree costs one more Maven run: only when the build has several modules and the error
-        // names one of them (a missing external artifact is not something stand-ins can fix).
-        if (a.result.output().contains("Could not resolve dependencies") && mentionsModule(a.result.output(), root.dir())) {
-            Tree tree = run.tree();
-            Set<String> siblings = tree == null ? Set.of() : tree.siblingDeps();
-            if (!siblings.isEmpty() && mentionsAny(a.result.output(), tree.siblingGa())) {
-                Path tail = workDir.resolve("reactor-stand-ins");
-                writeStandIns(tree, tail);
-                Log.info("maven: dependencies between modules, retrying with stand-ins for " + siblings + " in " + root.dir());
-                Attempt b = run.list(List.of("-Dmaven.repo.local.tail=" + tail), false, "maven-modules.log", tail);
-                if (b.res.artifacts().size() >= a.res.artifacts().size()) {
-                    a = b;
-                    if (!mentionsAny(b.result.output(), tree.siblingGa())) {
-                        notes.add("dependencies between modules were read from the modules' POMs (nothing was built)");
-                    }
-                }
-                if (mentionsAny(a.result.output(), tree.siblingGa())) {
-                    String siblingsHint = "modules depend on sibling modules that are not installed, and jnav could not read them "
-                            + "without building them (this needs Maven 3.9+): dependencies of those modules are missing. Ask the user "
-                            + "to use Maven 3.9+ (e.g. in .mvn/wrapper/maven-wrapper.properties) or to run `mvn install` once";
-                    if (setup.compileAllowed()) {
-                        Log.info("maven: retrying with the compile phase in " + root.dir());
-                        Attempt c = run.list(List.of(), true, "maven-compile.log");
-                        if (c.res.artifacts().size() >= a.res.artifacts().size()) {
-                            a = c;
-                            notes.add("modules were compiled (mvn compile) to resolve dependencies between them; target/ was updated");
-                        }
-                        if (mentionsAny(c.result.output(), tree.siblingGa())) {
-                            hint = siblingsHint + ". `mvn compile` was tried and failed: " + MavenErrors.summary(c.result.output(), 300);
-                        }
-                    } else {
-                        hint = siblingsHint + ", or to allow jnav to compile: jnav maven \"" + root.dir() + "\" --compile";
-                    }
-                }
-            }
-        }
+        Attempt first = run.list(List.of(), false, "maven.log");
+        SiblingRetry retry = withSiblingModules(run, first, notes);
+        Attempt a = retry.attempt();
+        String hint = retry.hint();
 
         Resolution res = a.res;
         for (String f : a.failures) res.failure(f);
@@ -111,6 +77,56 @@ public final class MavenResolver {
     }
 
     private record Attempt(Proc.Result result, Resolution res, List<String> failures) {}
+
+    /** The best attempt, and a hint when dependencies of sibling modules are still missing (else null). */
+    private record SiblingRetry(Attempt attempt, String hint) {}
+
+    /**
+     * When the first attempt failed because modules of the build depend on each other, retries with empty stand-in jars
+     * for the sibling modules (Maven 3.9+), then, if the user allowed it, with the compile phase. Adds a note to
+     * {@code notes} for what a retry changed.
+     */
+    private static SiblingRetry withSiblingModules(Runner run, Attempt first, List<String> notes) throws IOException {
+        Path dir = run.dir;
+        // dependency:tree costs one more Maven run: only when the build has several modules and the error
+        // names one of them (a missing external artifact is not something stand-ins can fix).
+        if (!first.result.output().contains("Could not resolve dependencies") || !mentionsModule(first.result.output(), dir)) {
+            return new SiblingRetry(first, null);
+        }
+        Tree tree = run.tree();
+        Set<String> siblings = tree == null ? Set.of() : tree.siblingDeps();
+        if (siblings.isEmpty() || !mentionsAny(first.result.output(), tree.siblingGa())) return new SiblingRetry(first, null);
+
+        Attempt best = first;
+        Path tail = run.work.resolve("reactor-stand-ins");
+        writeStandIns(tree, tail);
+        Log.info("maven: dependencies between modules, retrying with stand-ins for " + siblings + " in " + dir);
+        Attempt withStandIns = run.list(List.of("-Dmaven.repo.local.tail=" + tail), false, "maven-modules.log", tail);
+        if (withStandIns.res.artifacts().size() >= best.res.artifacts().size()) {
+            best = withStandIns;
+            if (!mentionsAny(withStandIns.result.output(), tree.siblingGa())) {
+                notes.add("dependencies between modules were read from the modules' POMs (nothing was built)");
+            }
+        }
+        if (!mentionsAny(best.result.output(), tree.siblingGa())) return new SiblingRetry(best, null);
+
+        String missing = "modules depend on sibling modules that are not installed, and jnav could not read them "
+                + "without building them (this needs Maven 3.9+): dependencies of those modules are missing. Ask the user "
+                + "to use Maven 3.9+ (e.g. in .mvn/wrapper/maven-wrapper.properties) or to run `mvn install` once";
+        if (!run.setup.compileAllowed()) {
+            return new SiblingRetry(best, missing + ", or to allow jnav to compile: jnav maven \"" + dir + "\" --compile");
+        }
+        Log.info("maven: retrying with the compile phase in " + dir);
+        Attempt compiled = run.list(List.of(), true, "maven-compile.log");
+        if (compiled.res.artifacts().size() >= best.res.artifacts().size()) {
+            best = compiled;
+            notes.add("modules were compiled (mvn compile) to resolve dependencies between them; target/ was updated");
+        }
+        String hint = mentionsAny(compiled.result.output(), tree.siblingGa())
+                ? missing + ". `mvn compile` was tried and failed: " + MavenErrors.summary(compiled.result.output(), 300)
+                : null;
+        return new SiblingRetry(best, hint);
+    }
 
     /** Starts Maven, falling back to the next Maven installation or plugin version when one cannot be used. */
     static final class Runner {

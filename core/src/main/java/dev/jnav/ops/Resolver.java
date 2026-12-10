@@ -12,6 +12,7 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
@@ -74,8 +75,8 @@ public final class Resolver {
         if (ix.has(q)) return List.of(q);
         String[] parts = q.split("\\.");
         for (int k = 1; k < parts.length; k++) {
-            String cand = String.join(".", java.util.Arrays.copyOfRange(parts, 0, parts.length - k))
-                    + "$" + String.join("$", java.util.Arrays.copyOfRange(parts, parts.length - k, parts.length));
+            String cand = String.join(".", Arrays.copyOfRange(parts, 0, parts.length - k))
+                    + "$" + String.join("$", Arrays.copyOfRange(parts, parts.length - k, parts.length));
             if (ix.has(cand)) return List.of(cand);
         }
         String last = parts[parts.length - 1];

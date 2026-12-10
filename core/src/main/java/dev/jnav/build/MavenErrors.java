@@ -1,8 +1,12 @@
 package dev.jnav.build;
 
+import dev.jnav.util.Proc;
+import dev.jnav.util.Text;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Turns typical Maven failures (closed networks, corporate mirrors, certificates, credentials) into one
@@ -10,7 +14,7 @@ import java.util.Map;
  * what the user has to do.
  */
 final class MavenErrors {
-    private static final java.util.regex.Pattern USERINFO = java.util.regex.Pattern.compile("(://)[^/\\s@]+@");
+    private static final Pattern USERINFO = Pattern.compile("(://)[^/\\s@]+@");
 
     private MavenErrors() {}
 
@@ -89,7 +93,7 @@ final class MavenErrors {
     }
 
     /** Maven itself did not start: wrapper download failed, no JDK, command not found. */
-    static boolean notStarted(dev.jnav.util.Proc.Result r) {
+    static boolean notStarted(Proc.Result r) {
         if (r.ok() || r.timedOut()) return false;
         String o = r.output();
         // Once Maven runs, a failure always prints [ERROR] lines (also with -q).
@@ -131,6 +135,6 @@ final class MavenErrors {
         }
         // Settings may put credentials into a repository URL (https://user:${env.TOKEN}@host/...): hide them.
         String text = USERINFO.matcher(sb.toString()).replaceAll("$1***@");
-        return dev.jnav.util.Text.oneLine(text, max);
+        return Text.oneLine(text, max);
     }
 }

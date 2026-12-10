@@ -1,16 +1,21 @@
 package dev.jnav.ops;
 
+import dev.jnav.build.Artifact;
 import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
 import dev.jnav.index.Container;
+import dev.jnav.index.JdkContainer;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -103,28 +108,8 @@ public final class ExplainError {
             int before = out.size();
             Matcher m;
             if (l.contains("cannot find symbol")) {
-                String symKind = null;
-                String symName = null;
-                String locType = null;
-                for (int j = i + 1; j < Math.min(lines.length, i + 10); j++) {
-                    String lj = clean(lines[j]);
-                    if (lj.contains("cannot find symbol") || (lj.contains("error") && FILE_LINE.matcher(lj).find())) break;
-                    Matcher sm = SYMBOL.matcher(lj);
-                    if (sm.find()) {
-                        symKind = sm.group(1);
-                        symName = sm.group(2).trim();
-                    }
-                    Matcher lm = LOCATION.matcher(lj);
-                    if (lm.find()) {
-                        if (lm.group(1) != null) locType = lm.group(1).trim();
-                        else if (!"package".equals(lm.group(2))) locType = lm.group(3).trim();
-                    }
-                }
-                if (symName == null) continue;
-                String name = symName.contains("(") ? symName.substring(0, symName.indexOf('(')).trim() : symName;
-                String type = locType == null ? null : Text.stripGenerics(locType).trim();
-                String msg = "cannot find symbol: " + symKind + " " + symName + (type == null ? "" : " in " + type);
-                add(out, new Problem("symbol:" + symKind, type, name, where, msg));
+                Problem p = cannotFindSymbol(lines, i, where);
+                if (p != null) add(out, p);
             } else if ((m = CANNOT_APPLY.matcher(l)).find()) {
                 boolean ctor = m.group(1).equals("constructor");
                 String type = Text.stripGenerics(m.group(3));
@@ -166,12 +151,38 @@ public final class ExplainError {
         return new ArrayList<>(out.values());
     }
 
+    /** The problem named by the {@code symbol:} and {@code location:} lines after line i, or null if they are not there. */
+    private static Problem cannotFindSymbol(String[] lines, int i, String where) {
+        String symKind = null;
+        String symName = null;
+        String locType = null;
+        for (int j = i + 1; j < Math.min(lines.length, i + 10); j++) {
+            String lj = clean(lines[j]);
+            if (lj.contains("cannot find symbol") || (lj.contains("error") && FILE_LINE.matcher(lj).find())) break;
+            Matcher sm = SYMBOL.matcher(lj);
+            if (sm.find()) {
+                symKind = sm.group(1);
+                symName = sm.group(2).trim();
+            }
+            Matcher lm = LOCATION.matcher(lj);
+            if (lm.find()) {
+                if (lm.group(1) != null) locType = lm.group(1).trim();
+                else if (!"package".equals(lm.group(2))) locType = lm.group(3).trim();
+            }
+        }
+        if (symName == null) return null;
+        String name = symName.contains("(") ? symName.substring(0, symName.indexOf('(')).trim() : symName;
+        String type = locType == null ? null : Text.stripGenerics(locType).trim();
+        String msg = "cannot find symbol: " + symKind + " " + symName + (type == null ? "" : " in " + type);
+        return new Problem("symbol:" + symKind, type, name, where, msg);
+    }
+
     private static Workspace.BuildState buildOf(Workspace ws, String file) {
         if (file == null) return null;
         String f = file.startsWith("file:") ? file.replaceFirst("^file:/*", "/") : file;
         if (f.matches("^/[A-Za-z]:[\\\\/].*")) f = f.substring(1); // Maven on Windows: /C:/x/Foo.java
         try {
-            return ws.buildOf(java.nio.file.Path.of(f));
+            return ws.buildOf(Path.of(f));
         } catch (RuntimeException e) {
             return null;
         }
@@ -224,54 +235,66 @@ public final class ExplainError {
         ClassModel cm = ClassModel.read(ref);
         String head = ref.javaName() + " (" + ref.container().where() + ")";
 
-        if (kind.equals("abstract")) {
-            StringBuilder sb = new StringBuilder("Abstract methods of " + head + " to implement:\n");
-            for (ClassModel c : rs.hierarchy(cm, 15)) {
-                for (MethodNode m : c.methods(false)) {
-                    if ((m.access & Opcodes.ACC_ABSTRACT) != 0) sb.append("  ").append(rs.methodLine(c, m)).append('\n');
-                }
-            }
-            return sb.toString();
-        }
+        if (kind.equals("abstract")) return abstractMethods(rs, cm, head);
 
         Resolver.MemberMatch mm = rs.findMember(ref, p.name());
-        if (mm != null && !mm.methods().isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            boolean inherited = false;
-            for (Resolver.Method m : mm.methods()) inherited |= !m.owner().ref.binaryName().equals(ref.binaryName());
-            String what = mm.ctor() ? "Constructors of " + head
-                    : "Overloads of " + ref.javaName() + "." + p.name() + (inherited ? ", including inherited ones" : "");
-            List<Resolver.Method> shown = mm.methods();
-            if (p.argCount() >= 0) {
-                List<Resolver.Method> same = new ArrayList<>();
-                for (Resolver.Method m : mm.methods()) if (m.erased().size() == p.argCount()) same.add(m);
-                String n = p.argCount() + " parameter" + (p.argCount() == 1 ? "" : "s");
-                if (!same.isEmpty()) {
-                    shown = same;
-                    what += " with " + n;
-                } else {
-                    what += " (none of them takes " + n + ", as in the failing call)";
-                }
-            }
-            sb.append(what).append(":\n");
-            for (Resolver.Method m : shown.subList(0, Math.min(12, shown.size()))) {
-                sb.append("  ").append(rs.methodLine(m));
-                if (!m.owner().ref.binaryName().equals(ref.binaryName())) sb.append("   [in ").append(m.owner().ref.javaName()).append(']');
-                sb.append('\n');
-            }
-            if (shown.size() > 12) sb.append("  ... and ").append(shown.size() - 12).append(" more\n");
-            if (shown.size() < mm.methods().size()) {
-                sb.append("  (").append(mm.methods().size() - shown.size()).append(" other overloads take a different number of parameters)\n");
-            }
-            sb.append("Code: ").append(st.lookup(mm.ctor() ? "new " + ref.javaName() : ref.javaName() + "." + p.name())).append('\n');
-            return sb.toString();
-        }
+        if (mm != null && !mm.methods().isEmpty()) return overloads(rs, ref, head, mm, p, st);
         if (mm != null && mm.field() != null) {
             return "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
                     + "). Check visibility and static/instance access.\n";
         }
-        StringBuilder sb = new StringBuilder(head + " has no member '" + p.name() + "', neither declared nor inherited.\n");
-        List<String> similar = Lookup.similarMembers(rs, cm, p.name(), 8);
+        return noSuchMember(rs, cm, head, p.name(), st);
+    }
+
+    private static String abstractMethods(Resolver rs, ClassModel cm, String head) {
+        StringBuilder sb = new StringBuilder("Abstract methods of " + head + " to implement:\n");
+        for (ClassModel c : rs.hierarchy(cm, 15)) {
+            for (MethodNode m : c.methods(false)) {
+                if ((m.access & Opcodes.ACC_ABSTRACT) != 0) sb.append("  ").append(rs.methodLine(c, m)).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Overloads (or constructors) of the member the failing call used; with the call's argument count known, those
+     * that take that many arguments.
+     */
+    private static String overloads(Resolver rs, ClassRef ref, String head, Resolver.MemberMatch mm, Problem p, Style st) {
+        StringBuilder sb = new StringBuilder();
+        boolean inherited = false;
+        for (Resolver.Method m : mm.methods()) inherited |= !m.owner().ref.binaryName().equals(ref.binaryName());
+        String what = mm.ctor() ? "Constructors of " + head
+                : "Overloads of " + ref.javaName() + "." + p.name() + (inherited ? ", including inherited ones" : "");
+        List<Resolver.Method> shown = mm.methods();
+        if (p.argCount() >= 0) {
+            List<Resolver.Method> same = new ArrayList<>();
+            for (Resolver.Method m : mm.methods()) if (m.erased().size() == p.argCount()) same.add(m);
+            String n = p.argCount() + " parameter" + (p.argCount() == 1 ? "" : "s");
+            if (!same.isEmpty()) {
+                shown = same;
+                what += " with " + n;
+            } else {
+                what += " (none of them takes " + n + ", as in the failing call)";
+            }
+        }
+        sb.append(what).append(":\n");
+        for (Resolver.Method m : shown.subList(0, Math.min(12, shown.size()))) {
+            sb.append("  ").append(rs.methodLine(m));
+            if (!m.owner().ref.binaryName().equals(ref.binaryName())) sb.append("   [in ").append(m.owner().ref.javaName()).append(']');
+            sb.append('\n');
+        }
+        if (shown.size() > 12) sb.append("  ... and ").append(shown.size() - 12).append(" more\n");
+        if (shown.size() < mm.methods().size()) {
+            sb.append("  (").append(mm.methods().size() - shown.size()).append(" other overloads take a different number of parameters)\n");
+        }
+        sb.append("Code: ").append(st.lookup(mm.ctor() ? "new " + ref.javaName() : ref.javaName() + "." + p.name())).append('\n');
+        return sb.toString();
+    }
+
+    private static String noSuchMember(Resolver rs, ClassModel cm, String head, String name, Style st) {
+        StringBuilder sb = new StringBuilder(head + " has no member '" + name + "', neither declared nor inherited.\n");
+        List<String> similar = Lookup.similarMembers(rs, cm, name, 8);
         if (!similar.isEmpty()) {
             sb.append("Similar members:\n");
             for (String s : similar) sb.append("  ").append(s).append('\n');
@@ -280,7 +303,7 @@ public final class ExplainError {
             for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
             if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
         }
-        sb.append("All members: ").append(st.lookup(ref.javaName())).append('\n');
+        sb.append("All members: ").append(st.lookup(cm.ref.javaName())).append('\n');
         return sb.toString();
     }
 
@@ -335,7 +358,7 @@ public final class ExplainError {
             }
         }
         if (!hits.isEmpty() && hits.keySet().stream().allMatch(Container::isJdk)) {
-            String module = dev.jnav.index.JdkContainer.get().moduleOfPackage(pkg);
+            String module = JdkContainer.get().moduleOfPackage(pkg);
             Integer since = rs.packageSince(pkg);
             String unavailable = rs.unavailable(since);
             if (unavailable != null) {
@@ -353,46 +376,7 @@ public final class ExplainError {
                 if (k++ >= 5) break;
                 sb.append("  ").append(e.getKey().where()).append("   e.g. ").append(e.getValue().replace('$', '.')).append('\n');
             }
-            Workspace.BuildState b = buildOf(ws, file);
-            if (b == null) {
-                sb.append("If the failing file is in a module or build that does not declare this dependency, add it there; "
-                        + "if the dependency is test-only or runtime-only, change its scope (Maven) or configuration (Gradle) "
-                        + "to compile / implementation.\n");
-                return sb.toString();
-            }
-            List<Container.Use> uses = new ArrayList<>();
-            List<Container> inBuild = new ArrayList<>();
-            for (Container c : hits.keySet()) {
-                if (c.isJdk()) continue;
-                for (Container.Use u : c.uses()) {
-                    if (u.dir().equals(b.root.dir().toString())) {
-                        uses.add(u);
-                        inBuild.add(c);
-                    }
-                }
-            }
-            if (uses.isEmpty()) {
-                Container any = hits.keySet().iterator().next();
-                sb.append("It is NOT a dependency of build ").append(b.name).append(", where the failing file is: add ")
-                        .append(any.isJdk() ? "the JDK module" : any.label()).append(" to that build file (other builds of the workspace "
-                        + "do not share their dependencies).\n");
-            } else {
-                int best = Integer.MAX_VALUE;
-                Container.Use bestUse = null;
-                for (Container.Use u : uses) if (u.rank() < best) {
-                    best = u.rank();
-                    bestUse = u;
-                }
-                String scope = dev.jnav.build.Artifact.scopeNote(best, bestUse.scope());
-                if (scope != null) {
-                    sb.append("In build ").append(b.name).append(" it is ").append(scope).append(": change the scope (Maven) or "
-                            + "configuration (Gradle) of ").append(inBuild.get(0).label()).append(" to compile / implementation if main "
-                            + "code needs it.\n");
-                } else {
-                    sb.append("It is on the main compile classpath of build ").append(b.name).append(". In a multi-module build, "
-                            + "check that the module of the failing file declares the dependency itself.\n");
-                }
-            }
+            sb.append(buildAdvice(hits.keySet(), buildOf(ws, file)));
             return sb.toString();
         }
         String last = pkg.substring(pkg.lastIndexOf('.') + 1);
@@ -411,5 +395,39 @@ public final class ExplainError {
             for (String s : similar) sb.append("  ").append(s).append('\n');
         }
         return sb.toString();
+    }
+
+    /** What to change so that the build of the failing file gets the package; general advice when that build is unknown. */
+    private static String buildAdvice(Set<Container> containers, Workspace.BuildState b) {
+        if (b == null) {
+            return "If the failing file is in a module or build that does not declare this dependency, add it there; "
+                    + "if the dependency is test-only or runtime-only, change its scope (Maven) or configuration (Gradle) "
+                    + "to compile / implementation.\n";
+        }
+        List<Container.Use> uses = new ArrayList<>();
+        List<Container> inBuild = new ArrayList<>();
+        for (Container c : containers) {
+            if (c.isJdk()) continue;
+            for (Container.Use u : c.uses()) {
+                if (u.dir().equals(b.root.dir().toString())) {
+                    uses.add(u);
+                    inBuild.add(c);
+                }
+            }
+        }
+        if (uses.isEmpty()) {
+            Container any = containers.iterator().next();
+            return "It is NOT a dependency of build " + b.name + ", where the failing file is: add "
+                    + (any.isJdk() ? "the JDK module" : any.label()) + " to that build file (other builds of the workspace "
+                    + "do not share their dependencies).\n";
+        }
+        Container.Use best = Collections.min(uses, Comparator.comparingInt(Container.Use::rank));
+        String scope = Artifact.scopeNote(best.rank(), best.scope());
+        if (scope != null) {
+            return "In build " + b.name + " it is " + scope + ": change the scope (Maven) or configuration (Gradle) of "
+                    + inBuild.get(0).label() + " to compile / implementation if main code needs it.\n";
+        }
+        return "It is on the main compile classpath of build " + b.name + ". In a multi-module build, "
+                + "check that the module of the failing file declares the dependency itself.\n";
     }
 }

@@ -102,14 +102,6 @@ public final class Text {
         return text.split("\r?\n", -1);
     }
 
-    public static String slice(String[] lines, int from, int to) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = Math.max(1, from); i <= Math.min(lines.length, to); i++) {
-            sb.append(lines[i - 1]).append('\n');
-        }
-        return sb.toString();
-    }
-
     public static String numbered(String[] lines, int from, int to) {
         StringBuilder sb = new StringBuilder();
         int width = String.valueOf(Math.max(1, to)).length();

@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -28,7 +30,7 @@ public final class Decompiler {
     /** Vineflower ignores interruption: a timed-out run keeps its thread until it ends by itself. */
     public static final long TIMEOUT_SECONDS = 20;
     private static final int MAX_STUCK = 2;
-    private static final java.util.Set<Thread> STUCK = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<Thread> STUCK = ConcurrentHashMap.newKeySet();
     private static ExecutorService exec = newExec();
 
     private Decompiler() {}

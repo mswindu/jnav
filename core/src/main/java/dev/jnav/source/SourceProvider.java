@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -95,7 +96,7 @@ public final class SourceProvider {
             Files.createDirectories(cacheFile.getParent());
             Path tmp = cacheFile.resolveSibling(cacheFile.getFileName() + "." + ProcessHandle.current().pid() + ".tmp");
             Files.writeString(tmp, text, StandardCharsets.UTF_8);
-            Files.move(tmp, cacheFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, cacheFile, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             Log.warn("cannot cache decompiled " + top.binaryName(), e);
         }

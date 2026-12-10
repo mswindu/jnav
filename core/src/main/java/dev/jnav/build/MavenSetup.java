@@ -5,15 +5,22 @@ import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
 import dev.jnav.util.Proc;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -244,12 +251,12 @@ public final class MavenSetup {
     }
 
     /** Set by the mvn script itself (or by jnav for it), so a {@code ${env.X}} with these names always resolves. */
-    private static final java.util.Set<String> SET_BY_MVN = java.util.Set.of(
+    private static final Set<String> SET_BY_MVN = Set.of(
             "MAVEN_PROJECTBASEDIR", "MAVEN_HOME", "MAVEN_CMD_LINE_ARGS", "MAVEN_MAIN_CLASS", "CLASSWORLDS_JAR", "CLASSWORLDS_LAUNCHER");
 
     /** {@code -Denv.X=...} given to Maven anywhere: Maven then resolves {@code ${env.X}} from it. */
-    private java.util.Set<String> envProperties() {
-        java.util.Set<String> out = new java.util.HashSet<>();
+    private Set<String> envProperties() {
+        Set<String> out = new HashSet<>();
         List<String> all = new ArrayList<>(readTokens(mavenConfigFile));
         all.addAll(envTokens);
         all.addAll(args());
@@ -258,15 +265,15 @@ public final class MavenSetup {
             if (t.equals("-D") && i + 1 < all.size()) t = "-D" + all.get(i + 1);
             if (t.startsWith("-Denv.")) {
                 int eq = t.indexOf('=');
-                out.add((eq < 0 ? t.substring(6) : t.substring(6, eq)).toUpperCase(java.util.Locale.ROOT));
+                out.add((eq < 0 ? t.substring(6) : t.substring(6, eq)).toUpperCase(Locale.ROOT));
             }
         }
         return out;
     }
 
     /** Whether Maven will be able to resolve {@code ${env.name}}. */
-    private boolean envResolves(String name, java.util.Set<String> props) {
-        String upper = name.toUpperCase(java.util.Locale.ROOT);
+    private boolean envResolves(String name, Set<String> props) {
+        String upper = name.toUpperCase(Locale.ROOT);
         if (SET_BY_MVN.contains(upper) || props.contains(upper)) return true;
         if (upper.equals("JAVA_HOME") && Proc.needsJavaHome()) return true; // jnav sets it for Maven
         return env(name) != null;
@@ -297,7 +304,7 @@ public final class MavenSetup {
     /** {@code ${env.X}} used in the settings files that nothing sets for Maven, by file. */
     public Map<String, List<String>> missingEnv() {
         Map<String, List<String>> out = new LinkedHashMap<>();
-        java.util.Set<String> props = envProperties();
+        Set<String> props = envProperties();
         referencedEnv().forEach((file, names) -> {
             List<String> missing = names.stream().filter(n -> !envResolves(n, props)).toList();
             if (!missing.isEmpty()) out.put(file, missing);
@@ -411,7 +418,7 @@ public final class MavenSetup {
         if (Dirs.isWindows() && l.byPath()) {
             String path = System.getenv("PATH");
             if (path == null) path = System.getenv("Path");
-            env.put("PATH", l.binDir() + (path == null ? "" : java.io.File.pathSeparator + path));
+            env.put("PATH", l.binDir() + (path == null ? "" : File.pathSeparator + path));
         }
         // MAVEN_ARGS comes before our arguments on Maven's command line, and the first -s wins: drop the
         // settings options there when jnav passes its own, so what `jnav status` shows is what Maven uses.
@@ -659,12 +666,12 @@ public final class MavenSetup {
     }
 
     /** {@code <localRepository>} of a settings file, with {@code ${user.home}} and {@code ${env.X}} expanded. */
-    static String localRepositoryOf(Path settings, java.util.function.Function<String, String> env) {
+    static String localRepositoryOf(Path settings, Function<String, String> env) {
         if (!isFile(settings)) return null;
         try {
-            org.w3c.dom.Element root = MavenTarget.parse(settings).getDocumentElement();
-            for (org.w3c.dom.Node n = root.getFirstChild(); n != null; n = n.getNextSibling()) {
-                if (n instanceof org.w3c.dom.Element e && "localRepository".equals(e.getTagName())) {
+            Element root = MavenTarget.parse(settings).getDocumentElement();
+            for (Node n = root.getFirstChild(); n != null; n = n.getNextSibling()) {
+                if (n instanceof Element e && "localRepository".equals(e.getTagName())) {
                     String v = e.getTextContent().trim().replace("${user.home}", Dirs.home().toString());
                     Matcher m = Pattern.compile("\\$\\{env\\.([^}]+)}").matcher(v);
                     StringBuilder sb = new StringBuilder();

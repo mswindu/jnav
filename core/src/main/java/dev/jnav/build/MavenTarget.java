@@ -15,6 +15,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -160,7 +161,7 @@ final class MavenTarget {
 
     /** artifactIds of the build's modules, read from their POMs. */
     static Set<String> moduleArtifactIds(Path root) {
-        Set<String> out = new java.util.LinkedHashSet<>();
+        Set<String> out = new LinkedHashSet<>();
         for (Path pom : modulePoms(root)) {
             try {
                 String id = text(parse(pom).getDocumentElement(), "artifactId");
