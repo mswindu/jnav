@@ -113,6 +113,13 @@ class SourceOpTest {
     }
 
     @Test
+    void nestedClassInBinaryFormWithoutPackageIsFound() {
+        String out = source("Greeter$Inner", null, null);
+        assertTrue(out.contains("public static class Inner"), out);
+        assertFalse(out.contains("there is no such class"), out);
+    }
+
+    @Test
     void fileNameAsJnavPrintsItIsAClass() {
         String out = source("org/lib/Greeter.java", null, null);
         assertTrue(out.startsWith("org/lib/Greeter.java — source (sources.jar)"), out);

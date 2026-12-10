@@ -93,6 +93,14 @@ class LookupDepsTest {
     }
 
     @Test
+    void nestedClassInBinaryFormWithoutPackageIsFound() {
+        String out = lookup(project, "Greeter$Inner");
+        assertTrue(out.contains("Full name: org.lib.Greeter.Inner"), out);
+        assertTrue(lookup(project, "Greeter$Inner.run").startsWith("Method org.lib.Greeter.Inner.run"));
+        assertTrue(lookup(project, "Map$Entry").startsWith("public interface Map.Entry<K, V>"));
+    }
+
+    @Test
     void differentVersionsOfTheLibraryInTwoBuildsAskForProjectDir() throws IOException {
         Path repo = Files.createDirectories(dir.resolve("repo"));
         Path lib1 = Files.copy(lib, repo.resolve("lib-1.0.jar"));

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `java_explain_error` / `explain-error`, "package ... does not exist": when several jars of the failing file's build
   have the package, the advice to change the scope names the jar that scope belongs to, not the first jar found.
+- `java_lookup` / `java_source` (and `lookup` / `source`): a nested class written as `Outer$Inner` without its package
+  (e.g. `Map$Entry`) is found; it was answered as not on the project's classpath.
 
 ## [0.2.1] - 2026-12-10
 

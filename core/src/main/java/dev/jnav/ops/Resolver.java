@@ -73,6 +73,8 @@ public final class Resolver {
         while (q.endsWith("[]")) q = q.substring(0, q.length() - 2);
         if (q.isEmpty()) return List.of();
         if (ix.has(q)) return List.of(q);
+        // "Outer$Inner" without a package: classes are indexed by their last simple name, so match it as "Outer.Inner"
+        q = q.replace('$', '.');
         String[] parts = q.split("\\.");
         for (int k = 1; k < parts.length; k++) {
             String cand = String.join(".", Arrays.copyOfRange(parts, 0, parts.length - k))
