@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used it on its main classpath.
 - A build re-resolved without a jar (e.g. after a build file change, while the MCP server runs) was still named
   for that jar in `From:`.
+- A call made while a build was being resolved could get an index without that build's list (its status was already
+  "ready"): right after a build file change it answered from the old list, and on the first resolution of a
+  workspace with several builds "not found" could come without `results may be incomplete`.
 - `java_explain_error` / `explain-error`, "package ... does not exist": when several jars of the failing file's build
   have the package, the advice to change the scope names the jar that scope belongs to, not the first jar found.
 - `java_lookup` / `java_source` (and `lookup` / `source`): a nested class written as `Outer$Inner` without its package

@@ -48,6 +48,12 @@ public final class Workspace {
         public volatile long startedAt;
         /** Re-resolving because the build files changed: calls wait for it, as for the first resolution. */
         public volatile boolean refreshing;
+        /**
+         * Calls wait until this resolution is in the index (a build without a list yet, or a refresh). Cleared only
+         * after the index is rebuilt: the status turns READY before that, and an index without the build would make
+         * "not found" look definitive.
+         */
+        volatile boolean awaited = true;
 
         BuildState(BuildRoot root, String name) {
             this.root = root;
@@ -132,10 +138,10 @@ public final class Workspace {
         return ix;
     }
 
-    /** A build has no list yet, or its build files changed and the new list is being resolved. */
+    /** A build without a list yet, or with changed build files, is being resolved and not in the index yet. */
     private boolean waiting() {
         for (BuildState b : builds) {
-            if ((b.status == Status.PENDING || b.status == Status.RESOLVING) && (!b.hasResult() || b.refreshing)) return true;
+            if (b.awaited) return true;
         }
         return false;
     }
@@ -200,10 +206,14 @@ public final class Workspace {
             b.stale = b.hasResult();
             b.status = b.hasResult() ? Status.READY : Status.FAILED;
         } finally {
-            b.refreshing = false;
-            rebuildIndex();
-            synchronized (settled) {
-                settled.notifyAll();
+            try {
+                rebuildIndex();
+            } finally {
+                b.refreshing = false;
+                b.awaited = false;
+                synchronized (settled) {
+                    settled.notifyAll();
+                }
             }
         }
     }
@@ -288,6 +298,8 @@ public final class Workspace {
             }
             if (again) {
                 b.refreshing = wait;
+                // as before: calls wait for a build without a list (just trusted, retry after a failure) or for a refresh
+                b.awaited = wait || !b.hasResult();
                 b.status = Status.RESOLVING;
                 b.startedAt = now;
                 exec.submit(() -> resolve(b));
