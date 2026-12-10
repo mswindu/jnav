@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `java_explain_error` / `explain-error`, "package ... does not exist": when several jars of the failing file's build
+  have the package, the advice to change the scope names the jar that scope belongs to, not the first jar found.
+
 ## [0.2.1] - 2026-12-10
 
 ### Changed

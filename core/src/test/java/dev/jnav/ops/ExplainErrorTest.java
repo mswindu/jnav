@@ -5,7 +5,7 @@ import dev.jnav.build.Artifact;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.workspace.Workspace;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +28,9 @@ class ExplainErrorTest {
     static Path base;
     private static Workspace ws;
     private static ClassIndex ix;
+
+    @TempDir
+    Path dir;
 
     @BeforeAll
     static void buildWorkspace() throws IOException {
@@ -53,8 +56,8 @@ class ExplainErrorTest {
         ix = ws.index(Duration.ofSeconds(10));
     }
 
-    @AfterAll
-    static void closeJars() {
+    @AfterEach
+    void closeJars() {
         ZipsAccess.closeAll();
     }
 
@@ -231,6 +234,24 @@ class ExplainErrorTest {
         Path file = base.resolve("ws/app/src/main/java/App.java");
         String out = explain(mavenError(file, "package org.lib does not exist"));
         assertTrue(out.contains("It is on the main compile classpath of build app"), out);
+    }
+
+    @Test
+    void scopeAdviceNamesTheJarWithTheClosestScope() throws IOException {
+        // Both jars have the package; the test-only one comes first on the classpath, the runtime one has the better scope.
+        Path repo = Files.createDirectories(dir.resolve("repo"));
+        Path testJar = TestBuilds.jar(repo, "t-1", Map.of("org/split/Common.java", "package org.split; public class Common {}"));
+        Path runtimeJar = Files.copy(testJar, repo.resolve("r-1.jar"));
+        Path build = dir.resolve("split");
+        TestBuilds.build(build,
+                new Artifact("org.t:t:1", testJar.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath"),
+                new Artifact("org.r:r:1", runtimeJar.toString(), null, Artifact.MAIN_RUNTIME, "runtimeClasspath"));
+        Workspace split = new Workspace(build, false);
+
+        String out = ExplainError.run(split.index(Duration.ofSeconds(10)), split,
+                mavenError(build.resolve("src/main/java/App.java"), "package org.split does not exist"), Style.CLI);
+        assertTrue(out.contains("In build split it is runtime only: NOT on the compile classpath of main code"), out);
+        assertTrue(out.contains("change the scope (Maven) or configuration (Gradle) of org.r:r:1 to compile"), out);
     }
 
     @Test
