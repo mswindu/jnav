@@ -42,12 +42,27 @@ class LookupDepsTest {
         lib = TestBuilds.jarWithSources(repo, "lib-1.0", Map.of("org/lib/Greeter.java", TestBuilds.GREETER));
         Path testlib = TestBuilds.jar(repo, "testlib-1.0", Map.of(
                 "org/testonly/Fixture.java", "package org.testonly; public class Fixture {}"));
+        // no bin-2.0-sources.jar anywhere: its code is decompiled
+        Path bin = TestBuilds.jar(repo, "bin-2.0", Map.of("org/bin/Hidden.java", """
+                package org.bin;
+
+                public class Hidden {
+                    public int answer() {
+                        return secret() * 6;
+                    }
+
+                    private int secret() {
+                        return 7;
+                    }
+                }
+                """));
         project = base.resolve("project");
         Path own = Files.createDirectories(project.resolve("src/main/java/com/app"));
         Files.writeString(own.resolve("Own.java"), "package com.app; public class Own {}");
         TestBuilds.build(project,
                 TestBuilds.mainDep("org.lib:lib:1.0", lib),
-                TestBuilds.testDep("org.testonly:testlib:1.0", testlib));
+                TestBuilds.testDep("org.testonly:testlib:1.0", testlib),
+                TestBuilds.mainDep("org.bin:bin:2.0", bin));
     }
 
     @AfterEach
@@ -85,6 +100,24 @@ class LookupDepsTest {
         assertTrue(out.contains("return (\"hi \" + name).repeat(times);"), out);
         assertFalse(out.contains("return \"hi \" + name;"), out);
         assertTrue(out.contains("Other overloads:\n  public String hello(String)"), out);
+    }
+
+    @Test
+    void methodOfAJarWithoutSourcesShowsTheDecompiledCode() {
+        String out = lookup(project, "org.bin.Hidden.answer");
+        assertTrue(out.startsWith("Method org.bin.Hidden.answer"), out);
+        assertTrue(out.contains("Code: decompiled ("), out);
+        assertTrue(out.contains("return this.secret() * 6;"), out);
+    }
+
+    @Test
+    void privateMembersAreListedOnlyWhenAllMembersAreAsked() {
+        Workspace ws = new Workspace(project, false);
+        String publicOnly = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.bin.Hidden", false, Style.CLI);
+        String all = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.bin.Hidden", true, Style.CLI);
+        assertFalse(publicOnly.contains("secret()"), publicOnly);
+        assertTrue(publicOnly.contains("(public and protected members; private ones with all_members=true)"), publicOnly);
+        assertTrue(all.contains("private int secret()"), all);
     }
 
     @Test
