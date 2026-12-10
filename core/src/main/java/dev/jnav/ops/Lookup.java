@@ -417,6 +417,7 @@ public final class Lookup {
             return sb.toString();
         }
         ClassModel lastOwner = null;
+        SourceProvider.Found found = null;
         int shown = 0;
         for (Resolver.Method m : selected) {
             if (sb.length() > MAX_CHARS) {
@@ -426,9 +427,12 @@ public final class Lookup {
             }
             shown++;
             ClassModel oc = m.owner();
-            SourceText stx = SourceProvider.get(oc.ref);
+            boolean newOwner = oc != lastOwner;
+            // once per owner: a decompilation still running is waited for once, and explained once
+            if (newOwner) found = SourceProvider.find(oc.ref);
+            SourceText stx = found.text();
             sb.append('\n');
-            if (oc != lastOwner) {
+            if (newOwner) {
                 if (!oc.ref.binaryName().equals(requested.binaryName())) {
                     sb.append("Declared in ").append(oc.ref.javaName()).append(" (inherited by ").append(requested.javaName()).append(")");
                     if (oc.ref.container() != cm.ref.container()) sb.append(", from ").append(rs.where(oc.ref));
@@ -447,7 +451,7 @@ public final class Lookup {
                     : MemberExtractor.method(stx.cu(), oc.ref.nestedPath(), m.node().name, mm.ctor(), m.erased(),
                     sameArity(oc, m) == 1);
             if (r == null) sb.append(m.signature()).append('\n');
-            appendCode(sb, stx, r, oc, st);
+            appendCode(sb, found, r, oc, st, newOwner);
             MemberExtractor.Range field = r == null && stx != null ? accessorField(stx, oc, m.node().name) : null;
             if (field != null && sb.length() < MAX_CHARS) {
                 sb.append("It is a generated accessor; the field it is based on:\n");
@@ -469,10 +473,11 @@ public final class Lookup {
         sb.append("From: ").append(rs.where(cm.ref)).append('\n');
         sb.append(alsoIn(rs, cm.ref));
         sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
-        SourceText stx = SourceProvider.get(cm.ref);
+        SourceProvider.Found found = SourceProvider.find(cm.ref);
+        SourceText stx = found.text();
         if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
         MemberExtractor.Range r = stx == null ? null : MemberExtractor.field(stx.cu(), cm.ref.nestedPath(), f.name);
-        appendCode(sb, stx, r, cm, st);
+        appendCode(sb, found, r, cm, st, true);
         return sb.toString();
     }
 
@@ -512,12 +517,28 @@ public final class Lookup {
         sb.append("To see one, give its parameter types, e.g. ").append(st.lookup(example)).append('\n');
     }
 
-    static void appendCode(StringBuilder sb, SourceText stx, MemberExtractor.Range r, ClassModel cm, Style st) {
-        String file = cm.ref.topLevelBinary();
-        if (stx == null) {
-            sb.append("(no sources, and decompilation failed: only the signature above is available)\n");
+    /** @param explain whether to explain missing code in full (once per class: overloads share it) */
+    static void appendCode(StringBuilder sb, SourceProvider.Found found, MemberExtractor.Range r, ClassModel cm, Style st,
+                           boolean explain) {
+        if (found.text() != null) {
+            appendCode(sb, found.text(), r, cm, st);
             return;
         }
+        sb.append(switch (found.status()) {
+            case DECOMPILING -> explain
+                    ? "(no sources; the code is still being decompiled: repeat this call in a minute to see it. "
+                            + "The signature above is from the bytecode)\n"
+                    : "(code still being decompiled, see above)\n";
+            case BUSY -> explain
+                    ? "(no sources; the decompiler is busy with other classes: repeat this call in a minute to see the code. "
+                            + "The signature above is from the bytecode)\n"
+                    : "(code not available yet, see above)\n";
+            default -> "(no sources, and decompilation failed: only the signature above is available)\n";
+        });
+    }
+
+    static void appendCode(StringBuilder sb, SourceText stx, MemberExtractor.Range r, ClassModel cm, Style st) {
+        String file = cm.ref.topLevelBinary();
         if (r == null) {
             if (stx.cu() == null) {
                 sb.append("(could not parse the code; read the file with ").append(st.source(file)).append(")\n");

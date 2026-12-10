@@ -3,6 +3,8 @@ package dev.jnav.ops;
 import dev.jnav.TestBuilds;
 import dev.jnav.build.Artifact;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.source.DecompilerAccess;
+import dev.jnav.util.Deadline;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -14,6 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -69,7 +74,8 @@ class LookupDepsTest {
     }
 
     @AfterEach
-    void closeJars() {
+    void closeJars() throws InterruptedException {
+        DecompilerAccess.reset();
         ZipsAccess.closeAll();
     }
 
@@ -293,6 +299,46 @@ class LookupDepsTest {
 
         String out = lookup(dir.resolve("ws"), "org.s.Svc");
         assertTrue(out.contains("Code: source available (sources.jar)"), out);
+    }
+
+    private static int count(String text, String part) {
+        int n = 0;
+        for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++;
+        return n;
+    }
+
+    @Test
+    void overloadsOfSeveralClassesWithoutSourcesStayWithinTheBudget() throws Exception {
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "over-1", Map.of(
+                "org/o/Base.java", "package org.o; public class Base { public void m(String s) {} }",
+                "org/o/Sub.java", "package org.o; public class Sub extends Base { public void m(int i) {} public void m(long l) {} }"));
+        TestBuilds.build(dir.resolve("p"), TestBuilds.mainDep("org.o:over:1", jar));
+        Workspace ws = new Workspace(dir.resolve("p"), false);
+        ws.index(Duration.ofSeconds(10));
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        DecompilerAccess.use((label, top) -> {
+            runs.incrementAndGet();
+            release.await(20, TimeUnit.SECONDS);
+            return "class X {}";
+        });
+        try {
+            long t0 = System.nanoTime();
+            String out = Deadline.call(t0 + Duration.ofMillis(300).toNanos(),
+                    () -> Lookup.run(ws.index(Duration.ZERO), ws, "org.o.Sub.m", false, Style.CLI));
+            double took = (System.nanoTime() - t0) / 1e9;
+            assertTrue(took < 1.3, "the call took " + took + " s");
+            assertTrue(out.contains("public void m(int)") && out.contains("public void m(long)") && out.contains("public void m(String)"), out);
+            // explained once per class (Sub, Base), the second overload of Sub refers to it
+            assertEquals(2, count(out, "(no sources; the code is still being decompiled: repeat this call in a minute"), out);
+            assertEquals(1, count(out, "(code still being decompiled, see above)"), out);
+            // one run per class; the second may still be starting on its own thread when the call has answered
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (runs.get() < 2 && System.nanoTime() < deadline) Thread.sleep(10);
+            assertEquals(2, runs.get());
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test

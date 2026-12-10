@@ -15,6 +15,7 @@ import dev.jnav.ops.ExplainError;
 import dev.jnav.ops.Lookup;
 import dev.jnav.ops.SourceOp;
 import dev.jnav.ops.Style;
+import dev.jnav.util.Deadline;
 import dev.jnav.util.Log;
 import dev.jnav.workspace.Workspace;
 import dev.jnav.workspace.Workspaces;
@@ -44,6 +45,14 @@ public final class McpServer {
      * decompilation (at most {@link dev.jnav.source.Decompiler#TIMEOUT_SECONDS}) must stay below that.
      */
     private static final Duration FIRST_WAIT = Duration.ofSeconds(30);
+    /**
+     * Time from the arrival of a call to its answer: {@link #FIRST_WAIT} plus one decompilation
+     * ({@link dev.jnav.source.Decompiler#TIMEOUT_SECONDS}). Waits inside a call take what is left of it
+     * ({@link Deadline}), so time in the queue or a second decompilation cannot push the answer past the client's limit.
+     */
+    static final Duration REQUEST_BUDGET = FIRST_WAIT.plusSeconds(dev.jnav.source.Decompiler.TIMEOUT_SECONDS);
+    /** Tool calls run at the same time: clients call read-only tools in parallel, and most of a call is waiting. */
+    static final int POOL_SIZE = 4;
 
     static final String INSTRUCTIONS = "jnav shows the real code of the Java libraries (jar dependencies, including internal "
             + "company libraries) and JDK classes used by this project, in the exact versions on the project's classpath. "
@@ -52,17 +61,25 @@ public final class McpServer {
 
     private final PrintStream out;
     private final Path defaultDir;
-    private final Workspaces workspaces = new Workspaces(false);
+    private final Workspaces workspaces;
+    private final Duration firstWait;
     private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+    private final ExecutorService worker = Executors.newFixedThreadPool(POOL_SIZE, r -> {
         Thread t = new Thread(r, "jnav-tools");
-        t.setDaemon(true);
+        t.setDaemon(true); // a call still waiting must not keep the server alive after stdin closed
         return t;
     });
 
     McpServer(PrintStream out, Path defaultDir) {
+        this(out, defaultDir, new Workspaces(false), FIRST_WAIT);
+    }
+
+    /** Tests: workspaces without real build tools, a shorter wait for dependency resolution. */
+    McpServer(PrintStream out, Path defaultDir, Workspaces workspaces, Duration firstWait) {
         this.out = out;
         this.defaultDir = defaultDir;
+        this.workspaces = workspaces;
+        this.firstWait = firstWait;
     }
 
     public static void runStdio(Path defaultDir) throws IOException {
@@ -123,7 +140,10 @@ public final class McpServer {
             }
             case "ping" -> reply(id, new JsonObject());
             case "tools/list" -> reply(id, toolsList());
-            case "tools/call" -> worker.submit(() -> reply(id, callTool(params)));
+            case "tools/call" -> {
+                long arrived = System.nanoTime();
+                worker.execute(() -> reply(id, callTool(params, arrived)));
+            }
             case "resources/list" -> reply(id, single("resources", new JsonArray()));
             case "resources/templates/list" -> reply(id, single("resourceTemplates", new JsonArray()));
             case "prompts/list" -> reply(id, single("prompts", new JsonArray()));
@@ -239,13 +259,18 @@ public final class McpServer {
     }
 
     JsonObject callTool(JsonObject params) {
+        return callTool(params, System.nanoTime());
+    }
+
+    /** @param arrived {@link System#nanoTime} when the call arrived: the time it waited in the queue counts */
+    JsonObject callTool(JsonObject params, long arrived) {
         String name = str(params, "name");
         JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject();
         String text;
         boolean isError = false;
         long t0 = System.currentTimeMillis();
         try {
-            text = runTool(name, args);
+            text = Deadline.call(arrived + REQUEST_BUDGET.toNanos(), () -> runTool(name, args, arrived));
         } catch (BadRequest e) {
             text = e.getMessage();
             isError = true;
@@ -255,7 +280,8 @@ public final class McpServer {
             isError = true;
         }
         text = Lookup.cap(text);
-        Log.info("tool " + name + " " + args + " -> " + text.length() + " chars in " + (System.currentTimeMillis() - t0) + " ms");
+        Log.info("tool " + name + " " + args + " -> " + text.length() + " chars in " + (System.currentTimeMillis() - t0)
+                + " ms after " + (System.nanoTime() - arrived) / 1_000_000 + " ms since arrival");
         JsonObject r = new JsonObject();
         JsonArray content = new JsonArray();
         JsonObject c = new JsonObject();
@@ -267,25 +293,28 @@ public final class McpServer {
         return r;
     }
 
-    private String runTool(String name, JsonObject args) {
+    private String runTool(String name, JsonObject args, long arrived) {
         String pd = str(args, "project_dir");
         Path dir = pd == null ? defaultDir : Path.of(pd);
         if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
         Workspace ws = workspaces.get(dir);
+        // what is left of the wait after the queue and the discovery of the builds
+        Duration firstWait = this.firstWait.minusNanos(System.nanoTime() - arrived);
+        if (firstWait.isNegative()) firstWait = Duration.ZERO;
         return switch (name == null ? "" : name) {
             case "java_lookup" -> {
                 String q = first(args, "query", "name", "class", "symbol");
                 if (q == null) throw new BadRequest("Missing 'query'. Example: {\"query\": \"RestClient.Builder.baseUrl\"}");
-                yield Lookup.run(ws.index(FIRST_WAIT), ws, q, bool(args, "all_members"), Style.MCP);
+                yield Lookup.run(ws.index(firstWait), ws, q, bool(args, "all_members"), Style.MCP);
             }
             case "java_source" -> {
                 String n = first(args, "name", "class", "query", "path");
-                yield SourceOp.run(ws.index(FIRST_WAIT), ws, n, integer(args, "from_line"), integer(args, "to_line"),
+                yield SourceOp.run(ws.index(firstWait), ws, n, integer(args, "from_line"), integer(args, "to_line"),
                         str(args, "artifact"), Style.MCP);
             }
             case "java_explain_error" -> {
                 String o = first(args, "compiler_output", "output", "error", "text");
-                yield ExplainError.run(ws.index(FIRST_WAIT), ws, o, Style.MCP);
+                yield ExplainError.run(ws.index(firstWait), ws, o, Style.MCP);
             }
             default -> throw new BadRequest("Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.");
         };

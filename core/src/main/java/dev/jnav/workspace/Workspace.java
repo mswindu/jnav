@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * All builds under a start directory and the class index built from their dependencies.
@@ -44,7 +45,7 @@ public final class Workspace {
         ResolvedBuild run(BuildRoot root, String key, Path workDir) throws IOException;
     }
 
-    private static final ToolRunner BUILD_TOOLS = (root, key, work) -> root.kind() == BuildRoot.Kind.GRADLE
+    static final ToolRunner BUILD_TOOLS = (root, key, work) -> root.kind() == BuildRoot.Kind.GRADLE
             ? GradleResolver.resolve(root, key, work)
             : MavenResolver.resolve(root, key, work);
 
@@ -91,6 +92,7 @@ public final class Workspace {
     private volatile ProjectClasses projectClasses;
     private volatile boolean started;
     private volatile long lastCheck;
+    private final ReentrantLock checking = new ReentrantLock();
     private final ToolRunner tools;
     /** The list of each build the index was built from (null: none). */
     private volatile Map<BuildState, ResolvedBuild> indexed = Map.of();
@@ -128,11 +130,14 @@ public final class Workspace {
     }
 
     /** Starts background resolution of all builds (once). */
-    public synchronized void start() {
-        if (started) return;
-        started = true;
-        lastCheck = System.currentTimeMillis();
-        exec.submit(this::resolveAll);
+    public void start() {
+        if (started) return; // without the monitor: an index build may hold it
+        synchronized (this) {
+            if (started) return;
+            started = true;
+            lastCheck = System.currentTimeMillis();
+            exec.submit(this::resolveAll);
+        }
     }
 
     /**
@@ -192,10 +197,15 @@ public final class Workspace {
         }
         ClassIndex ix = index;
         if (ix == null) {
-            rebuildIndex();
+            buildFirstIndex();
             ix = index;
         }
         return ix;
+    }
+
+    /** Calls that found no index wait for one build of it, not one each. */
+    private synchronized void buildFirstIndex() {
+        if (index == null) rebuildIndex();
     }
 
     /** A build without a list yet, or with changed build files, is being resolved and not in the index yet. */
@@ -390,11 +400,20 @@ public final class Workspace {
      * (in the background). Re-reads jars that changed on disk.
      */
     private void recheckIfChanged() {
-        long now = System.currentTimeMillis();
-        synchronized (this) {
-            if (now - lastCheck < RECHECK_MS) return;
-            lastCheck = now;
+        // One checker at a time, and not this object's monitor: an index build holds that for seconds, and the
+        // calls arriving meanwhile must not all wait for it. A call that finds a check running goes on without one.
+        if (!checking.tryLock()) return;
+        try {
+            recheck();
+        } finally {
+            checking.unlock();
         }
+    }
+
+    private void recheck() {
+        long now = System.currentTimeMillis();
+        if (now - lastCheck < RECHECK_MS) return;
+        lastCheck = now;
         for (BuildState b : builds) {
             // by the flag, not the status: the status is final before the previous resolution has cleared its flags
             if (b.queued) continue;
