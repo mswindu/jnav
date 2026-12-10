@@ -42,13 +42,21 @@ jobs:
           node-version: 20
 
       - name: Build and unit tests
-        run: node tools/build.mjs
+        shell: bash
+        run: |
+          set -o pipefail
+          node tools/build.mjs 2>&1 | tee "$RUNNER_TEMP/build.log"
 
-      # Failed tests as annotations: visible in the run summary without opening the log.
+      # Failed tests and the end of the build output as annotations: visible in the run summary without the log.
       - name: Report failed tests
         if: failure()
         shell: bash
         run: |
+          if [ -f "$RUNNER_TEMP/build.log" ]; then
+            msg=$(grep -vE '^\[INFO\] (Download|Progress)' "$RUNNER_TEMP/build.log" | tail -n 40 | head -c 3500 \
+              | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
+            echo "::error title=build output (last lines)::$msg"
+          fi
           for f in core/target/surefire-reports/*.txt; do
             [ -f "$f" ] || continue
             grep -qE '<<< (FAILURE|ERROR)!' "$f" || continue
