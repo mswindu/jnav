@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README and `jnav help`: how to use a `settings.xml` that lies in the project (it is not picked up by itself, as with
+  `mvn`), and how to update jnav. The English README now also describes installing from a `.tgz` without npmjs.com.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

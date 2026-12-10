@@ -73,9 +73,27 @@ jnav java        # which JDK jnav runs on
 
 The package is published under the `@mswindu` scope; the command it installs is `jnav`.
 
+Without access to npmjs.com (through a mirror or from a file): `npm install -g jnav-<version>.tgz`. The `.tgz` is
+attached to every [GitHub release](https://github.com/mswindu/jnav/releases).
+
 jnav picks the JDK in this order: `JNAV_JAVA_HOME` if set; otherwise the newest JDK 21+ among `JAVA_HOME`,
 the usual install locations (Windows `Program Files\<vendor>`, macOS `java_home`/Homebrew, Linux `/usr/lib/jvm`,
 `~/.jdks`, SDKMAN, asdf) and `PATH`.
+
+### Update
+
+```
+npm install -g @mswindu/jnav@latest
+jnav version
+```
+
+`npm view @mswindu/jnav version` shows the latest version; what changed is in the
+[changelog](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md).
+Then restart the agent (or reload its MCP servers): a running `jnav mcp` stays on the old version until it restarts.
+On Windows quit the agents that use jnav before updating: a running jnav keeps its jar open, and npm may fail to
+replace it (`EBUSY`, `EPERM`). Trusted directories, `jnav maven` options and caches are kept; if the new version
+resolves dependencies differently, the first request after the update resolves them again. Without access to
+npmjs.com, install the new release's `.tgz` the same way as the first time.
 
 ## Setup
 
@@ -161,7 +179,18 @@ jnav maven ~/work/my-workspace --reset
 ```
 
 Other options: `--global-settings <file>`, `--home <Maven directory>`, `--plugin-version <v>`, `--no-args`,
-`--compile`. In `.mvn/maven.config` put `-s` and the path on two lines: Maven 3.9+ reads each line as one argument.
+`--compile`.
+
+A `settings.xml` that merely lies in the project is not used by itself (plain `mvn` ignores it too). From the
+project root:
+
+```
+jnav maven . --settings settings.xml   # relative to the current directory, stored as an absolute path
+jnav maven .                           # settings.xml: <project>/settings.xml (jnav maven ...)
+```
+
+To make `mvn`, IntelliJ IDEA and CI use it as well, put it into the project's `.mvn/maven.config` instead: `-s` and
+`settings.xml` on two lines (Maven 3.9+ reads each line as one argument; the path is relative to the project root).
 
 **Environment variables in settings.xml** (`${env.NEXUS_PASSWORD}` and the like) reach Maven from:
 - the environment jnav was started with. An agent started from the GUI does not get variables from `~/.bashrc` or

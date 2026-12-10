@@ -312,6 +312,15 @@ public final class Main {
                   jnav version
 
                 Options: --project <dir> (default: current directory or JNAV_PROJECT_DIR)
+
+                Maven examples (run in the project root):
+                  jnav maven .                              settings.xml, repository and Maven in use, and why
+                  jnav maven . --settings settings.xml      use the project's settings.xml for every build below;
+                                                            a settings.xml in the project is not used by itself
+                                                            (neither by mvn); the path is stored as absolute
+                  jnav maven . --reset                      back to automatic detection
+
+                Update: npm install -g @mswindu/jnav@latest, then restart the agent
                 """.formatted(VERSION));
     }
 }
