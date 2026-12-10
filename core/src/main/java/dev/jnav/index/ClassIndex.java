@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Names of all classes of a workspace (L0): JDK first, then dependency jars in classpath order; and which builds of
@@ -23,12 +24,16 @@ public final class ClassIndex {
 
     private final List<Container> containers;
     private final Map<Container, List<Container.Use>> uses;
+    /** The class list each container gave when this index was built, to notice a jar re-read since then. */
+    private final Map<Container, List<String>> listed;
     private final Map<String, List<ClassRef>> byName = new HashMap<>();
     private final Map<String, List<String>> bySimpleLower = new HashMap<>();
 
-    private ClassIndex(List<Container> containers, Map<Container, List<Container.Use>> uses) {
+    private ClassIndex(List<Container> containers, Map<Container, List<Container.Use>> uses,
+                       Map<Container, List<String>> listed) {
         this.containers = containers;
         this.uses = uses;
+        this.listed = listed;
     }
 
     /**
@@ -36,12 +41,14 @@ public final class ClassIndex {
      *             with its best rank
      */
     public static ClassIndex build(List<Container> containers, Map<Container, List<Container.Use>> uses) {
-        containers.parallelStream().forEach(Container::classNames);
+        // One call per container: a second one could already see a jar re-read by another workspace.
+        Map<Container, List<String>> listed = new ConcurrentHashMap<>();
+        containers.parallelStream().forEach(c -> listed.put(c, c.classNames()));
         Map<Container, List<Container.Use>> byContainer = new HashMap<>();
         uses.forEach((c, us) -> byContainer.put(c, bestPerBuild(us)));
-        ClassIndex ix = new ClassIndex(List.copyOf(containers), Map.copyOf(byContainer));
+        ClassIndex ix = new ClassIndex(List.copyOf(containers), Map.copyOf(byContainer), Map.copyOf(listed));
         for (Container c : containers) {
-            for (String internal : c.classNames()) {
+            for (String internal : listed.get(c)) {
                 if (isAnonymousOrLocal(internal)) continue;
                 String bin = internal.replace('/', '.');
                 List<ClassRef> refs = ix.byName.get(bin);
@@ -79,6 +86,16 @@ public final class ClassIndex {
 
     public List<Container> containers() {
         return containers;
+    }
+
+    /**
+     * False if the container's classes were re-read since this index was built: a jar changed on disk, noticed by
+     * this or another workspace of the process ({@link JarContainer#refreshIfChanged} is true for one caller only).
+     * A container gives the same list object until it is re-read. A container not in this index is current.
+     */
+    public boolean isCurrent(Container c) {
+        List<String> l = listed.get(c);
+        return l == null || c.classNames() == l;
     }
 
     /** Builds of this workspace that use the container, sorted by build name; none for the JDK. */

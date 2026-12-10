@@ -1,6 +1,7 @@
 package dev.jnav.workspace;
 
 import dev.jnav.TestBuilds;
+import dev.jnav.index.JarContainer;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.ops.Lookup;
 import dev.jnav.ops.Style;
@@ -39,8 +40,12 @@ class WorkspaceTest {
         return TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), name, Map.of("META-INF/x.properties", "a=1\n"));
     }
 
+    private static String lookup(Workspace ws, String query) {
+        return Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, false, Style.CLI);
+    }
+
     private static String from(Workspace ws, String query) {
-        String out = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, false, Style.CLI);
+        String out = lookup(ws, query);
         return out.lines().filter(l -> l.startsWith("From: ")).findFirst().orElse(out);
     }
 
@@ -60,6 +65,47 @@ class WorkspaceTest {
 
         assertEquals("From: org.x:x:1 (build: b)", from(ws, "org.x.Tool"));
         assertEquals("From: org.x:x:1 (build: b)", from(resolved(dir), "org.x.Tool"));
+    }
+
+    @Test
+    void jarRebuiltOnDiskIsReadAgainInEveryWorkspace() throws IOException, InterruptedException {
+        String tool = "package org.x; public class Tool {}";
+        Path x = TestBuilds.jarWithSources(Files.createDirectories(dir.resolve("repo")), "x-1", Map.of(
+                "org/x/Tool.java", tool, "org/x/Gone.java", "package org.x; public class Gone {}"));
+        Path specs = dir.resolve("specs");
+        TestBuilds.build(specs.resolve("one"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        // an MCP server: the top folder at warmup, then project_dir of the repository; both use the same jar
+        Workspace top = resolved(specs);
+        Workspace repo = resolved(specs.resolve("one"));
+
+        TestBuilds.replaceJar(x, Map.of("org/x/Tool.java", tool, "org/x/Added.java", "package org.x; public class Added {}"));
+        Thread.sleep(Workspace.RECHECK_MS + 200);
+
+        // the first workspace to check notices the change; the second must re-read it too
+        for (Workspace ws : new Workspace[] {top, repo}) {
+            String added = lookup(ws, "org.x.Added");
+            assertTrue(added.contains("Full name: org.x.Added"), ws.dir() + ": " + added);
+            String gone = lookup(ws, "org.x.Gone");
+            assertTrue(gone.startsWith("Nothing named 'org.x.Gone' was found"), ws.dir() + ": " + gone);
+            assertTrue(gone.contains("there is no such class on the project's classpath"), ws.dir() + ": " + gone);
+        }
+    }
+
+    @Test
+    void jarReReadByAnotherWorkspaceMakesResultsIncompleteUntilTheNextCheck() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        TestBuilds.build(dir.resolve("one"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        Workspace ws = resolved(dir.resolve("one"));
+        assertNull(ws.incompleteNote());
+
+        TestBuilds.replaceJar(x, Map.of("org/x/Tool.java", "package org.x; public class Tool { public void more() {} }"));
+        // what another workspace of the process does at its check: this one has not checked yet
+        JarContainer jar = JarContainer.of(x, TestBuilds.TOOL, null);
+        assertTrue(jar.refreshIfChanged());
+        jar.classNames();
+
+        String note = ws.incompleteNote();
+        assertTrue(note != null && note.contains("org.x:x:1: the jar changed on disk and is being re-read; repeat the call"), note);
     }
 
     @Test

@@ -5,6 +5,7 @@ import dev.jnav.build.BuildInputs;
 import dev.jnav.build.BuildRoot;
 import dev.jnav.build.ClasspathCache;
 import dev.jnav.build.ResolvedBuild;
+import dev.jnav.index.ZipsAccess;
 
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
@@ -13,6 +14,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +106,24 @@ public final class TestBuilds {
             }
         }
         return jar;
+    }
+
+    /**
+     * Replaces {@code jar} (and its sources jar, if any) with one built from these files, as a user rebuilding a
+     * SNAPSHOT does. Built elsewhere ({@link #jar} packs its whole work directory, old classes included), copied over
+     * with a later modification time: a jar is re-read when its size or modification time changes, and some file
+     * systems keep the time in whole seconds.
+     */
+    public static void replaceJar(Path jar, Map<String, String> files) throws IOException {
+        String name = jar.getFileName().toString().replaceFirst("\\.jar$", "");
+        Path fresh = jarWithSources(Files.createTempDirectory(jar.getParent(), "rebuilt-"), name, files);
+        ZipsAccess.closeAll(); // Windows: an open jar cannot be replaced
+        Files.copy(fresh, jar, StandardCopyOption.REPLACE_EXISTING);
+        Path sources = jar.resolveSibling(name + "-sources.jar");
+        if (Files.exists(sources)) {
+            Files.copy(fresh.resolveSibling(name + "-sources.jar"), sources, StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.setLastModifiedTime(jar, FileTime.fromMillis(System.currentTimeMillis() + 5_000));
     }
 
     /** A jar on the compile classpath of main code (Gradle {@code compileClasspath}). */

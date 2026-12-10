@@ -13,7 +13,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JarContainerTest {
@@ -28,6 +30,43 @@ class JarContainerTest {
     /** A jar with raw entries (no {@code .java} files, they would be compiled): listing it does not parse class files. */
     private static Path jar(Path in, String name, Map<String, String> entries) throws IOException {
         return TestBuilds.jar(Files.createDirectories(in), name, entries);
+    }
+
+    private static final String A = "package org.lib; public class A {}";
+    private static final String B = "package org.lib; public class B {}";
+
+    @Test
+    void jarRebuiltOnDiskIsReadAgain() throws IOException {
+        Path jar = TestBuilds.jarWithSources(dir.resolve("repo"), "lib-1.0", Map.of("org/lib/A.java", A));
+        JarContainer c = JarContainer.of(jar, "org.lib:lib:1.0", null);
+        List<String> before = c.classNames();
+        assertFalse(c.refreshIfChanged());
+        assertSame(before, c.classNames());
+
+        TestBuilds.replaceJar(jar, Map.of("org/lib/A.java", A, "org/lib/B.java", B, "META-INF/b.properties", "b=1\n"));
+        assertTrue(c.refreshIfChanged());
+        // the first call after the reset may be any of them: none returns null
+        assertEquals(List.of("META-INF/b.properties"), c.resourceNames());
+        assertFalse(c.broken());
+        List<String> after = c.classNames();
+        assertNotSame(before, after);
+        assertEquals(List.of("org/lib/A", "org/lib/B"), after);
+
+        assertFalse(c.refreshIfChanged());
+        assertSame(after, c.classNames());
+    }
+
+    @Test
+    void sameFileWithOtherCoordinatesIsAnotherContainer() throws IOException {
+        Path jar = jar(dir, "tool", Map.of("org/x/Tool.class", "raw"));
+        JarContainer a = JarContainer.of(jar, "com.a:tool:1", null);
+        JarContainer b = JarContainer.of(jar, "com.b:tool:2", null);
+
+        assertSame(a, JarContainer.of(jar, "com.a:tool:1", null));
+        assertNotSame(a, b);
+        assertEquals("com.a:tool:1", a.label());
+        assertEquals("com.b:tool:2", b.label());
+        assertEquals(List.of("org/x/Tool"), b.classNames());
     }
 
     @Test

@@ -8,6 +8,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
@@ -16,28 +17,45 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public final class JarContainer extends Container {
-    private static final Map<Path, JarContainer> ALL = new ConcurrentHashMap<>();
+    private record Key(Path jar, String coords) {}
+
+    /**
+     * Table of contents of the jar, replaced as a whole when the jar changes on disk: readers take one snapshot and
+     * never see a half-reset state. A new snapshot is a new list object, which tells indexes built from the old one
+     * that they are out of date ({@link ClassIndex#isCurrent}).
+     *
+     * @param stamp size and modification time of the jar when it was read
+     */
+    private record Toc(List<String> classes, List<String> resources, boolean broken, String stamp) {}
+
+    private static final Map<Key, JarContainer> ALL = new ConcurrentHashMap<>();
 
     private final Path jar;
     private final String coords;
     private volatile Path sources;
     private volatile boolean sourcesSearched;
-    private volatile List<String> classes;
-    private volatile List<String> resources;
-    private volatile boolean broken;
-    /** Size and modification time of the jar when its table of contents was read. */
-    private volatile String stamp;
+    private volatile Toc toc;
 
     private JarContainer(Path jar, String coords) {
         this.jar = jar;
         this.coords = coords;
     }
 
-    /** One instance per jar per process, so the table of contents is read once. */
+    /**
+     * One instance per jar file and coordinates per process, so the table of contents is read once. The same file
+     * under other coordinates (a Maven system-scope jar declared differently in two projects) is another instance,
+     * so each project sees its own coordinates.
+     */
     public static JarContainer of(Path jar, String coords, Path sources) {
-        JarContainer c = ALL.computeIfAbsent(jar.toAbsolutePath().normalize(), p -> new JarContainer(p, coords));
-        if (sources != null && c.sources == null) c.sources = sources;
+        Path p = jar.toAbsolutePath().normalize();
+        JarContainer c = ALL.computeIfAbsent(new Key(p, coords), k -> new JarContainer(p, coords));
+        c.addSources(sources);
         return c;
+    }
+
+    /** Sources jar given by a build, kept if none is known yet. */
+    public void addSources(Path sources) {
+        if (sources != null && this.sources == null) this.sources = sources;
     }
 
     public Path jar() {
@@ -56,51 +74,52 @@ public final class JarContainer extends Container {
 
     @Override
     public boolean broken() {
-        list();
-        return broken;
+        return toc().broken();
     }
 
     @Override
     public List<String> classNames() {
-        list();
-        return classes;
+        return toc().classes();
     }
 
     @Override
     public List<String> resourceNames() {
-        list();
-        return resources;
+        return toc().resources();
     }
 
-    private void list() {
-        if (classes != null) return;
+    private Toc toc() {
+        Toc t = toc;
+        if (t != null) return t;
         synchronized (this) {
-            if (classes != null) return;
-            List<String> c = new ArrayList<>();
-            List<String> r = new ArrayList<>();
-            stamp = currentStamp();
-            broken = false;
-            try (ZipFile z = new ZipFile(jar.toFile())) {
-                Enumeration<? extends ZipEntry> en = z.entries();
-                while (en.hasMoreElements()) {
-                    ZipEntry e = en.nextElement();
-                    if (e.isDirectory()) continue;
-                    String n = e.getName();
-                    if (n.contains("..") || n.startsWith("/")) continue; // malformed or hostile entry names
-                    if (n.endsWith(".class")) {
-                        if (n.startsWith("META-INF/") || n.endsWith("module-info.class") || n.endsWith("package-info.class")) continue;
-                        c.add(n.substring(0, n.length() - 6));
-                    } else {
-                        r.add(n);
-                    }
-                }
-            } catch (IOException | RuntimeException e) {
-                Log.warn("cannot read jar " + jar, e);
-                broken = true;
-            }
-            resources = r;
-            classes = c;
+            if (toc == null) toc = read();
+            return toc;
         }
+    }
+
+    private Toc read() {
+        List<String> c = new ArrayList<>();
+        List<String> r = new ArrayList<>();
+        String stamp = currentStamp();
+        boolean broken = false;
+        try (ZipFile z = new ZipFile(jar.toFile())) {
+            Enumeration<? extends ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                ZipEntry e = en.nextElement();
+                if (e.isDirectory()) continue;
+                String n = e.getName();
+                if (n.contains("..") || n.startsWith("/")) continue; // malformed or hostile entry names
+                if (n.endsWith(".class")) {
+                    if (n.startsWith("META-INF/") || n.endsWith("module-info.class") || n.endsWith("package-info.class")) continue;
+                    c.add(n.substring(0, n.length() - 6));
+                } else {
+                    r.add(n);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.warn("cannot read jar " + jar, e);
+            broken = true;
+        }
+        return new Toc(Collections.unmodifiableList(c), Collections.unmodifiableList(r), broken, stamp);
     }
 
     private String currentStamp() {
@@ -113,13 +132,15 @@ public final class JarContainer extends Container {
 
     /**
      * True if the jar changed on disk since its classes were listed (a SNAPSHOT rebuilt by the user);
-     * the next listing reads it again.
+     * the next listing reads it again. True for the first caller only: other indexes built from the old listing
+     * learn it from {@link ClassIndex#isCurrent}.
      */
     public boolean refreshIfChanged() {
-        if (classes == null || currentStamp().equals(stamp)) return false;
+        Toc t = toc;
+        if (t == null || currentStamp().equals(t.stamp())) return false;
         synchronized (this) {
-            classes = null;
-            resources = null;
+            if (toc != t) return false; // another caller reset it first
+            toc = null;
             sourcesSearched = false;
         }
         return true;
