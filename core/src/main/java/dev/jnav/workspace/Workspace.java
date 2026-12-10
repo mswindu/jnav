@@ -21,10 +21,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,7 +34,7 @@ public final class Workspace {
     public enum Status { PENDING, RESOLVING, READY, UNTRUSTED, FAILED }
 
     /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
-    private static final long RECHECK_MS = 2_000;
+    static final long RECHECK_MS = 2_000;
     private static final long RETRY_FAILED_MS = 120_000;
 
     public static final class BuildState {
@@ -50,6 +48,14 @@ public final class Workspace {
         public volatile long startedAt;
         /** Re-resolving because the build files changed: calls wait for it, as for the first resolution. */
         public volatile boolean refreshing;
+        /**
+         * Calls wait until this resolution is in the index (a build without a list yet, or a refresh). Cleared only
+         * after the index is rebuilt: the status turns READY before that, and an index without the build would make
+         * "not found" look definitive.
+         */
+        volatile boolean awaited = true;
+        /** A resolution is queued or running; cleared with {@link #awaited}, so a new one cannot lose its flags. */
+        volatile boolean queued = true;
 
         BuildState(BuildRoot root, String name) {
             this.root = root;
@@ -109,8 +115,8 @@ public final class Workspace {
     }
 
     /**
-     * Index of JDK and resolved dependencies. Waits up to {@code maxWait} for builds that have no
-     * dependency list yet; builds being re-resolved keep serving their previous list.
+     * Index of JDK and resolved dependencies. Waits up to {@code maxWait} for builds without a list and for builds
+     * whose build files changed, until their list is in the index; background retries keep serving the current list.
      */
     public ClassIndex index(Duration maxWait) {
         start();
@@ -134,10 +140,10 @@ public final class Workspace {
         return ix;
     }
 
-    /** A build has no list yet, or its build files changed and the new list is being resolved. */
+    /** A build without a list yet, or with changed build files, is being resolved and not in the index yet. */
     private boolean waiting() {
         for (BuildState b : builds) {
-            if ((b.status == Status.PENDING || b.status == Status.RESOLVING) && (!b.hasResult() || b.refreshing)) return true;
+            if (b.awaited) return true;
         }
         return false;
     }
@@ -202,10 +208,15 @@ public final class Workspace {
             b.stale = b.hasResult();
             b.status = b.hasResult() ? Status.READY : Status.FAILED;
         } finally {
-            b.refreshing = false;
-            rebuildIndex();
-            synchronized (settled) {
-                settled.notifyAll();
+            try {
+                rebuildIndex();
+            } finally {
+                b.refreshing = false;
+                b.awaited = false;
+                b.queued = false;
+                synchronized (settled) {
+                    settled.notifyAll();
+                }
             }
         }
     }
@@ -240,7 +251,8 @@ public final class Workspace {
         projectClasses = ProjectClasses.scan(roots());
         List<Container> cs = new ArrayList<>();
         cs.add(JdkContainer.get());
-        Set<Container> seen = new LinkedHashSet<>();
+        // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
+        Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
             if (r == null || r.artifacts() == null) continue;
@@ -248,11 +260,16 @@ public final class Workspace {
                 // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
                 if (projectClasses.isModule(b.root.dir(), a.coords())) continue;
                 JarContainer c = JarContainer.of(Path.of(a.jar()), a.coords(), a.sources() == null ? null : Path.of(a.sources()));
-                c.used(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope());
-                if (seen.add(c)) cs.add(c);
+                List<Container.Use> us = uses.get(c);
+                if (us == null) {
+                    us = new ArrayList<>();
+                    uses.put(c, us);
+                    cs.add(c);
+                }
+                us.add(new Container.Use(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope()));
             }
         }
-        index = ClassIndex.build(cs);
+        index = ClassIndex.build(cs, uses);
     }
 
     /**
@@ -267,7 +284,8 @@ public final class Workspace {
             lastCheck = now;
         }
         for (BuildState b : builds) {
-            if (b.status == Status.PENDING || b.status == Status.RESOLVING) continue;
+            // by the flag, not the status: the status is final before the previous resolution has cleared its flags
+            if (b.queued) continue;
             boolean again;
             boolean wait = false;
             if (b.status == Status.UNTRUSTED) {
@@ -284,6 +302,9 @@ public final class Workspace {
             }
             if (again) {
                 b.refreshing = wait;
+                // as before: calls wait for a build without a list (just trusted, retry after a failure) or for a refresh
+                b.awaited = wait || !b.hasResult();
+                b.queued = true;
                 b.status = Status.RESOLVING;
                 b.startedAt = now;
                 exec.submit(() -> resolve(b));
@@ -351,10 +372,12 @@ public final class Workspace {
         }
         long now = System.currentTimeMillis();
         for (BuildState b : builds) {
-            switch (b.status) {
+            // awaited: index() gave up waiting before the list reached the index, whatever the status says
+            Status status = b.awaited ? Status.RESOLVING : b.status;
+            switch (status) {
                 case PENDING, RESOLVING -> {
                     long secs = b.startedAt == 0 ? 0 : (now - b.startedAt) / 1000;
-                    if (!b.hasResult()) {
+                    if (!b.hasResult() || b.awaited && !b.refreshing) {
                         notes.add(b.name + ": dependencies are still being resolved by " + b.root.label()
                                 + " (" + secs + " s so far); repeat the call in a minute");
                     } else if (b.refreshing) {

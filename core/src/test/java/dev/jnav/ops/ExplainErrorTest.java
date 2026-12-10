@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExplainErrorTest {
@@ -218,6 +219,45 @@ class ExplainErrorTest {
         Path file = base.resolve("ws/other/src/main/java/App.java");
         String out = explain(mavenError(file, "package org.lib does not exist"));
         assertTrue(out.contains("It is NOT a dependency of build other, where the failing file is: add org.lib:lib:1.0"), out);
+    }
+
+    private static String explainIn(Workspace w, String compilerOutput) {
+        return ExplainError.run(w.index(Duration.ofSeconds(10)), w, compilerOutput, Style.CLI);
+    }
+
+    private static Workspace indexed(Path start) {
+        Workspace w = new Workspace(start, false);
+        w.index(Duration.ofSeconds(10));
+        return w;
+    }
+
+    @Test
+    void packageOfADependencyNamesOnlyBuildsOfThisWorkspace() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        TestBuilds.build(dir.resolve("foreign"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        indexed(dir.resolve("foreign"));
+        Path app = dir.resolve("ws/app");
+        TestBuilds.build(app, TestBuilds.mainDep(TestBuilds.TOOL, x));
+
+        String out = explainIn(new Workspace(dir.resolve("ws"), false),
+                mavenError(app.resolve("src/main/java/App.java"), "package org.x does not exist"));
+        assertTrue(out.contains("Package org.x is in:"), out);
+        assertTrue(out.contains("  org.x:x:1 (build: app)   e.g. org.x.Tool\n"), out);
+        assertTrue(out.contains("It is on the main compile classpath of build app."), out);
+        assertFalse(out.contains("foreign"), out);
+    }
+
+    @Test
+    void packageWithAnotherScopeInEachBuildIsMarkedPerBuild() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path one = dir.resolve("ws/one");
+        TestBuilds.build(one, TestBuilds.testDep(TestBuilds.TOOL, x));
+        TestBuilds.build(dir.resolve("ws/two"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+
+        String out = explainIn(new Workspace(dir.resolve("ws"), false),
+                mavenError(one.resolve("src/main/java/App.java"), "package org.x does not exist"));
+        assertTrue(out.contains("  org.x:x:1 (build: one, two) [in one: test classpath only: NOT available to main code]   e.g. org.x.Tool\n"), out);
+        assertTrue(out.contains("In build one it is test classpath only"), out);
     }
 
     @Test

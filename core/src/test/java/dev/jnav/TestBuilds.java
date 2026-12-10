@@ -50,7 +50,20 @@ public final class TestBuilds {
             }
             """;
 
+    /** Coordinates of {@link #toolJar}. */
+    public static final String TOOL = "org.x:x:1";
+
     private TestBuilds() {}
+
+    /**
+     * {@code dir/x-1.jar} (with sources): class {@code org.x.Tool} with method {@code run()}, resource
+     * {@code META-INF/x.properties}. A jar of its own per test: jar containers are shared by the whole process.
+     */
+    public static Path toolJar(Path dir) throws IOException {
+        return jarWithSources(Files.createDirectories(dir), "x-1", Map.of(
+                "org/x/Tool.java", "package org.x; public class Tool { public void run() {} }",
+                "META-INF/x.properties", "x=1\n"));
+    }
 
     /**
      * Writes {@code dir/name.jar}. Files ending in {@code .java} are compiled with {@code --release 17}, so the class

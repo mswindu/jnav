@@ -22,11 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LookupDepsTest {
     private static final String DEFINITIVE = "there is no such class on the project's classpath";
     private static final String INCOMPLETE = "results may be incomplete";
+    private static final String TEST_ONLY = "test classpath only: NOT available to main code";
 
     /**
-     * Jars shared by all tests, and a complete build "project" that uses them. Other builds use copies of the jars:
-     * jar containers are shared by the whole process and their list of builds is not per workspace (a known issue),
-     * so "From:" would also name builds of other tests.
+     * Jars shared by all tests, and a complete build "project" that uses them. Other builds may use the same jars:
+     * a jar container is shared by the whole process, but each workspace names only its own builds. A copy is needed
+     * only for other coordinates of the same jar (a container keeps the coordinates it was first opened with).
      */
     @TempDir
     static Path base;
@@ -71,8 +72,17 @@ class LookupDepsTest {
     }
 
     private static String lookup(Path start, String query) {
-        Workspace ws = new Workspace(start, false);
+        return lookup(new Workspace(start, false), query);
+    }
+
+    private static String lookup(Workspace ws, String query) {
         return Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, false, Style.CLI);
+    }
+
+    private static Workspace indexed(Path start) {
+        Workspace ws = new Workspace(start, false);
+        ws.index(Duration.ofSeconds(10));
+        return ws;
     }
 
     @Test
@@ -130,29 +140,30 @@ class LookupDepsTest {
 
     @Test
     void differentVersionsOfTheLibraryInTwoBuildsAskForProjectDir() throws IOException {
-        Path repo = Files.createDirectories(dir.resolve("repo"));
-        Path lib1 = Files.copy(lib, repo.resolve("lib-1.0.jar"));
-        Path lib2 = Files.copy(lib, repo.resolve("lib-2.0.jar"));
-        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("org.lib:lib:1.0", lib1));
+        Path lib2 = Files.copy(lib, Files.createDirectories(dir.resolve("repo")).resolve("lib-2.0.jar"));
+        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("org.lib:lib:1.0", lib));
         Path two = dir.resolve("ws/two");
         TestBuilds.build(two, TestBuilds.mainDep("org.lib:lib:2.0", lib2));
+        // another project with the same jar, open in the same process before
+        Path three = dir.resolve("three");
+        TestBuilds.build(three, TestBuilds.mainDep("org.lib:lib:2.0", lib2));
+        indexed(three);
 
         String out = lookup(dir.resolve("ws"), "org.lib.Greeter");
         assertTrue(out.contains("NOTE: the builds of this workspace use different versions of this library. Shown: org.lib:lib:1.0."), out);
-        assertTrue(out.contains("Other: org.lib:lib:2.0 (build: two)"), out);
-        assertTrue(out.contains("pass project_dir with its directory: " + two), out);
+        assertTrue(out.contains("Other: org.lib:lib:2.0 (build: two)."), out);
+        assertTrue(out.contains("pass project_dir with its directory: " + two + "\n"), out);
+        assertFalse(out.contains(three.toString()), out);
     }
 
     @Test
     void anotherArtifactWithTheSameClassIsNamed() throws IOException {
-        Path repo = Files.createDirectories(dir.resolve("repo"));
-        Path lib1 = Files.copy(lib, repo.resolve("lib-1.0.jar"));
-        Path fork = Files.copy(lib, repo.resolve("greeter-fork-1.0.jar"));
+        Path fork = Files.copy(lib, Files.createDirectories(dir.resolve("repo")).resolve("greeter-fork-1.0.jar"));
         Path build = dir.resolve("build");
-        TestBuilds.build(build, TestBuilds.mainDep("org.lib:lib:1.0", lib1), TestBuilds.mainDep("org.fork:greeter-fork:1.0", fork));
+        TestBuilds.build(build, TestBuilds.mainDep("org.lib:lib:1.0", lib), TestBuilds.mainDep("org.fork:greeter-fork:1.0", fork));
 
         String out = lookup(build, "org.lib.Greeter");
-        assertTrue(out.contains("From: org.lib:lib:1.0"), out);
+        assertTrue(out.contains("From: org.lib:lib:1.0 (build: build)\n"), out);
         assertTrue(out.contains("Also in: org.fork:greeter-fork:1.0"), out);
         assertFalse(out.contains("different versions"), out);
     }
@@ -160,7 +171,66 @@ class LookupDepsTest {
     @Test
     void jarOnlyInTestScopeIsMarked() {
         String out = lookup(project, "org.testonly.Fixture");
-        assertTrue(out.contains("From: org.testonly:testlib:1.0 (build: project) [test classpath only: NOT available to main code]"), out);
+        assertTrue(out.contains("From: org.testonly:testlib:1.0 (build: project) [" + TEST_ONLY + "]"), out);
+    }
+
+    @Test
+    void projectsInOneProcessDoNotSeeEachOthersBuilds() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path a = dir.resolve("projA");
+        Path b = dir.resolve("projB");
+        TestBuilds.build(a, TestBuilds.testDep(TestBuilds.TOOL, x));
+        TestBuilds.build(b, TestBuilds.mainDep(TestBuilds.TOOL, x));
+        Workspace wa = indexed(a);
+        Workspace wb = indexed(b);
+
+        String cls = lookup(wa, "org.x.Tool");
+        assertTrue(cls.contains("From: org.x:x:1 (build: projA) [" + TEST_ONLY + "]\n"), cls);
+        String method = lookup(wa, "org.x.Tool.run");
+        assertTrue(method.contains("From: org.x:x:1 (build: projA) [" + TEST_ONLY + "]\n"), method);
+        String resource = SourceOp.run(wa.index(Duration.ofSeconds(10)), wa, "META-INF/x.properties", null, null, null, Style.CLI);
+        assertTrue(resource.contains("== META-INF/x.properties  (org.x:x:1 (build: projA) [" + TEST_ONLY + "])\n"), resource);
+        for (String out : new String[] {cls, method, resource}) assertFalse(out.contains("projB"), out);
+
+        String other = lookup(wb, "org.x.Tool");
+        assertTrue(other.contains("From: org.x:x:1 (build: projB)\n"), other);
+        assertFalse(other.contains("projA"), other);
+    }
+
+    @Test
+    void topFolderMarksTheScopePerRepoAndProjectDirOfARepoShowsOnlyItsBuild() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path specs = dir.resolve("specs");
+        TestBuilds.build(specs.resolve("one"), TestBuilds.testDep(TestBuilds.TOOL, x));
+        TestBuilds.build(specs.resolve("two"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+
+        // the server's warmup opens the top folder first, then the agent passes project_dir of a repository
+        String top = lookup(indexed(specs), "org.x.Tool");
+        assertTrue(top.contains("From: org.x:x:1 (build: one, two) [in one: " + TEST_ONLY + "]\n"), top);
+        String repo = lookup(specs.resolve("one"), "org.x.Tool");
+        assertTrue(repo.contains("From: org.x:x:1 (build: one) [" + TEST_ONLY + "]\n"), repo);
+    }
+
+    @Test
+    void projectDirOfAModuleDoesNotRenameTheBuildForTheTopFolder() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path specs = dir.resolve("specs");
+        Path one = specs.resolve("repos/one");
+        Path module = Files.createDirectories(one.resolve("mod-a"));
+        // before the build is stored: the cache key is a hash of all build files
+        Files.writeString(module.resolve("build.gradle"), "");
+        TestBuilds.build(one, TestBuilds.testDep(TestBuilds.TOOL, x));
+        TestBuilds.build(specs.resolve("repos/two"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        String expectedTop = "From: org.x:x:1 (build: repos/one, repos/two) [in repos/one: " + TEST_ONLY + "]\n";
+
+        Workspace top = indexed(specs);
+        String before = lookup(top, "org.x.Tool");
+        assertTrue(before.contains(expectedTop), before);
+
+        String mod = lookup(module, "org.x.Tool");
+        assertTrue(mod.contains("From: org.x:x:1 (build: one) [" + TEST_ONLY + "]\n"), mod);
+        String after = lookup(top, "org.x.Tool");
+        assertTrue(after.contains(expectedTop), after);
     }
 
     @Test

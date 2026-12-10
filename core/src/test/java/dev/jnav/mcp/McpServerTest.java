@@ -7,7 +7,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.jnav.TestBuilds;
 import dev.jnav.index.ZipsAccess;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,8 +45,8 @@ class McpServerTest {
         TestBuilds.build(project, TestBuilds.mainDep("org.lib:lib:1.0", lib));
     }
 
-    @AfterAll
-    static void closeJars() {
+    @AfterEach
+    void closeJars() {
         ZipsAccess.closeAll();
     }
 
@@ -56,10 +56,14 @@ class McpServerTest {
 
     /** Calls a tool the way {@code tools/call} does, without the worker thread. */
     private JsonObject call(String tool, String argumentsJson) {
+        return server(new ByteArrayOutputStream()).callTool(params(tool, argumentsJson));
+    }
+
+    private static JsonObject params(String tool, String argumentsJson) {
         JsonObject params = new JsonObject();
         params.addProperty("name", tool);
         params.add("arguments", JsonParser.parseString(argumentsJson));
-        return server(new ByteArrayOutputStream()).callTool(params);
+        return params;
     }
 
     private static boolean isError(JsonObject result) {
@@ -124,6 +128,28 @@ class McpServerTest {
         assertTrue(text(r).contains("From: org.lib:lib:1.0"), text(r));
         // hints are MCP calls, not CLI commands
         assertTrue(text(r).contains("java_lookup(\"org.lib.Greeter.hello\")"), text(r));
+    }
+
+    @Test
+    void projectDirOfAModuleAndOfTheTopFolderNameTheirOwnBuilds() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        Path specs = dir.resolve("specs");
+        Path one = specs.resolve("repos/one");
+        Path module = Files.createDirectories(one.resolve("mod-a"));
+        Files.writeString(module.resolve("build.gradle"), "");
+        TestBuilds.build(one, TestBuilds.testDep(TestBuilds.TOOL, x));
+        TestBuilds.build(specs.resolve("repos/two"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        McpServer server = server(new ByteArrayOutputStream());
+        String lookup = "{\"query\": \"org.x.Tool\", \"project_dir\": %s}";
+
+        String top = text(server.callTool(params("java_lookup", lookup.formatted(json(specs)))));
+        String mod = text(server.callTool(params("java_lookup", lookup.formatted(json(module)))));
+        String topAgain = text(server.callTool(params("java_lookup", lookup.formatted(json(specs)))));
+
+        String expectedTop = "From: org.x:x:1 (build: repos/one, repos/two) [in repos/one: test classpath only: NOT available to main code]\n";
+        assertTrue(top.contains(expectedTop), top);
+        assertTrue(mod.contains("From: org.x:x:1 (build: one) [test classpath only: NOT available to main code]\n"), mod);
+        assertTrue(topAgain.contains(expectedTop), topAgain);
     }
 
     @Test

@@ -1,44 +1,22 @@
 package dev.jnav.index;
 
-import dev.jnav.build.Artifact;
-
 import java.io.IOException;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 
-/** A place classes come from: a dependency jar or the JDK. */
+/**
+ * A place classes come from: a dependency jar or the JDK. One object per jar for the whole process, shared by
+ * workspaces of different projects: which builds use it belongs to each workspace's {@link ClassIndex}, not here.
+ */
 public abstract class Container {
-    /** How a build uses this container. */
+    /**
+     * How a build uses this container.
+     *
+     * @param dir   build root directory, the key of a build
+     * @param build display name of the build in its workspace
+     * @param rank  see {@link dev.jnav.build.Artifact#scopeNote}
+     * @param scope the Gradle configuration or Maven scope that gave the rank, {@code ?} if unknown
+     */
     public record Use(String dir, String build, int rank, String scope) {}
-
-    /** Builds that use this container, by build root directory. */
-    private final Map<String, Use> uses = new ConcurrentHashMap<>();
-
-    public void used(String rootDir, String buildName, int rank, String scope) {
-        uses.put(rootDir, new Use(rootDir, buildName, rank, scope));
-    }
-
-    public Collection<Use> uses() {
-        return uses.values();
-    }
-
-    /** Display names of builds that use this container. */
-    public Set<String> builds() {
-        Set<String> out = new TreeSet<>();
-        for (Use u : uses.values()) out.add(u.build());
-        return out;
-    }
-
-    /** Warning if no build has this jar on the compile classpath of main code, else null. */
-    public String scopeNote() {
-        Use best = null;
-        for (Use u : uses.values()) if (best == null || u.rank() < best.rank()) best = u;
-        return best == null ? null : Artifact.scopeNote(best.rank(), best.scope());
-    }
 
     /** {@code group:artifact:version} or {@code JDK 25}. */
     public abstract String label();
@@ -67,12 +45,5 @@ public abstract class Container {
     /** True when the container could not be read (corrupt jar). */
     public boolean broken() {
         return false;
-    }
-
-    public String where() {
-        Set<String> builds = builds();
-        String s = builds.isEmpty() ? label() : label() + " (build: " + String.join(", ", builds) + ")";
-        String scope = scopeNote();
-        return scope == null ? s : s + " [" + scope + "]";
     }
 }
