@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * All builds under a start directory and the class index built from their dependencies.
@@ -37,6 +38,15 @@ public final class Workspace {
     /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
     static final long RECHECK_MS = 2_000;
     private static final long RETRY_FAILED_MS = 120_000;
+
+    /** Runs Gradle or Maven for a build. Tests replace it: they must not run real build tools. */
+    interface ToolRunner {
+        ResolvedBuild run(BuildRoot root, String key, Path workDir) throws IOException;
+    }
+
+    private static final ToolRunner BUILD_TOOLS = (root, key, work) -> root.kind() == BuildRoot.Kind.GRADLE
+            ? GradleResolver.resolve(root, key, work)
+            : MavenResolver.resolve(root, key, work);
 
     public static final class BuildState {
         public final BuildRoot root;
@@ -81,10 +91,20 @@ public final class Workspace {
     private volatile ProjectClasses projectClasses;
     private volatile boolean started;
     private volatile long lastCheck;
+    private final ToolRunner tools;
+    /** The list of each build the index was built from (null: none). */
+    private volatile Map<BuildState, ResolvedBuild> indexed = Map.of();
+    /** How many times the index was built (tests). */
+    private final AtomicInteger indexBuilds = new AtomicInteger();
 
     public Workspace(Path start, boolean verbose) {
+        this(start, verbose, BUILD_TOOLS);
+    }
+
+    Workspace(Path start, boolean verbose, ToolRunner tools) {
         this.start = start.toAbsolutePath().normalize();
         this.verbose = verbose;
+        this.tools = tools;
         for (BuildRoot r : BuildDiscovery.discover(this.start)) builds.add(new BuildState(r, displayName(r)));
     }
 
@@ -112,7 +132,44 @@ public final class Workspace {
         if (started) return;
         started = true;
         lastCheck = System.currentTimeMillis();
-        for (BuildState b : builds) exec.submit(() -> resolve(b));
+        exec.submit(this::resolveAll);
+    }
+
+    /**
+     * First resolution of all builds. What needs no build tool (a list from the cache, an untrusted build) is settled
+     * for every build first and indexed once: each index build scans the sources and jars of all builds, so one per
+     * build is N² work in a folder of many repositories (16 s for 40 builds). Builds that need Gradle or Maven get a
+     * task each afterwards, as at a re-check; they wait as PENDING until then.
+     */
+    private void resolveAll() {
+        long t0 = System.nanoTime();
+        List<BuildState> settledHere = new ArrayList<>();
+        try {
+            for (BuildState b : builds) {
+                // also for builds left to a build tool: "N s so far" and the retry delays count from the start
+                b.startedAt = System.currentTimeMillis();
+                try {
+                    if (settleWithoutTool(b)) settledHere.add(b);
+                } catch (Throwable e) {
+                    failed(b, e);
+                    settledHere.add(b);
+                }
+            }
+        } finally {
+            long t1 = System.nanoTime();
+            try {
+                rebuildIndex();
+            } catch (Throwable e) {
+                Log.error("cannot build the index of " + start, e); // a task's exception is otherwise lost in its Future
+            } finally {
+                for (BuildState b : settledHere) settle(b);
+                Log.info("start: " + settledHere.size() + " of " + builds.size() + " builds without a build tool in "
+                        + (t1 - t0) / 1_000_000 + " ms, index in " + (System.nanoTime() - t1) / 1_000_000 + " ms");
+                for (BuildState b : builds) {
+                    if (!settledHere.contains(b)) exec.submit(() -> resolve(b));
+                }
+            }
+        }
     }
 
     /**
@@ -149,77 +206,112 @@ public final class Workspace {
         return false;
     }
 
+    /** Resolves one build: from the cache if it can, else with Gradle or Maven. */
     private void resolve(BuildState b) {
         try {
             b.status = Status.RESOLVING;
             b.startedAt = System.currentTimeMillis();
-            String key = BuildInputs.key(b.root);
-            b.key = key;
-
-            ResolvedBuild cached = ClasspathCache.load(key);
-            if (cached != null) {
-                ready(b, cached, false, null);
-                return;
-            }
-            if (!Trust.isTrusted(b.root.dir())) {
-                ResolvedBuild last = ClasspathCache.loadLast(b.root);
-                if (last != null) {
-                    ready(b, last, true, "build files changed since the last resolution, and the directory is not trusted to run " + b.root.label());
-                } else {
-                    b.status = Status.UNTRUSTED;
-                    b.message = "not trusted";
-                }
-                return;
-            }
-            if (verbose) {
-                System.err.println("jnav: resolving dependencies of " + b.name + " with " + b.root.label()
-                        + " (the first run can take several minutes)...");
-            }
-            ResolvedBuild res = ClasspathCache.withLock(key, () -> {
-                ResolvedBuild again = ClasspathCache.load(key);
-                if (again != null) return again;
-                Path work = ClasspathCache.workDir(key);
-                ResolvedBuild r = b.root.kind() == BuildRoot.Kind.GRADLE
-                        ? GradleResolver.resolve(b.root, key, work)
-                        : MavenResolver.resolve(b.root, key, work);
-                if (r.usable()) ClasspathCache.store(b.root, r);
-                return r;
-            });
-            if (res.usable()) {
-                ready(b, res, false, null);
-            } else {
-                String reason = b.root.label() + " failed: " + res.error() + (res.hint() != null ? ". " + res.hint() : "");
-                ResolvedBuild last = ClasspathCache.loadLast(b.root);
-                if (last != null) {
-                    ready(b, last, true, reason);
-                } else {
-                    b.result = null;
-                    b.message = reason;
-                    b.status = Status.FAILED;
-                }
-            }
+            if (!settleWithoutTool(b)) runTool(b);
         } catch (Throwable e) {
-            Log.error("resolution failed for " + b.root.dir(), e);
-            b.message = e instanceof IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
-            if (!b.hasResult()) {
-                ResolvedBuild last = ClasspathCache.loadLast(b.root);
-                if (last != null) b.result = last;
-            }
-            // A list kept from before (e.g. mvn is not on the agent's PATH) is outdated: say so, and retry later.
-            b.stale = b.hasResult();
-            b.status = b.hasResult() ? Status.READY : Status.FAILED;
+            failed(b, e);
         } finally {
             try {
-                rebuildIndex();
+                if (indexOutdated()) rebuildIndex();
+            } catch (Throwable e) {
+                Log.error("cannot build the index of " + start, e);
             } finally {
-                b.refreshing = false;
-                b.awaited = false;
-                b.queued = false;
-                synchronized (settled) {
-                    settled.notifyAll();
-                }
+                settle(b);
             }
         }
+    }
+
+    /**
+     * Settles the build from the cache, or as untrusted (with its last list if any); false if Gradle or Maven must run.
+     * Never takes the cache lock: another process may hold it for minutes while its build tool runs.
+     */
+    private boolean settleWithoutTool(BuildState b) {
+        String key = BuildInputs.key(b.root);
+        b.key = key;
+        ResolvedBuild cached = ClasspathCache.load(key);
+        if (cached != null) {
+            ready(b, cached, false, null);
+            return true;
+        }
+        if (Trust.isTrusted(b.root.dir())) return false;
+        ResolvedBuild last = ClasspathCache.loadLast(b.root);
+        if (last != null) {
+            ready(b, last, true, "build files changed since the last resolution, and the directory is not trusted to run " + b.root.label());
+        } else {
+            b.status = Status.UNTRUSTED;
+            b.message = "not trusted";
+        }
+        return true;
+    }
+
+    private void runTool(BuildState b) throws Exception {
+        String key = b.key;
+        if (verbose) {
+            System.err.println("jnav: resolving dependencies of " + b.name + " with " + b.root.label()
+                    + " (the first run can take several minutes)...");
+        }
+        ResolvedBuild res = ClasspathCache.withLock(key, () -> {
+            ResolvedBuild again = ClasspathCache.load(key);
+            if (again != null) return again;
+            Path work = ClasspathCache.workDir(key);
+            ResolvedBuild r = tools.run(b.root, key, work);
+            if (r.usable()) ClasspathCache.store(b.root, r);
+            return r;
+        });
+        if (res.usable()) {
+            ready(b, res, false, null);
+        } else {
+            String reason = b.root.label() + " failed: " + res.error() + (res.hint() != null ? ". " + res.hint() : "");
+            ResolvedBuild last = ClasspathCache.loadLast(b.root);
+            if (last != null) {
+                ready(b, last, true, reason);
+            } else {
+                b.result = null;
+                b.message = reason;
+                b.status = Status.FAILED;
+            }
+        }
+    }
+
+    private void failed(BuildState b, Throwable e) {
+        Log.error("resolution failed for " + b.root.dir(), e);
+        b.message = e instanceof IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
+        if (!b.hasResult()) {
+            ResolvedBuild last = ClasspathCache.loadLast(b.root);
+            if (last != null) b.result = last;
+        }
+        // A list kept from before (e.g. mvn is not on the agent's PATH) is outdated: say so, and retry later.
+        b.stale = b.hasResult();
+        b.status = b.hasResult() ? Status.READY : Status.FAILED;
+    }
+
+    /** The resolution is over and its list (if any) is in the index: calls waiting for it may go on. */
+    private void settle(BuildState b) {
+        b.refreshing = false;
+        b.awaited = false;
+        b.queued = false;
+        synchronized (settled) {
+            settled.notifyAll();
+        }
+    }
+
+    /**
+     * Whether a build's list differs from the one the index was built from. A resolution that ends with the same list
+     * object (untrusted or failed without a list, or a failure that keeps the current list) skips the rebuild; the
+     * project's own classes are then not rescanned either, which only a rebuild does. A list read again from the cache
+     * is a new object and rebuilds.
+     */
+    private boolean indexOutdated() {
+        Map<BuildState, ResolvedBuild> in = indexed;
+        if (index == null) return true;
+        for (BuildState b : builds) {
+            if (b.result != in.get(b)) return true;
+        }
+        return false;
     }
 
     private void ready(BuildState b, ResolvedBuild r, boolean stale, String why) {
@@ -248,17 +340,24 @@ public final class Workspace {
         return out;
     }
 
+    int indexBuilds() {
+        return indexBuilds.get();
+    }
+
     private synchronized void rebuildIndex() {
+        indexBuilds.incrementAndGet();
         projectClasses = ProjectClasses.scan(roots());
         List<Container> cs = new ArrayList<>();
         cs.add(JdkContainer.get());
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
         Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
+        Map<BuildState, ResolvedBuild> lists = new HashMap<>();
         // One file is one jar in a workspace, whatever coordinates its builds give it (a system-scope jar declared
         // differently in two modules): the first build's coordinates win, no "Also in" or "different versions" for it.
         Map<Path, JarContainer> byFile = new HashMap<>();
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
+            lists.put(b, r);
             if (r == null || r.artifacts() == null) continue;
             for (Artifact a : r.artifacts()) {
                 // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
@@ -282,6 +381,7 @@ public final class Workspace {
             }
         }
         index = ClassIndex.build(cs, uses);
+        indexed = lists;
     }
 
     /**

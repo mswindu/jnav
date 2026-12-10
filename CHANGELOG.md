@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Faster first answer in a folder of many builds (40 builds: 16 s -> 2 s per CLI command): builds with a cached
+  dependency list and untrusted builds are read before any Gradle/Maven run and indexed together, instead of
+  rebuilding the index after each build; they no longer wait behind a running Gradle or Maven.
 - `From:` and other places that name a jar: when the builds of a workspace use the jar differently, the note says in
   which builds it is not available to main code, e.g. `(build: one, two) [in one: test classpath only ...]`; before,
   the note was dropped as soon as one build had the jar on its main classpath. Lists of more than 6 builds are cut
