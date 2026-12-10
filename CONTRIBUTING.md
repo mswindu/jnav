@@ -86,9 +86,17 @@ Packages of the core (`dev.jnav`):
 ## Releasing (maintainers)
 
 1. Set the version in `core/pom.xml` and `npm/package.json` (they must match; the build checks it).
-2. Move the *Unreleased* entries in `CHANGELOG.md` under the new version with the date.
-3. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. The `Release` workflow builds, publishes to npm (with provenance) and creates a GitHub release with the `.tgz`.
+2. Move the *Unreleased* entries in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD`.
+   `node tools/release-notes.mjs` prints the release notes and fails if the section is missing, undated or empty.
+3. Commit and push to `main`, then tag that commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. The `Release` workflow checks that the tag matches the version and is on `main`, runs the whole CI matrix, then
+   publishes the package CI built and tested to npm (with provenance) and creates the GitHub release with the
+   `.tgz`. If CI fails, nothing is published: fix, commit, and move the tag (`git tag -f`, `git push -f origin vX.Y.Z`).
+   A re-run is safe: a version already on npm is skipped, an existing GitHub release is updated.
+
+*Release* → *Run workflow* in the Actions tab is a dry run of the same steps on the chosen branch or tag: nothing is
+published (only a pushed tag publishes). It is most useful after step 2, before tagging: then it also runs
+`npm publish --dry-run` (for a version already on npm that step is skipped).
 
 The workflow uses npm [trusted publishing](https://docs.npmjs.com/trusted-publishers): no token is stored in the
 repository. npm allows configuring it only for a package that already exists, so the very first version is

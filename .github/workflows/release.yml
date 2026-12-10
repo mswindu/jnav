@@ -1,61 +1,147 @@
 name: Release
 
+# Pushing a tag vX.Y.Z on a commit of main publishes that version: the whole CI matrix runs first, then the package it
+# built and tested goes to npm and to a GitHub release. Run by hand (Actions tab, on any branch or tag) it is a dry run:
+# nothing is published. Publishing is tied to the push event, not to the ref type, for exactly that reason.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
-  contents: write   # GitHub release
-  id-token: write   # npm trusted publishing and provenance
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  check:
+    name: Check version and changelog
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      package: ${{ steps.check.outputs.package }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          fetch-depth: 0 # origin/main, for the check below
+          persist-credentials: false
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Check
+        id: check
+        run: |
+          version=$(node -p "require('./npm/package.json').version")
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match the package version $version"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::$GITHUB_REF_NAME is not on main: release only commits that are on main"
+              exit 1
+            fi
+          fi
+          if ! node tools/release-notes.mjs "$version" > /dev/null 2> "$RUNNER_TEMP/notes.err"; then
+            echo "::error::$(cat "$RUNNER_TEMP/notes.err")"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package=$(node -p "require('./npm/package.json').name")" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  npm:
+    name: Publish to npm
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PACKAGE: ${{ needs.check.outputs.package }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Check that the tag matches the version
+      # The package CI built and tested (installed and run end to end), not a new build.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jnav-package
+          path: dist
+
+      - name: Check the package
         run: |
-          version=$(node -p "require('./npm/package.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package version $version" >&2
+          tgz="dist/jnav-$VERSION.tgz"
+          if [ ! -f "$tgz" ]; then
+            echo "::error::CI did not build $tgz"
+            ls -l dist
             exit 1
           fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "PACKAGE=$(node -p "require('./npm/package.json').name")" >> "$GITHUB_ENV"
-
-      - name: Build
-        run: node tools/build.mjs
+          actual=$(tar -xzOf "$tgz" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
+          if [ "$actual" != "$PACKAGE@$VERSION" ]; then
+            echo "::error::$tgz holds $actual, expected $PACKAGE@$VERSION"
+            exit 1
+          fi
 
       # Trusted publishing (OIDC, no token) needs npm 11.5.1+; provenance is generated automatically.
-      - name: Publish to npm
+      - name: Publish
         run: |
-          npm install -g npm@11
+          npm install -g npm@11.21.3
           if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
-            echo "$PACKAGE@$VERSION is already on npm (published by hand?): skipping"
+            echo "$PACKAGE@$VERSION is already on npm (published by hand, or a re-run): skipping"
+          elif [ "$GITHUB_EVENT_NAME" != push ]; then
+            npm publish "./dist/jnav-$VERSION.tgz" --access public --dry-run
           else
             npm publish "./dist/jnav-$VERSION.tgz" --access public
           fi
 
-      - name: Create GitHub release
+  github:
+    name: GitHub release
+    needs: [check, npm]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jnav-package
+          path: dist
+
+      # Create, or update on a re-run (the release may already exist).
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # release notes: the section of CHANGELOG.md for this version
-          awk -v head="## [$VERSION]" '
-            index($0, head) == 1 { on = 1; next }
-            on && (index($0, "## [") == 1 || index($0, "[") == 1 && index($0, "]: ") > 0) { exit }
-            on { print }
-          ' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" "dist/jnav-$VERSION.tgz" --title "jnav $VERSION" --notes-file notes.md
+          node tools/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          tgz="dist/jnav-$VERSION.tgz"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$tgz" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "jnav $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" "$tgz" --verify-tag --title "jnav $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
