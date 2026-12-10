@@ -1,12 +1,76 @@
 package dev.jnav.ops;
 
+import dev.jnav.TestBuilds;
+import dev.jnav.build.Artifact;
+import dev.jnav.index.ClassIndex;
+import dev.jnav.index.ZipsAccess;
+import dev.jnav.workspace.Workspace;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExplainErrorTest {
+    /** A workspace with two builds: "app" has the library jars, "other" has none. */
+    @TempDir
+    static Path base;
+    private static Workspace ws;
+    private static ClassIndex ix;
+
+    @TempDir
+    Path dir;
+
+    @BeforeAll
+    static void buildWorkspace() throws IOException {
+        Path repo = Files.createDirectories(base.resolve("repo"));
+        Path lib = TestBuilds.jarWithSources(repo, "lib-1.0", Map.of("org/lib/Greeter.java", TestBuilds.GREETER));
+        Path clients = TestBuilds.jar(repo, "clients-1.0", Map.of(
+                "org/a/Client.java", "package org.a; public class Client { public void connect() {} }",
+                "org/b/Client.java", "package org.b; public class Client { public void send(String s) {} }",
+                "jakarta/widgets/Widget.java", "package jakarta.widgets; public class Widget {}"));
+        Path testlib = TestBuilds.jar(repo, "testlib-1.0", Map.of(
+                "org/testonly/Fixture.java", "package org.testonly; public class Fixture {}"));
+
+        Path app = base.resolve("ws").resolve("app");
+        Path own = Files.createDirectories(app.resolve("src/main/java/com/app"));
+        Files.writeString(own.resolve("Own.java"), "package com.app; public class Own {}");
+        TestBuilds.build(app,
+                TestBuilds.mainDep("org.lib:lib:1.0", lib),
+                TestBuilds.mainDep("org.clients:clients:1.0", clients),
+                TestBuilds.testDep("org.testonly:testlib:1.0", testlib));
+        TestBuilds.build(base.resolve("ws").resolve("other"));
+
+        ws = new Workspace(base.resolve("ws"), false);
+        ix = ws.index(Duration.ofSeconds(10));
+    }
+
+    @AfterEach
+    void closeJars() {
+        ZipsAccess.closeAll();
+    }
+
+    private static String explain(String compilerOutput) {
+        return ExplainError.run(ix, ws, compilerOutput, Style.CLI);
+    }
+
+    /** The error line Maven prints for a file: on Windows {@code /C:/x/Foo.java}. */
+    private static String mavenError(Path file, String message) {
+        String path = File.separatorChar == '\\' ? "/" + file.toString().replace('\\', '/') : file.toString();
+        return "[ERROR] " + path + ":[1,1] " + message;
+    }
+
     @Test
     void javacGradleAndMavenFormats() {
         String out = String.join("\n",
@@ -44,5 +108,184 @@ class ExplainErrorTest {
 
         assertEquals("abstract", ps.get(4).kind());
         assertEquals("org.x.Task", ps.get(4).type());
+    }
+
+    @Test
+    void missingMethodShowsSimilarMembers() {
+        String out = explain("""
+                App.java:5: error: cannot find symbol
+                        g.helo("x");
+                         ^
+                  symbol:   method helo(String)
+                  location: variable g of type org.lib.Greeter
+                """);
+        assertTrue(out.contains("org.lib.Greeter (org.lib:lib:1.0 (build: app)) has no member 'helo'"), out);
+        assertTrue(out.contains("Similar members:"), out);
+        assertTrue(out.contains("hello(String"), out);
+    }
+
+    @Test
+    void wrongArgumentsShowTheOverloadsWithThatArgumentCount() {
+        String out = explain("""
+                [ERROR] /w/App.java:[20,13] method hello in class org.lib.Greeter cannot be applied to given types;
+                [ERROR]   required: java.lang.String
+                [ERROR]   found:    java.lang.String,int
+                """);
+        assertTrue(out.contains("Overloads of org.lib.Greeter.hello with 2 parameters:"), out);
+        assertTrue(out.contains("public String hello(String, int)"), out);
+        assertTrue(out.contains("(1 other overloads take a different number of parameters)"), out);
+    }
+
+    @Test
+    void wrongArgumentsWithNoOverloadOfThatCountShowAllOverloads() {
+        String out = explain("""
+                [ERROR] /w/App.java:[20,13] method hello in class org.lib.Greeter cannot be applied to given types;
+                [ERROR]   required: java.lang.String
+                [ERROR]   found:    java.lang.String,int,int
+                """);
+        assertTrue(out.contains("Overloads of org.lib.Greeter.hello (none of them takes 3 parameters, as in the failing call):"), out);
+    }
+
+    @Test
+    void noSuitableConstructorShowsTheConstructors() {
+        String out = explain("App.java:4: error: no suitable constructor found for Greeter(int,int)");
+        assertTrue(out.contains("Constructors of org.lib.Greeter"), out);
+        assertTrue(out.contains("none of them takes 2 parameters"), out);
+        assertTrue(out.contains("Code: jnav lookup \"new org.lib.Greeter\""), out);
+    }
+
+    @Test
+    void missingVariableThatIsAFieldSaysTheFieldExists() {
+        String out = explain("""
+                App.java:7: error: cannot find symbol
+                  symbol:   variable LIMIT
+                  location: class org.lib.Greeter
+                """);
+        assertTrue(out.contains("Field exists: public static final int LIMIT"), out);
+    }
+
+    @Test
+    void notImplementedAbstractMethodListsTheMethodsToImplement() {
+        String out = explain("Impl.java:1: error: Impl is not abstract and does not override abstract method run() in java.lang.Runnable");
+        assertTrue(out.contains("Abstract methods of java.lang.Runnable"), out);
+        assertTrue(out.contains("void run()"), out);
+    }
+
+    @Test
+    void ofTwoClassesWithTheSameSimpleNameTheOneWithTheMemberIsChosen() {
+        String out = explain("""
+                App.java:9: error: cannot find symbol
+                  symbol:   method send(String)
+                  location: class Client
+                """);
+        assertTrue(out.contains("Overloads of org.b.Client.send"), out);
+    }
+
+    @Test
+    void projectClassIsNamedWithItsSourceFile() {
+        String out = explain("""
+                App.java:9: error: cannot find symbol
+                  symbol:   method foo()
+                  location: class com.app.Own
+                """);
+        assertTrue(out.contains("com.app.Own is a class of this project"), out);
+        assertTrue(out.contains("app/src/main/java/com/app/Own.java"), out);
+    }
+
+    @Test
+    void jdkPackageNamesItsModule() {
+        String out = explain("App.java:3: error: package java.sql does not exist");
+        assertTrue(out.contains("Package java.sql is part of the JDK (module java.sql)"), out);
+    }
+
+    @Test
+    void packageOfADependencyNamesTheJar() {
+        String out = explain("App.java:3: error: package org.lib does not exist");
+        assertTrue(out.contains("Package org.lib is in:"), out);
+        assertTrue(out.contains("org.lib:lib:1.0"), out);
+        assertTrue(out.contains("e.g. org.lib.Greeter"), out);
+    }
+
+    @Test
+    void missingPackageSuggestsOneWithTheSameLastName() {
+        String out = explain("App.java:3: error: package javax.widgets does not exist");
+        assertTrue(out.contains("No package javax.widgets on the project's classpath"), out);
+        assertTrue(out.contains("jakarta.widgets"), out);
+    }
+
+    @Test
+    void packageOfAnotherBuildIsNotADependencyOfTheFailingFile() {
+        Path file = base.resolve("ws/other/src/main/java/App.java");
+        String out = explain(mavenError(file, "package org.lib does not exist"));
+        assertTrue(out.contains("It is NOT a dependency of build other, where the failing file is: add org.lib:lib:1.0"), out);
+    }
+
+    @Test
+    void packageOnlyInTestScopeAdvisesToChangeTheScopeOfThatJar() {
+        Path file = base.resolve("ws/app/src/main/java/App.java");
+        String out = explain(mavenError(file, "package org.testonly does not exist"));
+        assertTrue(out.contains("In build app it is test classpath only"), out);
+        assertTrue(out.contains("of org.testonly:testlib:1.0 to compile / implementation"), out);
+    }
+
+    @Test
+    void packageOnTheMainClasspathPointsAtTheModule() {
+        Path file = base.resolve("ws/app/src/main/java/App.java");
+        String out = explain(mavenError(file, "package org.lib does not exist"));
+        assertTrue(out.contains("It is on the main compile classpath of build app"), out);
+    }
+
+    @Test
+    void scopeAdviceNamesTheJarWithTheClosestScope() throws IOException {
+        // Both jars have the package; the test-only one comes first on the classpath, the runtime one has the better scope.
+        Path repo = Files.createDirectories(dir.resolve("repo"));
+        Path testJar = TestBuilds.jar(repo, "t-1", Map.of("org/split/Common.java", "package org.split; public class Common {}"));
+        Path runtimeJar = Files.copy(testJar, repo.resolve("r-1.jar"));
+        Path build = dir.resolve("split");
+        TestBuilds.build(build,
+                TestBuilds.testDep("org.t:t:1", testJar),
+                new Artifact("org.r:r:1", runtimeJar.toString(), null, Artifact.MAIN_RUNTIME, "runtimeClasspath"));
+        Workspace split = new Workspace(build, false);
+
+        String out = ExplainError.run(split.index(Duration.ofSeconds(10)), split,
+                mavenError(build.resolve("src/main/java/App.java"), "package org.split does not exist"), Style.CLI);
+        assertTrue(out.contains("In build split it is runtime only: NOT on the compile classpath of main code"), out);
+        assertTrue(out.contains("change the scope (Maven) or configuration (Gradle) of org.r:r:1 to compile"), out);
+    }
+
+    @Test
+    void namesOfOnlyDotsOrDollarsAreExplainedAsNotFound() {
+        String out = explain("""
+                App.java:3: error: cannot find symbol
+                  symbol:   class $
+                  location: class App
+                App.java:4: error: cannot find symbol
+                  symbol:   method run()
+                  location: class $$
+                App.java:5: error: package . does not exist
+                """);
+        assertTrue(out.contains("No class '$' on the project's classpath."), out);
+        assertTrue(out.contains("$$ is not a class from the dependencies or the JDK"), out);
+        assertTrue(out.contains("No package . on the project's classpath"), out);
+    }
+
+    @Test
+    void atMostEightProblemsAreParsed() {
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < 10; i++) lines.add("App.java:" + i + ": error: package p" + i + " does not exist");
+        assertEquals(8, ExplainError.parse(String.join("\n", lines)).size());
+    }
+
+    @Test
+    void theSameErrorTwiceIsOneProblem() {
+        String out = "App.java:3: error: package javax.persistence does not exist\n"
+                + "App.java:3: error: package javax.persistence does not exist\n";
+        assertEquals(1, ExplainError.parse(out).size());
+    }
+
+    @Test
+    void outputWithoutSupportedErrorsListsWhatIsSupported() {
+        assertTrue(explain("").startsWith("No supported compile errors found."), explain(""));
+        assertTrue(explain("BUILD FAILED in 2s").startsWith("No supported compile errors found."));
     }
 }

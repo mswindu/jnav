@@ -425,7 +425,7 @@ public final class ExplainError {
         String scope = Artifact.scopeNote(best.rank(), best.scope());
         if (scope != null) {
             return "In build " + b.name + " it is " + scope + ": change the scope (Maven) or configuration (Gradle) of "
-                    + inBuild.get(0).label() + " to compile / implementation if main code needs it.\n";
+                    + inBuild.get(uses.indexOf(best)).label() + " to compile / implementation if main code needs it.\n";
         }
         return "It is on the main compile classpath of build " + b.name + ". In a multi-module build, "
                 + "check that the module of the failing file declares the dependency itself.\n";
