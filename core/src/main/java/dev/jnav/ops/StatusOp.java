@@ -6,6 +6,7 @@ import dev.jnav.build.BuildRoot;
 import dev.jnav.build.MavenSetup;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
+import dev.jnav.index.JdkApi;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
@@ -58,7 +59,7 @@ public final class StatusOp {
         JdkContainer jdk = JdkContainer.get();
         sb.append("JDK: ").append(Runtime.version()).append(" at ").append(System.getProperty("java.home"))
                 .append(", src.zip: ").append(jdk.srcZip() != null ? "yes" : "no (JDK classes are decompiled)")
-                .append(", ct.sym: ").append(dev.jnav.index.JdkApi.get().available() ? "yes" : "no (JDK API of older releases is not checked)")
+                .append(", ct.sym: ").append(JdkApi.get().available() ? "yes" : "no (JDK API of older releases is not checked)")
                 .append('\n');
         sb.append("Index: ").append(ix.size()).append(" classes from ").append(ix.containers().size() - 1).append(" jars and the JDK\n");
         sb.append("Cache: ").append(Dirs.cacheDir()).append('\n');

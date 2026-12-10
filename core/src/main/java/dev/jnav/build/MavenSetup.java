@@ -8,6 +8,7 @@ import dev.jnav.util.Proc;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -417,7 +418,7 @@ public final class MavenSetup {
         if (Dirs.isWindows() && l.byPath()) {
             String path = System.getenv("PATH");
             if (path == null) path = System.getenv("Path");
-            env.put("PATH", l.binDir() + (path == null ? "" : java.io.File.pathSeparator + path));
+            env.put("PATH", l.binDir() + (path == null ? "" : File.pathSeparator + path));
         }
         // MAVEN_ARGS comes before our arguments on Maven's command line, and the first -s wins: drop the
         // settings options there when jnav passes its own, so what `jnav status` shows is what Maven uses.

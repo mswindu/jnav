@@ -109,8 +109,7 @@ public final class ExplainError {
             Matcher m;
             if (l.contains("cannot find symbol")) {
                 Problem p = cannotFindSymbol(lines, i, where);
-                if (p == null) continue;
-                add(out, p);
+                if (p != null) add(out, p);
             } else if ((m = CANNOT_APPLY.matcher(l)).find()) {
                 boolean ctor = m.group(1).equals("constructor");
                 String type = Text.stripGenerics(m.group(3));
@@ -150,40 +149,6 @@ public final class ExplainError {
             }
         }
         return new ArrayList<>(out.values());
-    }
-
-    /** What to change so that the build of the failing file gets the package; general advice when that build is unknown. */
-    private static String buildAdvice(Set<Container> containers, Workspace.BuildState b) {
-        if (b == null) {
-            return "If the failing file is in a module or build that does not declare this dependency, add it there; "
-                    + "if the dependency is test-only or runtime-only, change its scope (Maven) or configuration (Gradle) "
-                    + "to compile / implementation.\n";
-        }
-        List<Container.Use> uses = new ArrayList<>();
-        List<Container> inBuild = new ArrayList<>();
-        for (Container c : containers) {
-            if (c.isJdk()) continue;
-            for (Container.Use u : c.uses()) {
-                if (u.dir().equals(b.root.dir().toString())) {
-                    uses.add(u);
-                    inBuild.add(c);
-                }
-            }
-        }
-        if (uses.isEmpty()) {
-            Container any = containers.iterator().next();
-            return "It is NOT a dependency of build " + b.name + ", where the failing file is: add "
-                    + (any.isJdk() ? "the JDK module" : any.label()) + " to that build file (other builds of the workspace "
-                    + "do not share their dependencies).\n";
-        }
-        Container.Use best = Collections.min(uses, Comparator.comparingInt(Container.Use::rank));
-        String scope = Artifact.scopeNote(best.rank(), best.scope());
-        if (scope != null) {
-            return "In build " + b.name + " it is " + scope + ": change the scope (Maven) or configuration (Gradle) of "
-                    + inBuild.get(0).label() + " to compile / implementation if main code needs it.\n";
-        }
-        return "It is on the main compile classpath of build " + b.name + ". In a multi-module build, "
-                + "check that the module of the failing file declares the dependency itself.\n";
     }
 
     /** The problem named by the {@code symbol:} and {@code location:} lines after line i, or null if they are not there. */
@@ -278,7 +243,7 @@ public final class ExplainError {
             return "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
                     + "). Check visibility and static/instance access.\n";
         }
-        return noSuchMember(rs, ref, cm, head, p.name(), st);
+        return noSuchMember(rs, cm, head, p.name(), st);
     }
 
     private static String abstractMethods(Resolver rs, ClassModel cm, String head) {
@@ -327,7 +292,7 @@ public final class ExplainError {
         return sb.toString();
     }
 
-    private static String noSuchMember(Resolver rs, ClassRef ref, ClassModel cm, String head, String name, Style st) {
+    private static String noSuchMember(Resolver rs, ClassModel cm, String head, String name, Style st) {
         StringBuilder sb = new StringBuilder(head + " has no member '" + name + "', neither declared nor inherited.\n");
         List<String> similar = Lookup.similarMembers(rs, cm, name, 8);
         if (!similar.isEmpty()) {
@@ -338,7 +303,7 @@ public final class ExplainError {
             for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
             if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
         }
-        sb.append("All members: ").append(st.lookup(ref.javaName())).append('\n');
+        sb.append("All members: ").append(st.lookup(cm.ref.javaName())).append('\n');
         return sb.toString();
     }
 
@@ -430,5 +395,39 @@ public final class ExplainError {
             for (String s : similar) sb.append("  ").append(s).append('\n');
         }
         return sb.toString();
+    }
+
+    /** What to change so that the build of the failing file gets the package; general advice when that build is unknown. */
+    private static String buildAdvice(Set<Container> containers, Workspace.BuildState b) {
+        if (b == null) {
+            return "If the failing file is in a module or build that does not declare this dependency, add it there; "
+                    + "if the dependency is test-only or runtime-only, change its scope (Maven) or configuration (Gradle) "
+                    + "to compile / implementation.\n";
+        }
+        List<Container.Use> uses = new ArrayList<>();
+        List<Container> inBuild = new ArrayList<>();
+        for (Container c : containers) {
+            if (c.isJdk()) continue;
+            for (Container.Use u : c.uses()) {
+                if (u.dir().equals(b.root.dir().toString())) {
+                    uses.add(u);
+                    inBuild.add(c);
+                }
+            }
+        }
+        if (uses.isEmpty()) {
+            Container any = containers.iterator().next();
+            return "It is NOT a dependency of build " + b.name + ", where the failing file is: add "
+                    + (any.isJdk() ? "the JDK module" : any.label()) + " to that build file (other builds of the workspace "
+                    + "do not share their dependencies).\n";
+        }
+        Container.Use best = Collections.min(uses, Comparator.comparingInt(Container.Use::rank));
+        String scope = Artifact.scopeNote(best.rank(), best.scope());
+        if (scope != null) {
+            return "In build " + b.name + " it is " + scope + ": change the scope (Maven) or configuration (Gradle) of "
+                    + inBuild.get(0).label() + " to compile / implementation if main code needs it.\n";
+        }
+        return "It is on the main compile classpath of build " + b.name + ". In a multi-module build, "
+                + "check that the module of the failing file declares the dependency itself.\n";
     }
 }

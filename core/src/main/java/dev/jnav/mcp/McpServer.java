@@ -294,7 +294,7 @@ public final class McpServer {
     /** A tool call with wrong arguments: the message is the answer, marked as an error. */
     private static final class BadRequest extends RuntimeException {
         BadRequest(String message) {
-            super(message, null, false, false);
+            super(message);
         }
     }
 

@@ -15,6 +15,7 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -385,26 +386,13 @@ public final class Lookup {
         return d <= maxDist ? 1 + d : -1;
     }
 
-    private static String fieldView(Resolver rs, ClassModel cm, FieldNode f, String declared, Style st) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
-        sb.append("From: ").append(cm.ref.container().where()).append('\n');
-        sb.append(alsoIn(rs, cm.ref));
-        sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
-        SourceText stx = SourceProvider.get(cm.ref);
-        if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
-        MemberExtractor.Range r = stx == null ? null : MemberExtractor.field(stx.cu(), cm.ref.nestedPath(), f.name);
-        appendCode(sb, stx, r, cm, st);
-        return sb.toString();
-    }
-
     static String memberView(Resolver rs, ClassRef requested, Resolver.MemberMatch mm, Query q, Style st) {
         ClassModel cm = mm.declaring();
-        StringBuilder sb = new StringBuilder();
         String declared = cm.ref.binaryName().equals(requested.binaryName()) ? ""
                 : "Declared in " + cm.ref.javaName() + " (inherited by " + requested.javaName() + ").\n";
         if (mm.field() != null) return fieldView(rs, cm, mm.field(), declared, st);
 
+        StringBuilder sb = new StringBuilder();
         List<Resolver.Method> all = mm.methods();
         List<Resolver.Method> selected = Resolver.filterByParams(all, q.params());
         boolean inherited = false;
@@ -472,6 +460,19 @@ public final class Lookup {
             sb.append("\nOther overloads:\n");
             appendOverloads(sb, rs, requested, rest, st);
         }
+        return sb.toString();
+    }
+
+    private static String fieldView(Resolver rs, ClassModel cm, FieldNode f, String declared, Style st) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
+        sb.append("From: ").append(cm.ref.container().where()).append('\n');
+        sb.append(alsoIn(rs, cm.ref));
+        sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
+        SourceText stx = SourceProvider.get(cm.ref);
+        if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
+        MemberExtractor.Range r = stx == null ? null : MemberExtractor.field(stx.cu(), cm.ref.nestedPath(), f.name);
+        appendCode(sb, stx, r, cm, st);
         return sb.toString();
     }
 
@@ -566,7 +567,7 @@ public final class Lookup {
         String[] parts = name.split("\\.");
         int i = 0;
         while (i < parts.length && !parts[i].isEmpty() && Character.isLowerCase(parts[i].charAt(0))) i++;
-        return i == 0 || i == parts.length ? null : String.join(".", java.util.Arrays.copyOfRange(parts, 0, i));
+        return i == 0 || i == parts.length ? null : String.join(".", Arrays.copyOfRange(parts, 0, i));
     }
 
     static boolean packageExists(Resolver rs, String pkg) {
