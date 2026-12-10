@@ -168,3 +168,14 @@ jobs:
             core/target/surefire-reports/
           if-no-files-found: ignore
           retention-days: 14
+
+      # jnav leaves the fixture's Gradle daemon running. On Windows its open files in ~/.gradle make the cache save
+      # (a post step, after this one) fail, so stop it first.
+      - name: Stop Gradle daemons
+        if: always()
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          if [ -d ~/.gradle/daemon ]; then
+            (cd testprojects/workspace/repositories/gradle-kts && ./gradlew --stop) || true
+          fi
