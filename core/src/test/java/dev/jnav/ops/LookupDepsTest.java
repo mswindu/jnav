@@ -205,6 +205,18 @@ class LookupDepsTest {
     }
 
     @Test
+    void queriesOfOnlyDotsOrDollarsGetANormalAnswer() {
+        for (String query : new String[] {"$", "$$"}) {
+            String out = lookup(project, query);
+            assertTrue(out.startsWith("Nothing named '" + query + "' was found"), query + ": " + out);
+        }
+        for (String query : new String[] {".", ".."}) {
+            String out = lookup(project, query);
+            assertTrue(out.startsWith("Empty query. Examples: "), query + ": " + out);
+        }
+    }
+
+    @Test
     void answerOverTheHardLimitIsCut() {
         String out = Lookup.cap("a line of an answer\n".repeat(2_000));
         assertTrue(out.length() <= Lookup.HARD_LIMIT, String.valueOf(out.length()));

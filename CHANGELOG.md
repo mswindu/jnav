@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have the package, the advice to change the scope names the jar that scope belongs to, not the first jar found.
 - `java_lookup` / `java_source` (and `lookup` / `source`): a nested class written as `Outer$Inner` without its package
   (e.g. `Map$Entry`) is found; it was answered as not on the project's classpath.
+- `java_source` / `source`: a name of only dots (`.`, `..`) is answered as not found instead of failing with an
+  internal error.
 
 ## [0.2.1] - 2026-12-10
 

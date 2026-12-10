@@ -161,4 +161,12 @@ class SourceOpTest {
         String out = source("org.lib.Nope", null, null);
         assertTrue(out.startsWith("Nothing named 'org.lib.Nope' was found"), out);
     }
+
+    @Test
+    void namesOfOnlyDotsOrDollarsAreNotFound() {
+        for (String name : new String[] {"$", "$$", ".", ".."}) {
+            String out = source(name, null, null);
+            assertTrue(out.startsWith("Nothing named '" + name + "' was found"), name + ": " + out);
+        }
+    }
 }

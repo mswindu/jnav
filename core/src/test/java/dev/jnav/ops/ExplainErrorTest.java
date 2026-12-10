@@ -255,6 +255,22 @@ class ExplainErrorTest {
     }
 
     @Test
+    void namesOfOnlyDotsOrDollarsAreExplainedAsNotFound() {
+        String out = explain("""
+                App.java:3: error: cannot find symbol
+                  symbol:   class $
+                  location: class App
+                App.java:4: error: cannot find symbol
+                  symbol:   method run()
+                  location: class $$
+                App.java:5: error: package . does not exist
+                """);
+        assertTrue(out.contains("No class '$' on the project's classpath."), out);
+        assertTrue(out.contains("$$ is not a class from the dependencies or the JDK"), out);
+        assertTrue(out.contains("No package . on the project's classpath"), out);
+    }
+
+    @Test
     void atMostEightProblemsAreParsed() {
         List<String> lines = new ArrayList<>();
         for (int i = 0; i < 10; i++) lines.add("App.java:" + i + ": error: package p" + i + " does not exist");

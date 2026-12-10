@@ -76,6 +76,7 @@ public final class Resolver {
         // "Outer$Inner" without a package: classes are indexed by their last simple name, so match it as "Outer.Inner"
         q = q.replace('$', '.');
         String[] parts = q.split("\\.");
+        if (parts.length == 0) return List.of(); // only dots: ".", "$", "$$"
         for (int k = 1; k < parts.length; k++) {
             String cand = String.join(".", Arrays.copyOfRange(parts, 0, parts.length - k))
                     + "$" + String.join("$", Arrays.copyOfRange(parts, parts.length - k, parts.length));
