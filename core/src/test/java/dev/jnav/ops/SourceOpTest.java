@@ -2,7 +2,12 @@ package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.index.ClassIndex;
+import dev.jnav.index.ClassRef;
+import dev.jnav.index.JarContainer;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.source.DecompilerAccess;
+import dev.jnav.source.SourceProvider;
+import dev.jnav.util.Deadline;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
@@ -15,7 +20,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,7 +61,8 @@ class SourceOpTest {
     Path dir;
 
     @AfterEach
-    void closeJars() {
+    void closeJars() throws InterruptedException {
+        DecompilerAccess.reset();
         ZipsAccess.closeAll();
     }
 
@@ -64,6 +74,84 @@ class SourceOpTest {
 
     private static String source(String name, Integer from, Integer to) {
         return SourceOp.run(ix, ws, name, from, to, null, Style.CLI);
+    }
+
+    private static final String SLOW = "package org.s; public class Slow { public int run() { return 1; } }";
+
+    private static <T> T within(Duration budget, Supplier<T> call) {
+        return Deadline.call(System.nanoTime() + budget.toNanos(), call);
+    }
+
+    /** A project whose only jar has no sources: its code comes from the decompiler. */
+    private Workspace projectWithoutSources() throws IOException {
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "slow-1", Map.of("org/s/Slow.java", SLOW));
+        TestBuilds.build(dir.resolve("own"), TestBuilds.mainDep("org.s:slow:1", jar));
+        Workspace w = new Workspace(dir.resolve("own"), false);
+        w.index(Duration.ofSeconds(10));
+        return w;
+    }
+
+    private static String source(Workspace w, Duration budget) {
+        return within(budget, () -> SourceOp.run(w.index(Duration.ZERO), w, "org.s.Slow", null, null, null, Style.CLI));
+    }
+
+    @Test
+    void codeStillBeingDecompiledAsksToRepeatTheCall() throws Exception {
+        Workspace w = projectWithoutSources();
+        CountDownLatch release = new CountDownLatch(1);
+        DecompilerAccess.use((jar, top) -> {
+            release.await(20, TimeUnit.SECONDS);
+            return SLOW.replace("; public", ";\n\npublic");
+        });
+        try {
+            String out = source(w, Duration.ofMillis(300));
+            assertTrue(out.contains("No sources jar for org.s.Slow (org.s:slow:1 (build: own)); its code is being decompiled "
+                    + "right now (large classes take up to a minute). Repeat this same call in a minute."), out);
+            for (String wrong : new String[] {"decompilation failed", "Nothing named", "not on the classpath"}) {
+                assertFalse(out.contains(wrong), out);
+            }
+            String method = within(Duration.ofMillis(300),
+                    () -> Lookup.run(w.index(Duration.ZERO), w, "org.s.Slow.run", false, Style.CLI));
+            assertTrue(method.contains("public int run()"), method);
+            assertTrue(method.contains("(no sources; the code is still being decompiled: repeat this call in a minute"), method);
+
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            String again = source(w, Duration.ZERO);
+            while (!again.contains("return 1;") && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+                again = source(w, Duration.ZERO);
+            }
+            assertTrue(again.contains("return 1;"), again);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void aBusyDecompilerAsksToRepeatTheCall() throws Exception {
+        Workspace w = projectWithoutSources();
+        CountDownLatch release = new CountDownLatch(1);
+        DecompilerAccess.use((jar, top) -> {
+            release.await(20, TimeUnit.SECONDS);
+            return "class X {}";
+        });
+        try {
+            for (String n : new String[] {"Busy1", "Busy2"}) {
+                Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo-" + n)), n, Map.of(
+                        "org/b/" + n + ".java", "package org.b; public class " + n + " {}"));
+                within(Duration.ZERO, () -> SourceProvider.find(new ClassRef("org.b." + n, JarContainer.of(jar, "org.b:" + n + ":1", null))));
+            }
+            assertEquals(0, DecompilerAccess.freePermits());
+            String out = source(w, Duration.ofMillis(300));
+            assertTrue(out.contains("; the decompiler is busy with other classes right now. Repeat this same call in a minute."), out);
+            String method = within(Duration.ofMillis(300),
+                    () -> Lookup.run(w.index(Duration.ZERO), w, "org.s.Slow.run", false, Style.CLI));
+            assertTrue(method.contains("public int run()"), method);
+            assertTrue(method.contains("(no sources; the decompiler is busy with other classes: repeat this call in a minute"), method);
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test

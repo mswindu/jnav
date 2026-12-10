@@ -57,7 +57,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
     `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
-    `Text`, `Hashing`).
+    `Text`, `Hashing`, `Deadline` = what is left of an MCP call's time).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
   `mcp-config` and `java` itself (no JVM). Its `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md`;
   both READMEs quote it verbatim and `build.mjs` fails if they drift apart.
@@ -87,8 +87,10 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
 - **Cross-platform.** Windows matters: wrappers run as `.\gradlew.bat` (`cmd` may not search the
   current dir), `.cmd` launchers, jar file locks (idle jars are closed), paths with
   spaces. Cache dir rules exist twice — `util/Dirs.java` and `cacheDir()` in `npm/bin/jnav.js` — keep them equal.
-- **Timeouts.** MCP clients give up after ~60 s: `McpServer.FIRST_WAIT` (30 s) + `Decompiler.TIMEOUT_SECONDS` (20 s)
-  must stay below that.
+- **Timeouts.** MCP clients give up after ~60 s. Each MCP call has a deadline of `McpServer.REQUEST_BUDGET`
+  (`FIRST_WAIT` 30 s + `Decompiler.TIMEOUT_SECONDS` 20 s) from its arrival (`util/Deadline`): the wait for the index
+  and decompilations take what is left of it, never their full timeout again. Tool calls run in a pool
+  (`McpServer.POOL_SIZE`), so a long call must not hold locks that other calls need (`Workspace` monitors).
 - **Baselines.** Core compiles with `--release 21`: no newer APIs. The launcher is CommonJS for Node 20 with no npm
   dependencies. Decompiled output is Java only (Vineflower's Kotlin plugin is excluded in the shade config).
 

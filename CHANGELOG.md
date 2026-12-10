@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP: tool calls run in parallel (a quick call no longer waits behind a slow one), and every call is answered
+  within about 50 s of its arrival: time waiting in the queue counts against the wait for dependency resolution, and
+  decompilations get what is left of the call. A decompilation that takes longer goes on in the background and is
+  kept: the answer says the code is still being decompiled and to repeat the call, instead of "decompilation
+  failed"; a repeated call gets the code.
 - Faster first answer in a folder of many builds (40 builds: 16 s -> 2 s per CLI command): builds with a cached
   dependency list and untrusted builds are read before any Gradle/Maven run and indexed together, instead of
   rebuilding the index after each build; they no longer wait behind a running Gradle or Maven.

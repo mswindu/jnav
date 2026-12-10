@@ -49,10 +49,20 @@ public final class SourceOp {
         }
         if (classes.size() > 1) return Lookup.withNote(Lookup.classList(rs, n, classes, st), note);
         ClassRef ref = rs.ref(classes.get(0));
-        SourceText stx = SourceProvider.get(ref);
+        SourceProvider.Found found = SourceProvider.find(ref);
+        SourceText stx = found.text();
         if (stx == null) {
-            return Lookup.withNote("No source for " + ref.javaName() + " (" + rs.where(ref)
-                    + "): no sources jar and decompilation failed. The structure is available: " + st.lookup(ref.javaName()), note);
+            String structure = st.lookup(ref.javaName());
+            String answer = switch (found.status()) {
+                case DECOMPILING -> "No sources jar for " + ref.javaName() + " (" + rs.where(ref) + "); its code is being "
+                        + "decompiled right now (large classes take up to a minute). Repeat this same call in a minute. "
+                        + "The structure is available now: " + structure;
+                case BUSY -> "No sources jar for " + ref.javaName() + " (" + rs.where(ref) + "); the decompiler is busy with "
+                        + "other classes right now. Repeat this same call in a minute. The structure is available now: " + structure;
+                default -> "No source for " + ref.javaName() + " (" + rs.where(ref)
+                        + "): no sources jar and decompilation failed. The structure is available: " + structure;
+            };
+            return Lookup.withNote(answer, note);
         }
         String[] lines = stx.lines();
         int total = lines.length;

@@ -11,70 +11,92 @@ import org.jetbrains.java.decompiler.main.extern.IResultSaver;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.jar.Manifest;
 
 /** Decompiles one top-level class (with its nested classes) to Java with Vineflower. */
 public final class Decompiler {
     public static final String NAME = "Vineflower 1.12.0";
-    /** Vineflower ignores interruption: a timed-out run keeps its thread until it ends by itself. */
+    /** Longest wait for one decompilation; within an MCP call, at most what is left of its budget. */
     public static final long TIMEOUT_SECONDS = 20;
-    private static final int MAX_STUCK = 2;
-    private static final Set<Thread> STUCK = ConcurrentHashMap.newKeySet();
-    private static ExecutorService exec = newExec();
+    /**
+     * Decompilations at the same time. Vineflower ignores interruption: a run that outlives its caller keeps its
+     * permit until it ends by itself, so at most this many threads ever burn CPU on it.
+     */
+    static final int MAX_RUNNING = 2;
+    private static final Semaphore PERMITS = new Semaphore(MAX_RUNNING);
+
+    /** Turns classes into Java text (tests replace Vineflower). */
+    interface Engine {
+        String decompile(Container c, String topInternal, List<String> names);
+    }
+
+    static final Engine VINEFLOWER = Decompiler::run;
+    static volatile Engine engine = VINEFLOWER;
 
     private Decompiler() {}
 
-    private static ExecutorService newExec() {
-        return Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "jnav-decompiler");
-            t.setDaemon(true);
-            return t;
-        });
+    /** Waits up to {@code wait} for a free decompiler; true: the caller holds a permit and must {@link #start} or {@link #release}. */
+    static boolean acquire(Duration wait) {
+        try {
+            return wait.isZero() ? PERMITS.tryAcquire() : PERMITS.tryAcquire(wait.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
-    /** Java text of the class, or null if decompilation failed. */
-    public static synchronized String decompile(Container c, String topInternal) {
-        STUCK.removeIf(t -> !t.isAlive());
-        if (STUCK.size() >= MAX_STUCK) {
-            // earlier runs still busy: do not pile up threads burning CPU
-            Log.warn("decompilation skipped, " + STUCK.size() + " earlier runs still busy: " + topInternal, null);
-            return null;
-        }
-        List<String> names = new ArrayList<>();
-        names.add(topInternal);
-        String prefix = topInternal + "$";
-        for (String n : c.classNames()) {
-            if (n.startsWith(prefix)) names.add(n);
-        }
-        Thread[] worker = new Thread[1];
-        Future<String> f = exec.submit(() -> {
-            worker[0] = Thread.currentThread();
-            return run(c, topInternal, names);
-        });
+    static void release() {
+        PERMITS.release();
+    }
+
+    static int freePermits() {
+        return PERMITS.availablePermits();
+    }
+
+    /**
+     * Decompiles the top-level class (with its nested classes) on a thread of its own, with a permit from
+     * {@link #acquire} that is released when the run ends. {@code done} turns the text into the result in that thread,
+     * before the future completes (a late result is stored even if nobody waits any more). The future completes with
+     * null if decompilation failed, whatever it threw.
+     */
+    static <T> CompletableFuture<T> start(Container c, String topInternal, Function<String, T> done) {
+        CompletableFuture<T> result = new CompletableFuture<>();
         try {
-            return f.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (TimeoutException e) {
-            f.cancel(true);
-            exec.shutdownNow();
-            exec = newExec();
-            if (worker[0] != null && worker[0].isAlive()) STUCK.add(worker[0]);
-            Log.warn("decompilation timed out: " + topInternal, null);
-            return null;
-        } catch (Exception e) {
-            Log.warn("decompilation failed: " + topInternal, e);
-            return null;
+            Thread t = new Thread(() -> {
+                try {
+                    // listed here, not by the caller: a jar re-read after a change takes a while, and callers hold a lock
+                    List<String> names = new ArrayList<>();
+                    names.add(topInternal);
+                    String prefix = topInternal + "$";
+                    for (String n : c.classNames()) {
+                        if (n.startsWith(prefix)) names.add(n);
+                    }
+                    String text = engine.decompile(c, topInternal, names);
+                    result.complete(text == null ? null : done.apply(text));
+                } catch (Throwable e) { // Vineflower can fail with errors too (StackOverflowError on deep code)
+                    Log.warn("decompilation failed: " + topInternal, e);
+                    result.complete(null);
+                } finally {
+                    PERMITS.release();
+                }
+            }, "jnav-decompiler");
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable e) { // no thread: its permit would never come back
+            PERMITS.release();
+            Log.warn("cannot start a decompilation: " + topInternal, e);
+            result.complete(null);
         }
+        return result;
     }
 
     private static String run(Container c, String topInternal, List<String> names) {

@@ -6,7 +6,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.jnav.TestBuilds;
+import dev.jnav.config.Trust;
+import dev.jnav.index.JdkContainer;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.source.DecompilerAccess;
+import dev.jnav.workspace.Workspaces;
+import dev.jnav.workspace.WorkspacesAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -15,14 +20,21 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,10 +55,142 @@ class McpServerTest {
         Path lib = TestBuilds.jarWithSources(repo, "lib-1.0", Map.of("org/lib/Greeter.java", TestBuilds.GREETER));
         project = fixture.resolve("project");
         TestBuilds.build(project, TestBuilds.mainDep("org.lib:lib:1.0", lib));
+        JdkContainer.get(); // listed once here, not inside the timed calls
+    }
+
+    /** The server's output as JSON messages, one per line, as a client reads them. */
+    private static final class Replies extends OutputStream {
+        final BlockingQueue<JsonObject> queue = new LinkedBlockingQueue<>();
+        private final Map<Integer, JsonObject> received = new ConcurrentHashMap<>();
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+        @Override
+        public synchronized void write(int b) {
+            if (b != '\n') {
+                line.write(b);
+                return;
+            }
+            queue.add(JsonParser.parseString(line.toString(StandardCharsets.UTF_8)).getAsJsonObject());
+            line.reset();
+        }
+
+        /** The reply with this id (also one already returned), waiting up to {@code seconds}; null if none came. */
+        JsonObject await(int id, double seconds) throws InterruptedException {
+            long deadline = System.nanoTime() + (long) (seconds * 1e9);
+            while (!received.containsKey(id)) {
+                long left = deadline - System.nanoTime();
+                JsonObject m = left <= 0 ? queue.poll() : queue.poll(left, TimeUnit.NANOSECONDS);
+                if (m == null) return null;
+                if (m.has("id")) received.put(m.get("id").getAsInt(), m);
+            }
+            return received.get(id);
+        }
+    }
+
+    private static JsonObject request(int id, String tool, String argumentsJson) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("jsonrpc", "2.0");
+        msg.addProperty("id", id);
+        msg.addProperty("method", "tools/call");
+        msg.add("params", params(tool, argumentsJson));
+        return msg;
+    }
+
+    /** A build Gradle would resolve (trusted, no list in the cache): with {@link WorkspacesAccess} it waits for a latch. */
+    private Path resolvingBuild() throws IOException {
+        Path a = Files.createDirectories(dir.resolve("resolving"));
+        Files.writeString(a.resolve("settings.gradle"), "");
+        Trust.add(a);
+        return a;
+    }
+
+    private static String lookup(Path projectDir) {
+        return "{\"query\": \"Greeter\", \"project_dir\": " + json(projectDir) + "}";
+    }
+
+    @Test
+    void aCallWaitingForDependencyResolutionDoesNotHoldOtherCalls() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        Replies replies = new Replies();
+        Path resolving = resolvingBuild();
+        try {
+            McpServer server = new McpServer(new PrintStream(replies, true, StandardCharsets.UTF_8), dir,
+                    WorkspacesAccess.waitingFor(release), Duration.ofSeconds(30));
+            server.handle(request(1, "java_lookup", lookup(resolving)));
+            server.handle(request(2, "java_lookup", lookup(project)));
+
+            JsonObject second = replies.await(2, 10);
+            assertTrue(second != null, "the second call waited for the first one");
+            assertTrue(second.toString().contains("public class Greeter"), second.toString());
+            assertTrue(replies.await(1, 0) == null, "the first call should still wait for the resolution");
+
+            release.countDown();
+            assertTrue(replies.await(1, 10) != null, "no answer to the first call after the resolution");
+        } finally {
+            release.countDown();
+            replies.await(1, 10);
+            Trust.remove(resolving);
+        }
+    }
+
+    @Test
+    void timeInTheQueueCountsAgainstTheWaitForDependencyResolution() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        Replies replies = new Replies();
+        Path resolving = resolvingBuild();
+        Duration firstWait = Duration.ofSeconds(2);
+        int calls = McpServer.POOL_SIZE + 1;
+        Workspaces workspaces = WorkspacesAccess.waitingFor(release);
+        try {
+            McpServer server = new McpServer(new PrintStream(replies, true, StandardCharsets.UTF_8), dir, workspaces, firstWait);
+            long sent = System.nanoTime();
+            for (int id = 1; id <= calls; id++) server.handle(request(id, "java_lookup", lookup(resolving)));
+
+            JsonObject last = replies.await(calls, 10);
+            double seconds = (System.nanoTime() - sent) / 1e9;
+            assertTrue(last != null, "no answer to the last call");
+            assertTrue(seconds < 1.5 * firstWait.toSeconds(), "the last call answered after " + seconds + " s");
+            String text = last.toString();
+            assertTrue(text.contains("results may be incomplete"), text);
+            assertTrue(text.contains("still being resolved"), text);
+        } finally {
+            release.countDown();
+            for (int id = 1; id <= calls; id++) replies.await(id, 10);
+            workspaces.get(resolving).index(Duration.ofSeconds(10)); // the resolution ends before the temp dir goes
+            Trust.remove(resolving);
+        }
+    }
+
+    @Test
+    void aCallGetsWhatIsLeftOfItsBudgetForADecompilation() throws Exception {
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "nosrc-1",
+                Map.of("org/n/NoSrc.java", "package org.n; public class NoSrc {}"));
+        Path p = dir.resolve("p");
+        TestBuilds.build(p, TestBuilds.mainDep("org.n:nosrc:1", jar));
+        CountDownLatch release = new CountDownLatch(1);
+        DecompilerAccess.use((label, top) -> {
+            release.await(20, TimeUnit.SECONDS);
+            return "class NoSrc {}";
+        });
+        try {
+            McpServer server = server(new ByteArrayOutputStream());
+            server.callTool(params("java_lookup", lookup(p))); // the index is ready: only the decompilation waits below
+            // arrived long ago: 300 ms of its budget left
+            long arrived = System.nanoTime() - McpServer.REQUEST_BUDGET.toNanos() + Duration.ofMillis(300).toNanos();
+            long t0 = System.nanoTime();
+            String text = text(server.callTool(params("java_source",
+                    "{\"name\": \"org.n.NoSrc\", \"project_dir\": " + json(p) + "}"), arrived));
+            double took = (System.nanoTime() - t0) / 1e9;
+            assertTrue(took < 1.3, "the call took " + took + " s");
+            assertTrue(text.contains("its code is being decompiled right now"), text);
+        } finally {
+            release.countDown();
+        }
     }
 
     @AfterEach
-    void closeJars() {
+    void closeJars() throws InterruptedException {
+        DecompilerAccess.reset();
         ZipsAccess.closeAll();
     }
 

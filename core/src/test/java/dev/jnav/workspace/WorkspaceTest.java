@@ -18,9 +18,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -309,6 +311,35 @@ class WorkspaceTest {
         }
     }
 
+    @Test
+    void callsAtTheSameTimeBeforeAnyIndexBuildItOnce() throws Exception {
+        for (String n : List.of("c1", "c2", "c3")) cached(n);
+        Workspace ws = new Workspace(dir, false);
+        int threads = 4;
+        CyclicBarrier together = new CyclicBarrier(threads);
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+        List<Thread> callers = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            Thread t = new Thread(() -> {
+                try {
+                    together.await(10, TimeUnit.SECONDS);
+                    ws.index(Duration.ZERO);
+                } catch (Throwable e) {
+                    failures.add(e);
+                }
+            });
+            t.start();
+            callers.add(t);
+        }
+        for (Thread t : callers) {
+            t.join(30_000);
+            assertFalse(t.isAlive());
+        }
+        assertEquals(List.of(), failures);
+        ws.index(Duration.ofSeconds(10));
+        assertTrue(ws.indexBuilds() <= 2, "index built " + ws.indexBuilds() + " times");
+    }
+
     /**
      * Smoke test of the invariant: mostly the index is built here before anything is resolved, so every build is in
      * the note. The case "settled but not in the index" is covered by the build-tool test above.
@@ -324,6 +355,7 @@ class WorkspaceTest {
             boolean inIndex = ix.has(cls(n));
             assertTrue(inIndex || note != null && note.contains(n + ":"), n + " is neither in the index nor in the note: " + note);
         }
+        ws.index(Duration.ofSeconds(10)); // the resolution reads the jars: let it end before they are deleted (Windows)
     }
 
     @Test
