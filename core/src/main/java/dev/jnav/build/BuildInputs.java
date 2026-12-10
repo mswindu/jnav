@@ -5,6 +5,7 @@ import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,7 +23,14 @@ import java.util.Set;
 public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
     static final String RESOLVER_VERSION = "r3";
-    private static final Set<String> SKIP = Set.of(".git", ".gradle", ".idea", "node_modules", "build", "target", "out");
+    /**
+     * Directories without build inputs. Dot-directories by name, not all of them: an unknown one may hold an
+     * included build ({@code includeBuild '.build-logic'}), and a dropped input would serve an outdated list as current.
+     * {@code .kotlin} holds Kotlin session files that change on every run (in buildSrc they would be inputs).
+     */
+    private static final Set<String> SKIP = Set.of(".git", ".gradle", ".idea", "node_modules", "build", "target", "out",
+            ".vscode", ".settings", ".kotlin", ".github", ".gitlab", ".teamcity", ".circleci", ".devcontainer",
+            ".vs", ".fleet", ".cache", ".husky", ".venv", ".next", ".nuxt", ".angular", ".nx", ".svn", ".hg");
 
     private BuildInputs() {}
 
@@ -71,6 +79,7 @@ public final class BuildInputs {
                     if (dir.equals(root.dir())) return FileVisitResult.CONTINUE;
                     String name = dir.getFileName().toString();
                     if (SKIP.contains(name)) return FileVisitResult.SKIP_SUBTREE;
+                    if (name.equals("bin") && isIdeOutput(dir)) return FileVisitResult.SKIP_SUBTREE;
                     if (name.equals("src") && !inBuildLogic(root.dir().relativize(dir))) return FileVisitResult.SKIP_SUBTREE;
                     return FileVisitResult.CONTINUE;
                 }
@@ -99,6 +108,31 @@ public final class BuildInputs {
         }
         out.sort(null);
         return out;
+    }
+
+    /**
+     * A {@code bin} directory with classes Eclipse or VS Code compiled: most of the directories of a build, and in
+     * buildSrc they would be inputs. Recognized by its layout ({@code bin/main}, {@code bin/test}, {@code bin/default},
+     * or class files right in it) and only without build files in it or its subdirectories: Gradle projects may be
+     * nested in a {@code bin} directory ({@code include 'bin:cli'}) that has no build file itself.
+     */
+    static boolean isIdeOutput(Path bin) {
+        if (BuildDiscovery.hasBuildFiles(bin)) return false;
+        boolean layout = false;
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(bin)) {
+            for (Path child : ds) {
+                String n = child.getFileName().toString();
+                if (Files.isDirectory(child)) {
+                    if (BuildDiscovery.hasBuildFiles(child)) return false;
+                    if (n.equals("main") || n.equals("test") || n.equals("default")) layout = true;
+                } else if (n.endsWith(".class")) {
+                    layout = true;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            return false; // unreadable: walk it as before
+        }
+        return layout;
     }
 
     private static boolean inBuildLogic(Path rel) {

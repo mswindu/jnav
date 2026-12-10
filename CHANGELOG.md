@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cheaper check for changed build files (at most every 2 s, before a call): the walk skips `bin/` directories with
+  classes compiled by Eclipse or VS Code (projects nested in a `bin` directory are still read) and the directories of
+  known tools (`.vscode`, `.kotlin`, `.github`, `.teamcity`, ...), and Maven settings are read once per check.
+  40 builds: 270 ms -> 155 ms per check. Builds whose key included files from such directories (e.g. `buildSrc/bin`,
+  `buildSrc/.kotlin`, a `.teamcity/pom.xml`) are resolved once more; in an untrusted directory their list is marked
+  outdated until `jnav trust`.
 - MCP: tool calls run in parallel (a quick call no longer waits behind a slow one), and every call is answered
   within about 50 s of its arrival: time waiting in the queue counts against the wait for dependency resolution, and
   decompilations get what is left of the call. A decompilation that takes longer goes on in the background and is
@@ -23,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compiling `buildSrc` in an IDE (classes in `buildSrc/bin`) or Kotlin session files in `buildSrc/.kotlin` changed the
+  build's key, so its dependencies were resolved again for nothing.
 - One MCP server used with several `project_dir` values (e.g. a folder of repositories, then one repository or
   module): answers named the builds of other projects in `From:`, "Package ... is in:" and the `project_dir` hint for
   another version, and a jar test-only in one project lost its `[test classpath only ...]` note once another project

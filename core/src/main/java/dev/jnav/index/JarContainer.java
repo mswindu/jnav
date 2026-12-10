@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -124,7 +125,9 @@ public final class JarContainer extends Container {
 
     private String currentStamp() {
         try {
-            return Files.size(jar) + "|" + Files.getLastModifiedTime(jar).toMillis();
+            // one call for both: every jar of every workspace is checked at each re-check
+            BasicFileAttributes a = Files.readAttributes(jar, BasicFileAttributes.class);
+            return a.size() + "|" + a.lastModifiedTime().toMillis();
         } catch (IOException e) {
             return "missing";
         }
@@ -172,7 +175,8 @@ public final class JarContainer extends Container {
     @Override
     public String cacheId() {
         try {
-            return jar + "|" + Files.size(jar) + "|" + Files.getLastModifiedTime(jar).toMillis();
+            BasicFileAttributes a = Files.readAttributes(jar, BasicFileAttributes.class);
+            return jar + "|" + a.size() + "|" + a.lastModifiedTime().toMillis();
         } catch (IOException e) {
             return jar.toString();
         }

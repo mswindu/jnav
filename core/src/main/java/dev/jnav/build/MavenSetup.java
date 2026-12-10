@@ -86,6 +86,11 @@ public final class MavenSetup {
     private final List<String> envTokens;
     private final Map<String, String> envArgs;
     private List<Launcher> launchers;
+    // An instance is made per use (one cache key, one Maven run): what it found cannot go stale within it.
+    private Value settings;
+    private Value globalSettings;
+    private boolean globalSettingsKnown;
+    private Value localRepo;
     /** Variables the mvn script gets from ~/.mavenrc and friends. */
     private final Map<String, String> rcVars;
 
@@ -110,6 +115,11 @@ public final class MavenSetup {
 
     /** The user settings file Maven uses (may not exist). */
     public Value settings() {
+        if (settings == null) settings = findSettings();
+        return settings;
+    }
+
+    private Value findSettings() {
         MavenConfig.Entry c = config.entry();
         if (c.settings() != null) return new Value(abs(c.settings()), "jnav maven (" + config.origin().get("settings") + ")");
         if (projectArgs.containsKey("settings")) return new Value(projectArgs.get("settings"), "project " + rel(mavenConfigFile));
@@ -131,6 +141,14 @@ public final class MavenSetup {
      * mirror there), or null if unknown (mvnw).
      */
     public Value globalSettings() {
+        if (!globalSettingsKnown) {
+            globalSettings = findGlobalSettings();
+            globalSettingsKnown = true;
+        }
+        return globalSettings;
+    }
+
+    private Value findGlobalSettings() {
         MavenConfig.Entry c = config.entry();
         if (c.globalSettings() != null) return new Value(abs(c.globalSettings()), "jnav maven (" + config.origin().get("globalSettings") + ")");
         if (projectArgs.containsKey("globalSettings")) return new Value(projectArgs.get("globalSettings"), "project " + rel(mavenConfigFile));
@@ -145,6 +163,11 @@ public final class MavenSetup {
 
     /** The local repository Maven uses, and where that comes from. */
     public Value localRepo() {
+        if (localRepo == null) localRepo = findLocalRepo(); // asked several times per key: parse settings.xml once
+        return localRepo;
+    }
+
+    private Value findLocalRepo() {
         MavenConfig.Entry c = config.entry();
         if (c.localRepo() != null) return new Value(abs(c.localRepo()), "jnav maven (" + config.origin().get("localRepo") + ")");
         if (projectArgs.containsKey("repo")) return new Value(projectArgs.get("repo"), "project " + rel(mavenConfigFile));
