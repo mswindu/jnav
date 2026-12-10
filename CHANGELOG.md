@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
 ### Changed
 
 - README and `jnav help`: how to use a `settings.xml` that lies in the project (it is not picked up by itself, as with
@@ -71,7 +73,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mswindu/jnav/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mswindu/jnav/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/mswindu/jnav/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/mswindu/jnav/releases/tag/v0.1.0

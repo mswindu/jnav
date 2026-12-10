@@ -1,6 +1,6 @@
 {
   "name": "@mswindu/jnav",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Show AI agents the real code of Java dependencies (jars) and JDK classes, in the exact versions a project uses. MCP server and CLI.",
   "keywords": [
     "java",
