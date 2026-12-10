@@ -54,6 +54,8 @@ public final class Workspace {
          * "not found" look definitive.
          */
         volatile boolean awaited = true;
+        /** A resolution is queued or running; cleared with {@link #awaited}, so a new one cannot lose its flags. */
+        volatile boolean queued = true;
 
         BuildState(BuildRoot root, String name) {
             this.root = root;
@@ -113,8 +115,8 @@ public final class Workspace {
     }
 
     /**
-     * Index of JDK and resolved dependencies. Waits up to {@code maxWait} for builds that have no
-     * dependency list yet; builds being re-resolved keep serving their previous list.
+     * Index of JDK and resolved dependencies. Waits up to {@code maxWait} for builds without a list and for builds
+     * whose build files changed, until their list is in the index; background retries keep serving the current list.
      */
     public ClassIndex index(Duration maxWait) {
         start();
@@ -211,6 +213,7 @@ public final class Workspace {
             } finally {
                 b.refreshing = false;
                 b.awaited = false;
+                b.queued = false;
                 synchronized (settled) {
                     settled.notifyAll();
                 }
@@ -281,7 +284,8 @@ public final class Workspace {
             lastCheck = now;
         }
         for (BuildState b : builds) {
-            if (b.status == Status.PENDING || b.status == Status.RESOLVING) continue;
+            // by the flag, not the status: the status is final before the previous resolution has cleared its flags
+            if (b.queued) continue;
             boolean again;
             boolean wait = false;
             if (b.status == Status.UNTRUSTED) {
@@ -300,6 +304,7 @@ public final class Workspace {
                 b.refreshing = wait;
                 // as before: calls wait for a build without a list (just trusted, retry after a failure) or for a refresh
                 b.awaited = wait || !b.hasResult();
+                b.queued = true;
                 b.status = Status.RESOLVING;
                 b.startedAt = now;
                 exec.submit(() -> resolve(b));
@@ -367,10 +372,12 @@ public final class Workspace {
         }
         long now = System.currentTimeMillis();
         for (BuildState b : builds) {
-            switch (b.status) {
+            // awaited: index() gave up waiting before the list reached the index, whatever the status says
+            Status status = b.awaited ? Status.RESOLVING : b.status;
+            switch (status) {
                 case PENDING, RESOLVING -> {
                     long secs = b.startedAt == 0 ? 0 : (now - b.startedAt) / 1000;
-                    if (!b.hasResult()) {
+                    if (!b.hasResult() || b.awaited && !b.refreshing) {
                         notes.add(b.name + ": dependencies are still being resolved by " + b.root.label()
                                 + " (" + secs + " s so far); repeat the call in a minute");
                     } else if (b.refreshing) {
