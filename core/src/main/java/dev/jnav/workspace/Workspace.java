@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -253,13 +254,24 @@ public final class Workspace {
         cs.add(JdkContainer.get());
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
         Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
+        // One file is one jar in a workspace, whatever coordinates its builds give it (a system-scope jar declared
+        // differently in two modules): the first build's coordinates win, no "Also in" or "different versions" for it.
+        Map<Path, JarContainer> byFile = new HashMap<>();
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
             if (r == null || r.artifacts() == null) continue;
             for (Artifact a : r.artifacts()) {
                 // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
                 if (projectClasses.isModule(b.root.dir(), a.coords())) continue;
-                JarContainer c = JarContainer.of(Path.of(a.jar()), a.coords(), a.sources() == null ? null : Path.of(a.sources()));
+                Path file = Path.of(a.jar()).toAbsolutePath().normalize();
+                Path sources = a.sources() == null ? null : Path.of(a.sources());
+                JarContainer c = byFile.get(file);
+                if (c == null) {
+                    c = JarContainer.of(file, a.coords(), sources);
+                    byFile.put(file, c);
+                } else {
+                    c.addSources(sources); // another build of the file may know where its sources are
+                }
                 List<Container.Use> us = uses.get(c);
                 if (us == null) {
                     us = new ArrayList<>();
@@ -316,6 +328,9 @@ public final class Workspace {
             for (Container c : ix.containers()) {
                 if (c instanceof JarContainer j && j.refreshIfChanged()) {
                     Log.info("jar changed on disk, re-reading: " + j.jar());
+                    jarsChanged = true;
+                } else if (!ix.isCurrent(c)) {
+                    Log.info("jar re-read by another workspace, rebuilding the index: " + c.label());
                     jarsChanged = true;
                 }
             }
@@ -395,8 +410,12 @@ public final class Workspace {
                 default -> { }
             }
         }
-        for (Container c : index == null ? List.<Container>of() : index.containers()) {
-            if (c.broken()) notes.add("unreadable jar skipped: " + c.label());
+        ClassIndex ix = index;
+        for (Container c : ix == null ? List.<Container>of() : ix.containers()) {
+            // Not current: another workspace re-read the jar, this index still has the old list (until the next check).
+            // Only a current index shares the jar's snapshot, so only then is broken() about this index.
+            if (!ix.isCurrent(c)) notes.add(c.label() + ": the jar changed on disk and is being re-read; repeat the call");
+            else if (c.broken()) notes.add("unreadable jar skipped: " + c.label());
         }
         Integer release = javaRelease();
         int jdk = Runtime.version().feature();

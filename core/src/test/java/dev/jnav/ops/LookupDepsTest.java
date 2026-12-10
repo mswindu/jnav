@@ -1,6 +1,7 @@
 package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
+import dev.jnav.build.Artifact;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
@@ -26,8 +27,9 @@ class LookupDepsTest {
 
     /**
      * Jars shared by all tests, and a complete build "project" that uses them. Other builds may use the same jars:
-     * a jar container is shared by the whole process, but each workspace names only its own builds. A copy is needed
-     * only for other coordinates of the same jar (a container keeps the coordinates it was first opened with).
+     * a jar container is shared by the whole process, but each workspace names only its own builds and coordinates.
+     * A copy is needed for other coordinates of the same jar in one workspace: there one file is one jar, whatever
+     * coordinates its builds give it.
      */
     @TempDir
     static Path base;
@@ -231,6 +233,66 @@ class LookupDepsTest {
         assertTrue(mod.contains("From: org.x:x:1 (build: one) [" + TEST_ONLY + "]\n"), mod);
         String after = lookup(top, "org.x.Tool");
         assertTrue(after.contains(expectedTop), after);
+    }
+
+    /** One jar file known under other coordinates, as a Maven system-scope dependency can be. */
+    private Path sharedFile() throws IOException {
+        return TestBuilds.jarWithSources(Files.createDirectories(dir.resolve("lib")), "tool",
+                Map.of("org/t/Tool.java", "package org.t; public class Tool {}"));
+    }
+
+    @Test
+    void sameJarFileUnderOtherCoordinatesInAnotherProjectShowsItsOwn() throws IOException {
+        Path jar = sharedFile();
+        Path a = dir.resolve("projA");
+        Path b = dir.resolve("projB");
+        TestBuilds.build(a, TestBuilds.mainDep("com.a:tool:1", jar));
+        TestBuilds.build(b, TestBuilds.mainDep("com.b:tool:2", jar));
+        Workspace wa = indexed(a);
+        Workspace wb = indexed(b);
+
+        String outA = lookup(wa, "org.t.Tool");
+        assertTrue(outA.contains("From: com.a:tool:1 (build: projA)\n"), outA);
+        String outB = lookup(wb, "org.t.Tool");
+        assertTrue(outB.contains("From: com.b:tool:2 (build: projB)\n"), outB);
+    }
+
+    @Test
+    void sameJarFileUnderOtherCoordinatesInOneWorkspaceIsOneJar() throws IOException {
+        Path jar = sharedFile();
+        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("com.a:tool:1", jar));
+        TestBuilds.build(dir.resolve("ws/two"), TestBuilds.mainDep("com.b:tool:2", jar));
+
+        String out = lookup(dir.resolve("ws"), "org.t.Tool");
+        assertTrue(out.contains("From: com.a:tool:1 (build: one, two)\n"), out);
+        assertFalse(out.contains("Also in:"), out);
+    }
+
+    @Test
+    void sameJarFileUnderTwoVersionsInOneWorkspaceIsNotTwoVersions() throws IOException {
+        Path jar = sharedFile();
+        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("com.a:tool:1", jar));
+        TestBuilds.build(dir.resolve("ws/two"), TestBuilds.mainDep("com.a:tool:2", jar));
+
+        String out = lookup(dir.resolve("ws"), "org.t.Tool");
+        assertTrue(out.contains("From: com.a:tool:1 (build: one, two)\n"), out);
+        assertFalse(out.contains("different versions"), out);
+        assertFalse(out.contains("project_dir"), out);
+    }
+
+    @Test
+    void sourcesGivenByAnotherBuildOfTheSameJarAreUsed() throws IOException {
+        String src = "package org.s; public class Svc { public int id() { return 7; } }";
+        // no sources next to the jar: only the second build knows where they are
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("lib/a/b")), "svc", Map.of("org/s/Svc.java", src));
+        Path sources = TestBuilds.jarWithSources(Files.createDirectories(dir.resolve("elsewhere")), "svc-src",
+                Map.of("org/s/Svc.java", src)).resolveSibling("svc-src-sources.jar");
+        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("org.s:svc:1", jar));
+        TestBuilds.build(dir.resolve("ws/two"),
+                new Artifact("org.s:svc:1", jar.toString(), sources.toString(), Artifact.MAIN_COMPILE, "compileClasspath"));
+
+        String out = lookup(dir.resolve("ws"), "org.s.Svc");
+        assertTrue(out.contains("Code: source available (sources.jar)"), out);
     }
 
     @Test

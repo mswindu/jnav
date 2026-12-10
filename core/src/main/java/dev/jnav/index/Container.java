@@ -4,8 +4,9 @@ import java.io.IOException;
 import java.util.List;
 
 /**
- * A place classes come from: a dependency jar or the JDK. One object per jar for the whole process, shared by
- * workspaces of different projects: which builds use it belongs to each workspace's {@link ClassIndex}, not here.
+ * A place classes come from: a dependency jar or the JDK. One object per jar file and coordinates for the whole
+ * process, shared by workspaces of different projects: which builds use it belongs to each workspace's
+ * {@link ClassIndex}, not here.
  */
 public abstract class Container {
     /**
@@ -24,6 +25,10 @@ public abstract class Container {
     public abstract boolean isJdk();
 
     /** Internal names ({@code a/b/C$D}) of all classes: the L0 table of contents. */
+    /**
+     * The same list object until the container is re-read (a jar changed on disk): {@link ClassIndex#isCurrent}
+     * compares by reference, so a new list on every call would rebuild the index at every check.
+     */
     public abstract List<String> classNames();
 
     /** Class file bytes, or null if absent. */

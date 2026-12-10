@@ -18,7 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One MCP server used with several `project_dir` values (e.g. a folder of repositories, then one repository or
   module): answers named the builds of other projects in `From:`, "Package ... is in:" and the `project_dir` hint for
   another version, and a jar test-only in one project lost its `[test classpath only ...]` note once another project
-  used it on its main classpath.
+  used it on its main classpath. A jar rebuilt on disk (a SNAPSHOT) was re-read only in the first of them to notice:
+  the others kept the old class list and answered "not found" for new classes without `results may be incomplete`.
+  A jar file known under other coordinates in two projects (a Maven system-scope jar) showed the first project's
+  coordinates in `From:`.
+- A rare race between re-reading a rebuilt jar and listing its classes could fail a request with an internal error.
 - A build re-resolved without a jar (e.g. after a build file change, while the MCP server runs) was still named
   for that jar in `From:`.
 - A call made while a build was being resolved could get an index without that build's list (its status was already

@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Which builds of a workspace use a jar, and how {@link ClassIndex#where} names them. */
 class ClassIndexTest {
@@ -124,6 +126,26 @@ class ClassIndexTest {
         assertEquals("org.x:x:1 (build: b01, b02, b03, b04, b05, b06 +8 more) "
                         + "[in b01, b03, b05, b07, b09, b11 +1 more: " + TEST_ONLY + "]",
                 where(c, uses.toArray(Container.Use[]::new)));
+    }
+
+    @Test
+    void indexIsNotCurrentAfterAnotherIndexReReadTheJar() throws IOException {
+        Path jar = TestBuilds.jarWithSources(dir.resolve("repo"), "y-1", Map.of("org/y/A.java", "package org.y; public class A {}"));
+        JarContainer c = JarContainer.of(jar, "org.y:y:1", null);
+        JdkContainer jdk = JdkContainer.get();
+        ClassIndex old = ClassIndex.build(List.of(jdk, c), Map.of());
+        assertTrue(old.isCurrent(c));
+
+        TestBuilds.replaceJar(jar, Map.of("org/y/A.java", "package org.y; public class A {}",
+                "org/y/B.java", "package org.y; public class B {}"));
+        // another workspace notices the change and re-reads the jar: refreshIfChanged() is true only for it
+        assertTrue(c.refreshIfChanged());
+        ClassIndex fresh = ClassIndex.build(List.of(jdk, c), Map.of());
+
+        assertFalse(old.isCurrent(c));
+        assertTrue(fresh.isCurrent(c));
+        assertTrue(fresh.has("org.y.B"));
+        assertTrue(old.isCurrent(jdk));
     }
 
     @Test
