@@ -1,5 +1,6 @@
 package dev.jnav.build;
 
+import dev.jnav.TestBuilds;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,7 +28,7 @@ class ClasspathCacheTest {
 
     private ResolvedBuild result(String key, long timestamp, List<String> failures) throws IOException {
         Path jar = Files.write(dir.resolve("x-1.jar"), new byte[0]);
-        List<Artifact> artifacts = List.of(new Artifact("org.x:x:1", jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"));
+        List<Artifact> artifacts = List.of(TestBuilds.mainDep("org.x:x:1", jar));
         return new ResolvedBuild(dir.toString(), key, timestamp, artifacts, failures, null, List.of("a note"), 17, null);
     }
 
@@ -54,9 +55,13 @@ class ClasspathCacheTest {
     @Test
     void corruptedEntryIsIgnored() throws IOException {
         String key = "corrupted-" + UUID.randomUUID();
-        Files.createDirectories(ClasspathCache.dir());
-        Files.writeString(ClasspathCache.dir().resolve(key + ".json"), "{\"artifacts\": [ not json");
-        assertNull(ClasspathCache.load(key));
+        Path entry = Files.createDirectories(ClasspathCache.dir()).resolve(key + ".json");
+        Files.writeString(entry, "{\"artifacts\": [ not json");
+        try {
+            assertNull(ClasspathCache.load(key));
+        } finally {
+            Files.delete(entry);
+        }
     }
 
     @Test

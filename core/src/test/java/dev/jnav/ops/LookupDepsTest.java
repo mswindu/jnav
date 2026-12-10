@@ -1,7 +1,6 @@
 package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
-import dev.jnav.build.Artifact;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
@@ -13,7 +12,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,8 +24,9 @@ class LookupDepsTest {
     private static final String INCOMPLETE = "results may be incomplete";
 
     /**
-     * Jars shared by all tests, and a complete build "project" that uses them. Other builds use copies: a jar
-     * remembers every build of the process that uses it, and "From:" names them all.
+     * Jars shared by all tests, and a complete build "project" that uses them. Other builds use copies of the jars:
+     * jar containers are shared by the whole process and their list of builds is not per workspace (a known issue),
+     * so "From:" would also name builds of other tests.
      */
     @TempDir
     static Path base;
@@ -47,8 +46,8 @@ class LookupDepsTest {
         Path own = Files.createDirectories(project.resolve("src/main/java/com/app"));
         Files.writeString(own.resolve("Own.java"), "package com.app; public class Own {}");
         TestBuilds.build(project,
-                new Artifact("org.lib:lib:1.0", lib.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"),
-                new Artifact("org.testonly:testlib:1.0", testlib.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath"));
+                TestBuilds.mainDep("org.lib:lib:1.0", lib),
+                TestBuilds.testDep("org.testonly:testlib:1.0", testlib));
     }
 
     @AfterEach
@@ -61,10 +60,6 @@ class LookupDepsTest {
         return Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, false, Style.CLI);
     }
 
-    private static Artifact compile(String coords, Path jar) {
-        return new Artifact(coords, jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath");
-    }
-
     @Test
     void classFromAJarListsItsPublicMembersAndTheArtifact() {
         String out = lookup(project, "Greeter");
@@ -72,7 +67,7 @@ class LookupDepsTest {
         assertTrue(out.contains("From: org.lib:lib:1.0 (build: project)\n"), out);
         assertTrue(out.contains("Code: source available (sources.jar)"), out);
         assertTrue(out.contains("public String hello(String)"), out);
-        assertTrue(out.contains("Nested types: "), out);
+        assertTrue(out.contains("Nested types: class Inner\n"), out);
         assertFalse(out.contains(INCOMPLETE), out);
     }
 
@@ -105,9 +100,9 @@ class LookupDepsTest {
         Path repo = Files.createDirectories(dir.resolve("repo"));
         Path lib1 = Files.copy(lib, repo.resolve("lib-1.0.jar"));
         Path lib2 = Files.copy(lib, repo.resolve("lib-2.0.jar"));
-        TestBuilds.build(dir.resolve("ws/one"), compile("org.lib:lib:1.0", lib1));
+        TestBuilds.build(dir.resolve("ws/one"), TestBuilds.mainDep("org.lib:lib:1.0", lib1));
         Path two = dir.resolve("ws/two");
-        TestBuilds.build(two, compile("org.lib:lib:2.0", lib2));
+        TestBuilds.build(two, TestBuilds.mainDep("org.lib:lib:2.0", lib2));
 
         String out = lookup(dir.resolve("ws"), "org.lib.Greeter");
         assertTrue(out.contains("NOTE: the builds of this workspace use different versions of this library. Shown: org.lib:lib:1.0."), out);
@@ -121,7 +116,7 @@ class LookupDepsTest {
         Path lib1 = Files.copy(lib, repo.resolve("lib-1.0.jar"));
         Path fork = Files.copy(lib, repo.resolve("greeter-fork-1.0.jar"));
         Path build = dir.resolve("build");
-        TestBuilds.build(build, compile("org.lib:lib:1.0", lib1), compile("org.fork:greeter-fork:1.0", fork));
+        TestBuilds.build(build, TestBuilds.mainDep("org.lib:lib:1.0", lib1), TestBuilds.mainDep("org.fork:greeter-fork:1.0", fork));
 
         String out = lookup(build, "org.lib.Greeter");
         assertTrue(out.contains("From: org.lib:lib:1.0"), out);
@@ -155,7 +150,7 @@ class LookupDepsTest {
         // the module as installed in the local repository, possibly older than its sources
         Path installed = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "core-1",
                 Map.of("t/core/Engine.java", engine));
-        TestBuilds.build(app, compile("t:core:1", installed));
+        TestBuilds.build(app, TestBuilds.mainDep("t:core:1", installed));
 
         String out = lookup(app, "t.core.Engine");
         assertTrue(out.startsWith("'t.core.Engine' is a class of this project"), out);
@@ -184,8 +179,7 @@ class LookupDepsTest {
 
     @Test
     void unknownClassInAPartialBuildMayBeMissing() throws IOException {
-        TestBuilds.build(dir, List.of(),
-                List.of("project :, configuration compileClasspath: Could not resolve org.x:y:1"), null, null);
+        TestBuilds.partialBuild(dir, "project :, configuration compileClasspath: Could not resolve org.x:y:1");
 
         String out = lookup(dir, "org.nowhere.Missing");
         assertTrue(out.contains(INCOMPLETE), out);

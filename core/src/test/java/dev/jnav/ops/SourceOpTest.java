@@ -1,7 +1,6 @@
 package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
-import dev.jnav.build.Artifact;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.util.Text;
@@ -43,8 +42,8 @@ class SourceOpTest {
                 "META-INF/shared.properties", "from=bin\n"));
         Path project = base.resolve("project");
         TestBuilds.build(project,
-                new Artifact("org.lib:lib:1.0", lib.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"),
-                new Artifact("org.bin:bin:2.0", bin.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"));
+                TestBuilds.mainDep("org.lib:lib:1.0", lib),
+                TestBuilds.mainDep("org.bin:bin:2.0", bin));
         ws = new Workspace(project, false);
         ix = ws.index(Duration.ofSeconds(10));
     }
@@ -75,9 +74,12 @@ class SourceOpTest {
     @Test
     void explicitRangeIsShown() {
         String out = source("org.lib.Big", 10, 20);
+        // line 4 is m0: lines 10-20 are m6..m16
         assertTrue(out.contains("Lines 10-20 of "), out);
-        assertTrue(out.contains("public int m7()"), out);
-        assertFalse(out.contains("public int m18()"), out);
+        assertTrue(out.contains("public int m6()"), out);
+        assertTrue(out.contains("public int m16()"), out);
+        assertFalse(out.contains("public int m5()"), out);
+        assertFalse(out.contains("public int m17()"), out);
     }
 
     @Test

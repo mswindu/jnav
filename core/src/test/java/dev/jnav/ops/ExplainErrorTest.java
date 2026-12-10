@@ -47,9 +47,9 @@ class ExplainErrorTest {
         Path own = Files.createDirectories(app.resolve("src/main/java/com/app"));
         Files.writeString(own.resolve("Own.java"), "package com.app; public class Own {}");
         TestBuilds.build(app,
-                new Artifact("org.lib:lib:1.0", lib.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"),
-                new Artifact("org.clients:clients:1.0", clients.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"),
-                new Artifact("org.testonly:testlib:1.0", testlib.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath"));
+                TestBuilds.mainDep("org.lib:lib:1.0", lib),
+                TestBuilds.mainDep("org.clients:clients:1.0", clients),
+                TestBuilds.testDep("org.testonly:testlib:1.0", testlib));
         TestBuilds.build(base.resolve("ws").resolve("other"));
 
         ws = new Workspace(base.resolve("ws"), false);
@@ -161,8 +161,7 @@ class ExplainErrorTest {
                   symbol:   variable LIMIT
                   location: class org.lib.Greeter
                 """);
-        assertTrue(out.contains("Field exists: "), out);
-        assertTrue(out.contains("LIMIT"), out);
+        assertTrue(out.contains("Field exists: public static final int LIMIT"), out);
     }
 
     @Test
@@ -244,7 +243,7 @@ class ExplainErrorTest {
         Path runtimeJar = Files.copy(testJar, repo.resolve("r-1.jar"));
         Path build = dir.resolve("split");
         TestBuilds.build(build,
-                new Artifact("org.t:t:1", testJar.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath"),
+                TestBuilds.testDep("org.t:t:1", testJar),
                 new Artifact("org.r:r:1", runtimeJar.toString(), null, Artifact.MAIN_RUNTIME, "runtimeClasspath"));
         Workspace split = new Workspace(build, false);
 

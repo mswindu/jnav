@@ -92,17 +92,41 @@ public final class TestBuilds {
         return jar;
     }
 
-    /** A complete build in {@code dir} with these jars on its classpath; see {@link #build(Path, List, List, Integer, String)}. */
-    public static BuildRoot build(Path dir, Artifact... artifacts) throws IOException {
-        return build(dir, List.of(artifacts), List.of(), null, null);
+    /** A jar on the compile classpath of main code (Gradle {@code compileClasspath}). */
+    public static Artifact mainDep(String coords, Path jar) {
+        return new Artifact(coords, jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath");
+    }
+
+    /** A jar only on the test classpath (Gradle {@code testCompileClasspath}). */
+    public static Artifact testDep(String coords, Path jar) {
+        return new Artifact(coords, jar.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath");
     }
 
     /**
-     * A build in {@code dir} whose dependency list is stored in the jnav cache as if Gradle or Maven had resolved it,
-     * so a new {@code Workspace} serves it as READY without running a build tool. Maven if the test wrote a
+     * A complete build in {@code dir} with these jars, stored in the jnav cache as if Gradle or Maven had resolved
+     * it, so a new {@code Workspace} serves it as READY without running a build tool. Maven if the test wrote a
      * {@code pom.xml}, else Gradle with an empty {@code settings.gradle} (its cache key depends only on the build files).
      */
-    public static BuildRoot build(Path dir, List<Artifact> artifacts, List<String> failures, Integer javaRelease, String hint)
+    public static BuildRoot build(Path dir, Artifact... artifacts) throws IOException {
+        return store(dir, List.of(artifacts), List.of(), null, null);
+    }
+
+    /** A build without jars whose resolution failed for some configurations or modules: its list is partial. */
+    public static BuildRoot partialBuild(Path dir, String... failures) throws IOException {
+        return store(dir, List.of(), List.of(failures), null, null);
+    }
+
+    /** A build without jars whose resolution left a hint for the user (e.g. which settings.xml to pass). */
+    public static BuildRoot buildWithHint(Path dir, String hint) throws IOException {
+        return store(dir, List.of(), List.of(), null, hint);
+    }
+
+    /** A build without jars that compiles for the given Java release. */
+    public static BuildRoot buildForJava(Path dir, int javaRelease) throws IOException {
+        return store(dir, List.of(), List.of(), javaRelease, null);
+    }
+
+    private static BuildRoot store(Path dir, List<Artifact> artifacts, List<String> failures, Integer javaRelease, String hint)
             throws IOException {
         Files.createDirectories(dir);
         BuildRoot root;

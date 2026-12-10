@@ -6,7 +6,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.jnav.TestBuilds;
-import dev.jnav.build.Artifact;
 import dev.jnav.index.ZipsAccess;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -43,7 +42,7 @@ class McpServerTest {
         Path repo = Files.createDirectories(fixture.resolve("repo"));
         Path lib = TestBuilds.jarWithSources(repo, "lib-1.0", Map.of("org/lib/Greeter.java", TestBuilds.GREETER));
         project = fixture.resolve("project");
-        TestBuilds.build(project, new Artifact("org.lib:lib:1.0", lib.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath"));
+        TestBuilds.build(project, TestBuilds.mainDep("org.lib:lib:1.0", lib));
     }
 
     @AfterAll

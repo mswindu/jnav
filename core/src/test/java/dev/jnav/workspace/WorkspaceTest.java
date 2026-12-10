@@ -1,7 +1,6 @@
 package dev.jnav.workspace;
 
 import dev.jnav.TestBuilds;
-import dev.jnav.build.Artifact;
 import dev.jnav.index.ZipsAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -11,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,10 +37,6 @@ class WorkspaceTest {
         return TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), name, Map.of("META-INF/x.properties", "a=1\n"));
     }
 
-    private static Artifact artifact(String coords, Path jar) {
-        return new Artifact(coords, jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath");
-    }
-
     @Test
     void withoutABuildOnlyJdkClassesAreSearched() {
         Workspace ws = resolved(dir);
@@ -63,7 +57,7 @@ class WorkspaceTest {
 
     @Test
     void readyBuildWithoutHintHasNoNote() throws IOException {
-        TestBuilds.build(dir, artifact("org.x:x:1", jar("x-1")));
+        TestBuilds.build(dir, TestBuilds.mainDep("org.x:x:1", jar("x-1")));
         Workspace ws = resolved(dir);
         assertEquals(Workspace.Status.READY, ws.builds().get(0).status);
         assertNull(ws.incompleteNote());
@@ -71,14 +65,14 @@ class WorkspaceTest {
 
     @Test
     void hintOfAReadyBuildIsInTheNote() throws IOException {
-        TestBuilds.build(dir, List.of(), List.of(), null, "pass the settings.xml of the project");
+        TestBuilds.buildWithHint(dir, "pass the settings.xml of the project");
         String note = resolved(dir).incompleteNote();
         assertTrue(note.contains(dir.getFileName() + ": pass the settings.xml of the project"), note);
     }
 
     @Test
     void changedBuildFileInAnUntrustedDirectoryServesTheLastList() throws IOException {
-        TestBuilds.build(dir, artifact("org.x:x:1", jar("x-1")));
+        TestBuilds.build(dir, TestBuilds.mainDep("org.x:x:1", jar("x-1")));
         Files.writeString(dir.resolve("settings.gradle"), "rootProject.name = 'changed'\n");
 
         Workspace ws = resolved(dir);
@@ -94,7 +88,7 @@ class WorkspaceTest {
     @Test
     void unreadableJarIsSkippedAndNamed() throws IOException {
         Path bad = Files.writeString(Files.createDirectories(dir.resolve("repo")).resolve("bad-1.jar"), "not a zip");
-        TestBuilds.build(dir.resolve("build"), artifact("org.x:x:1", jar("x-1")), artifact("org.bad:bad:1", bad));
+        TestBuilds.build(dir.resolve("build"), TestBuilds.mainDep("org.x:x:1", jar("x-1")), TestBuilds.mainDep("org.bad:bad:1", bad));
 
         Workspace ws = resolved(dir.resolve("build"));
         assertEquals(Workspace.Status.READY, ws.builds().get(0).status);
@@ -106,7 +100,7 @@ class WorkspaceTest {
     @Test
     void listWithAJarDeletedFromDiskIsNotUsed() throws IOException {
         Path gone = jar("gone-1");
-        TestBuilds.build(dir.resolve("build"), artifact("org.gone:gone:1", gone));
+        TestBuilds.build(dir.resolve("build"), TestBuilds.mainDep("org.gone:gone:1", gone));
         Files.delete(gone);
 
         Workspace ws = resolved(dir.resolve("build"));
@@ -117,7 +111,7 @@ class WorkspaceTest {
     @Test
     void projectForANewerJavaThanTheRunningJdkAsksForJnavJavaHome() throws IOException {
         int newer = Runtime.version().feature() + 1;
-        TestBuilds.build(dir, List.of(), List.of(), newer, null);
+        TestBuilds.buildForJava(dir, newer);
         String note = resolved(dir).incompleteNote();
         assertTrue(note.contains("the project compiles for Java " + newer), note);
         assertTrue(note.contains("set JNAV_JAVA_HOME to a JDK " + newer + " or newer"), note);

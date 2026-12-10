@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,7 +35,7 @@ class StatusOpTest {
 
     private Artifact artifact() throws IOException {
         Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "x-1", Map.of("META-INF/x.properties", "a=1\n"));
-        return new Artifact("org.x:x:1", jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath");
+        return TestBuilds.mainDep("org.x:x:1", jar);
     }
 
     @Test
@@ -53,7 +52,7 @@ class StatusOpTest {
     @Test
     void hintIsShownInTheBuildAndInTheNote() throws IOException {
         Path build = dir.resolve("build");
-        TestBuilds.build(build, List.of(), List.of(), null, "pass the settings.xml of the project");
+        TestBuilds.buildWithHint(build, "pass the settings.xml of the project");
         String out = status(build);
         assertTrue(out.contains("    hint: pass the settings.xml of the project\n"), out);
         assertTrue(out.contains("- build: pass the settings.xml of the project"), out);
