@@ -1,0 +1,99 @@
+package dev.jnav.build;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** Reading the files the init script writes (one {@code .tsv} per Gradle project). */
+class GradleResolverTest {
+    @TempDir
+    Path dir;
+
+    private Path file(String name) throws IOException {
+        return Files.write(dir.resolve(name), new byte[0]);
+    }
+
+    private static String line(String... fields) {
+        return String.join("\t", fields) + "\n";
+    }
+
+    @Test
+    void jarsGetTheRankOfTheirBestConfigurationAndTheirSources() throws IOException {
+        Path out = Files.createDirectories(dir.resolve("out"));
+        String core = file("core-1.jar").toString();
+        String coreSources = file("core-1-sources.jar").toString();
+        String junit = file("junit-5.jar").toString();
+        String agent = file("agent-2.jar").toString();
+        String extra = file("extra-3.jar").toString();
+        Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", dir.toString())
+                + line("RELEASE", "17")
+                + line("CONF", "testCompileClasspath")
+                + line("ART", "org.junit:junit:5", junit)
+                + line("ART", "org.core:core:1", core)
+                + line("CONF", "compileClasspath")
+                + line("ART", "org.core:core:1", core)
+                + line("CONF", "runtimeClasspath")
+                + line("ART", "org.agent:agent:2", agent)
+                + line("SRC", "org.core:core:1", coreSources));
+        Files.writeString(out.resolve("_lib.tsv"), line("PROJECT", ":lib", dir.toString())
+                + line("RELEASE", "1.8")
+                + line("CONF", "integrationTestCompileClasspath")
+                + line("ART", "org.extra:extra:3", extra));
+
+        Resolution res = new Resolution();
+        assertEquals(2, GradleResolver.parseOutput(out, res));
+
+        assertEquals(List.of(
+                new Artifact("org.core:core:1", core, coreSources, Artifact.MAIN_COMPILE, "compileClasspath"),
+                new Artifact("org.agent:agent:2", agent, null, Artifact.MAIN_RUNTIME, "runtimeClasspath"),
+                new Artifact("org.junit:junit:5", junit, null, Artifact.TEST_COMPILE, "testCompileClasspath"),
+                new Artifact("org.extra:extra:3", extra, null, Artifact.OTHER_COMPILE, "integrationTestCompileClasspath")),
+                res.artifacts());
+        assertEquals(8, res.javaRelease);
+        assertEquals(List.of(), res.failures);
+    }
+
+    @Test
+    void filesThatAreNotExistingJarsAreSkipped() throws IOException {
+        Path out = Files.createDirectories(dir.resolve("out"));
+        Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", dir.toString())
+                + line("CONF", "compileClasspath")
+                + line("ART", "org.bom:bom:1", file("bom-1.pom").toString())
+                + line("ART", "org.gone:gone:1", dir.resolve("gone-1.jar").toString())
+                + line("ART", "org.dir:dir:1", Files.createDirectories(dir.resolve("classes.jar")).toString()));
+
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertEquals(List.of(), res.artifacts());
+    }
+
+    @Test
+    void failuresNameTheProjectAndConfiguration() throws IOException {
+        Path out = Files.createDirectories(dir.resolve("out"));
+        Files.writeString(out.resolve("_app.tsv"), line("PROJECT", ":app", dir.toString())
+                + line("CONF", "compileClasspath")
+                + line("FAIL", "compileClasspath", "Could not resolve org.x:y:1.")
+                + line("FAIL", "compileClasspath", "Could not resolve org.x:y:1."));
+
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertEquals(List.of("project :app, configuration compileClasspath: Could not resolve org.x:y:1."), res.failures);
+    }
+
+    @Test
+    void configurationsAreRankedFromMainCompileToOther() {
+        assertEquals(Artifact.MAIN_COMPILE, GradleResolver.configurationRank("compileClasspath"));
+        assertEquals(Artifact.MAIN_RUNTIME, GradleResolver.configurationRank("runtimeClasspath"));
+        assertEquals(Artifact.TEST_COMPILE, GradleResolver.configurationRank("testCompileClasspath"));
+        assertEquals(Artifact.TEST_RUNTIME, GradleResolver.configurationRank("testRuntimeClasspath"));
+        assertEquals(Artifact.OTHER_COMPILE, GradleResolver.configurationRank("jmhCompileClasspath"));
+        assertEquals(Artifact.OTHER_RUNTIME, GradleResolver.configurationRank("jmhRuntimeClasspath"));
+        assertEquals(Artifact.OTHER, GradleResolver.configurationRank("annotationProcessor"));
+    }
+}
