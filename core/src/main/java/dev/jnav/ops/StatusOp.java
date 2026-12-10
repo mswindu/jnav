@@ -2,6 +2,8 @@ package dev.jnav.ops;
 
 import dev.jnav.Main;
 import dev.jnav.build.Artifact;
+import dev.jnav.build.BuildRoot;
+import dev.jnav.build.MavenSetup;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.JdkContainer;
@@ -46,8 +48,8 @@ public final class StatusOp {
             }
             if (b.message != null && !b.message.equals("not trusted")) sb.append("    ").append(b.message).append('\n');
             if (b.result != null && b.result.hint() != null && !b.stale) sb.append("    hint: ").append(b.result.hint()).append('\n');
-            if (b.root.kind() == dev.jnav.build.BuildRoot.Kind.MAVEN) {
-                for (String line : dev.jnav.build.MavenSetup.detect(b.root.dir()).describe()) sb.append("    ").append(line).append('\n');
+            if (b.root.kind() == BuildRoot.Kind.MAVEN) {
+                for (String line : MavenSetup.detect(b.root.dir()).describe()) sb.append("    ").append(line).append('\n');
             }
             if (b.status == Workspace.Status.UNTRUSTED) {
                 sb.append("    not trusted: run `jnav trust \"").append(b.root.dir()).append("\"` to allow running ").append(b.root.label()).append('\n');

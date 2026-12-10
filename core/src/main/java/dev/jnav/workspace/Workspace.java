@@ -12,14 +12,18 @@ import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.Container;
 import dev.jnav.index.JarContainer;
+import dev.jnav.index.JdkApi;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.util.Log;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -189,7 +193,7 @@ public final class Workspace {
             }
         } catch (Throwable e) {
             Log.error("resolution failed for " + b.root.dir(), e);
-            b.message = e instanceof java.io.IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
+            b.message = e instanceof IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
             if (!b.hasResult()) {
                 ResolvedBuild last = ClasspathCache.loadLast(b.root);
                 if (last != null) b.result = last;
@@ -299,8 +303,8 @@ public final class Workspace {
     }
 
     /** Java release of each build whose release is known, by build name. */
-    public java.util.Map<String, Integer> javaReleases() {
-        java.util.Map<String, Integer> out = new java.util.LinkedHashMap<>();
+    public Map<String, Integer> javaReleases() {
+        Map<String, Integer> out = new LinkedHashMap<>();
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
             if (r != null && r.javaRelease() != null) out.put(b.name, r.javaRelease());
@@ -378,7 +382,7 @@ public final class Workspace {
                     + ": JDK classes and methods added after Java " + jdk + " are missing. Ask the user to set JNAV_JAVA_HOME to a JDK "
                     + release + " or newer");
         }
-        if (release != null && release < jdk && !dev.jnav.index.JdkApi.get().available()) {
+        if (release != null && release < jdk && !JdkApi.get().available()) {
             notes.add("jnav runs on a Java runtime without lib/ct.sym (a JRE?): JDK methods newer than Java " + release
                     + " (the project's release) are NOT marked. Ask the user to set JNAV_JAVA_HOME to a full JDK");
         }

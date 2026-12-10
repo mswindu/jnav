@@ -2,6 +2,7 @@ package dev.jnav.build;
 
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
+import dev.jnav.util.Log;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -44,7 +45,7 @@ public final class BuildInputs {
                 h.add(MavenSetup.detect(root.dir()).fingerprint());
             } catch (RuntimeException e) {
                 // Never let an odd setting break every request: fall back to the raw inputs.
-                dev.jnav.util.Log.warn("cannot read the Maven setup of " + root.dir(), e);
+                Log.warn("cannot read the Maven setup of " + root.dir(), e);
                 h.add("setup-error");
                 String env = System.getenv("MAVEN_ARGS");
                 h.add(env == null ? "" : env);

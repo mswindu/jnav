@@ -23,13 +23,16 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 public final class Main {
@@ -91,31 +94,11 @@ public final class Main {
                     ClassIndex ix = ws.index(CLI_WAIT);
                     out.println(StatusOp.run(ws, ix));
                 }
-                case "trust" -> {
-                    Path dir = args.isEmpty() ? Path.of("") : Path.of(args.get(0));
-                    if (!Files.isDirectory(dir)) code = usageError("not a directory: " + dir.toAbsolutePath());
-                    else {
-                        Path t = Trust.add(dir);
-                        out.println("Trusted: " + t);
-                        out.println("jnav may now run Gradle/Maven (and so the build code) of projects in this directory.");
-                        out.println("It only reads dependency lists; it builds nothing unless you allow it (jnav maven <dir> --compile).");
-                        List<BuildRoot> builds = BuildDiscovery.discover(t);
-                        if (builds.isEmpty()) out.println("Note: no Gradle or Maven build found there.");
-                        for (BuildRoot b : builds) {
-                            out.println("  " + b.label() + " build: " + b.dir());
-                            if (b.kind() == BuildRoot.Kind.MAVEN) {
-                                for (String line : MavenSetup.detect(b.dir()).describe()) out.println("    " + line);
-                            }
-                        }
-                        if (builds.stream().anyMatch(b -> b.kind() == BuildRoot.Kind.MAVEN)) {
-                            out.println("Detected automatically; to change: jnav maven <dir> --settings <file> (see jnav help).");
-                        }
-                    }
-                }
+                case "trust" -> code = trust(args);
                 case "maven" -> {
                     try {
                         code = maven(args);
-                    } catch (java.nio.file.InvalidPathException e) {
+                    } catch (InvalidPathException e) {
                         code = usageError("invalid path: " + e.getInput());
                     }
                 }
@@ -148,6 +131,28 @@ public final class Main {
         System.exit(code);
     }
 
+    /** {@code jnav trust [dir]}: allows running the builds in dir and shows what was found there. */
+    private static int trust(List<String> args) throws IOException {
+        Path dir = args.isEmpty() ? Path.of("") : Path.of(args.get(0));
+        if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir.toAbsolutePath());
+        Path t = Trust.add(dir);
+        out.println("Trusted: " + t);
+        out.println("jnav may now run Gradle/Maven (and so the build code) of projects in this directory.");
+        out.println("It only reads dependency lists; it builds nothing unless you allow it (jnav maven <dir> --compile).");
+        List<BuildRoot> builds = BuildDiscovery.discover(t);
+        if (builds.isEmpty()) out.println("Note: no Gradle or Maven build found there.");
+        for (BuildRoot b : builds) {
+            out.println("  " + b.label() + " build: " + b.dir());
+            if (b.kind() == BuildRoot.Kind.MAVEN) {
+                for (String line : MavenSetup.detect(b.dir()).describe()) out.println("    " + line);
+            }
+        }
+        if (builds.stream().anyMatch(b -> b.kind() == BuildRoot.Kind.MAVEN)) {
+            out.println("Detected automatically; to change: jnav maven <dir> --settings <file> (see jnav help).");
+        }
+        return 0;
+    }
+
     /** {@code jnav maven [dir] [options]}: shows or changes how jnav runs Maven for the builds in dir. */
     private static int maven(List<String> args) throws IOException {
         boolean reset = flag(args, "--reset");
@@ -159,7 +164,7 @@ public final class Main {
         List<String> extra = new ArrayList<>();
         for (String a; (a = option(args, "--arg")) != null; ) extra.add(a);
         boolean clearArgs = flag(args, "--no-args");
-        java.util.Map<String, String> env = new java.util.TreeMap<>();
+        Map<String, String> env = new TreeMap<>();
         for (String a; (a = option(args, "--env")) != null; ) {
             int eq = a.indexOf('=');
             if (eq <= 0 || !a.substring(0, eq).matches("[A-Za-z_][A-Za-z0-9_.\\-]*")) {
@@ -196,7 +201,7 @@ public final class Main {
         if (change) {
             MavenConfig.update(dir, new MavenConfig.Entry(absolute(settings), absolute(global), absolute(repo), absolute(home),
                     plugin, clearArgs ? List.of() : extra.isEmpty() ? null : extra, compile,
-                    clearEnv ? java.util.Map.of() : env.isEmpty() ? null : env));
+                    clearEnv ? Map.of() : env.isEmpty() ? null : env));
             if (!env.isEmpty()) out.println("Note: --env values are stored in plain text in " + MavenConfig.file() + ".");
             out.println("Saved in " + MavenConfig.file() + " for " + Trust.canonical(dir) + " and the builds below it.");
             out.println("The dependency lists are resolved again on the next call.");

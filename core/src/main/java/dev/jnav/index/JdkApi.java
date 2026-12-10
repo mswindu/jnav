@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -230,7 +231,7 @@ public final class JdkApi {
         });
     }
 
-    private boolean inHierarchy(int release, String internal, java.util.function.Predicate<ClassNode> test) {
+    private boolean inHierarchy(int release, String internal, Predicate<ClassNode> test) {
         Deque<String> queue = new ArrayDeque<>();
         Set<String> seen = new HashSet<>();
         queue.add(internal);

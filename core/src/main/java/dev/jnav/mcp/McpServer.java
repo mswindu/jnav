@@ -10,7 +10,6 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.jnav.Main;
-import dev.jnav.index.ClassIndex;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.ops.ExplainError;
 import dev.jnav.ops.Lookup;
@@ -246,40 +245,10 @@ public final class McpServer {
         boolean isError = false;
         long t0 = System.currentTimeMillis();
         try {
-            String pd = str(args, "project_dir");
-            Path dir = pd == null ? defaultDir : Path.of(pd);
-            if (!Files.isDirectory(dir)) {
-                text = "project_dir does not exist: " + dir;
-                isError = true;
-            } else {
-                Workspace ws = workspaces.get(dir);
-                switch (name == null ? "" : name) {
-                    case "java_lookup" -> {
-                        String q = first(args, "query", "name", "class", "symbol");
-                        if (q == null) {
-                            text = "Missing 'query'. Example: {\"query\": \"RestClient.Builder.baseUrl\"}";
-                            isError = true;
-                        } else {
-                            ClassIndex ix = ws.index(FIRST_WAIT);
-                            text = Lookup.run(ix, ws, q, bool(args, "all_members"), Style.MCP);
-                        }
-                    }
-                    case "java_source" -> {
-                        String n = first(args, "name", "class", "query", "path");
-                        ClassIndex ix = ws.index(FIRST_WAIT);
-                        text = SourceOp.run(ix, ws, n, integer(args, "from_line"), integer(args, "to_line"), str(args, "artifact"), Style.MCP);
-                    }
-                    case "java_explain_error" -> {
-                        String o = first(args, "compiler_output", "output", "error", "text");
-                        ClassIndex ix = ws.index(FIRST_WAIT);
-                        text = ExplainError.run(ix, ws, o, Style.MCP);
-                    }
-                    default -> {
-                        text = "Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.";
-                        isError = true;
-                    }
-                }
-            }
+            text = runTool(name, args);
+        } catch (BadRequest e) {
+            text = e.getMessage();
+            isError = true;
         } catch (Throwable e) {
             Log.error("tool " + name + " failed", e);
             text = "jnav internal error: " + e + ". Details: " + Log.file();
@@ -296,6 +265,37 @@ public final class McpServer {
         r.add("content", content);
         r.addProperty("isError", isError);
         return r;
+    }
+
+    private String runTool(String name, JsonObject args) {
+        String pd = str(args, "project_dir");
+        Path dir = pd == null ? defaultDir : Path.of(pd);
+        if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
+        Workspace ws = workspaces.get(dir);
+        return switch (name == null ? "" : name) {
+            case "java_lookup" -> {
+                String q = first(args, "query", "name", "class", "symbol");
+                if (q == null) throw new BadRequest("Missing 'query'. Example: {\"query\": \"RestClient.Builder.baseUrl\"}");
+                yield Lookup.run(ws.index(FIRST_WAIT), ws, q, bool(args, "all_members"), Style.MCP);
+            }
+            case "java_source" -> {
+                String n = first(args, "name", "class", "query", "path");
+                yield SourceOp.run(ws.index(FIRST_WAIT), ws, n, integer(args, "from_line"), integer(args, "to_line"),
+                        str(args, "artifact"), Style.MCP);
+            }
+            case "java_explain_error" -> {
+                String o = first(args, "compiler_output", "output", "error", "text");
+                yield ExplainError.run(ws.index(FIRST_WAIT), ws, o, Style.MCP);
+            }
+            default -> throw new BadRequest("Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.");
+        };
+    }
+
+    /** A tool call with wrong arguments: the message is the answer, marked as an error. */
+    private static final class BadRequest extends RuntimeException {
+        BadRequest(String message) {
+            super(message, null, false, false);
+        }
     }
 
     // ---- helpers ----

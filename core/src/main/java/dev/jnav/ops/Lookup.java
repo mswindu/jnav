@@ -3,6 +3,7 @@ package dev.jnav.ops;
 import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
+import dev.jnav.index.Container;
 import dev.jnav.source.MemberExtractor;
 import dev.jnav.source.SourceProvider;
 import dev.jnav.source.SourceText;
@@ -12,6 +13,7 @@ import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -98,7 +100,7 @@ public final class Lookup {
     static String projectFiles(Workspace ws, List<String> own) {
         StringBuilder sb = new StringBuilder("\n");
         for (String bin : own.subList(0, Math.min(5, own.size()))) {
-            java.nio.file.Path f = ws.projectClasses().file(bin);
+            Path f = ws.projectClasses().file(bin);
             String shown = f == null ? "?" : (f.startsWith(ws.dir()) ? ws.dir().relativize(f).toString() : f.toString()).replace('\\', '/');
             sb.append("- ").append(bin).append("  ->  ").append(shown).append('\n');
         }
@@ -189,7 +191,7 @@ public final class Lookup {
             if (r.container() == ref.container()) continue;
             if (lib != null && lib.equals(groupArtifact(r.container().label()))) {
                 versions.add(r.container().where());
-                for (dev.jnav.index.Container.Use u : r.container().uses()) dirs.add(u.dir());
+                for (Container.Use u : r.container().uses()) dirs.add(u.dir());
             } else {
                 others.add(r.container().where());
             }
@@ -383,23 +385,25 @@ public final class Lookup {
         return d <= maxDist ? 1 + d : -1;
     }
 
+    private static String fieldView(Resolver rs, ClassModel cm, FieldNode f, String declared, Style st) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
+        sb.append("From: ").append(cm.ref.container().where()).append('\n');
+        sb.append(alsoIn(rs, cm.ref));
+        sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
+        SourceText stx = SourceProvider.get(cm.ref);
+        if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
+        MemberExtractor.Range r = stx == null ? null : MemberExtractor.field(stx.cu(), cm.ref.nestedPath(), f.name);
+        appendCode(sb, stx, r, cm, st);
+        return sb.toString();
+    }
+
     static String memberView(Resolver rs, ClassRef requested, Resolver.MemberMatch mm, Query q, Style st) {
         ClassModel cm = mm.declaring();
         StringBuilder sb = new StringBuilder();
         String declared = cm.ref.binaryName().equals(requested.binaryName()) ? ""
                 : "Declared in " + cm.ref.javaName() + " (inherited by " + requested.javaName() + ").\n";
-        if (mm.field() != null) {
-            FieldNode f = mm.field();
-            sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
-            sb.append("From: ").append(cm.ref.container().where()).append('\n');
-            sb.append(alsoIn(rs, cm.ref));
-            sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
-            SourceText stx = SourceProvider.get(cm.ref);
-            if (stx != null) sb.append("Code: ").append(stx.originLabel()).append('\n');
-            MemberExtractor.Range r = stx == null ? null : MemberExtractor.field(stx.cu(), cm.ref.nestedPath(), f.name);
-            appendCode(sb, stx, r, cm, st);
-            return sb.toString();
-        }
+        if (mm.field() != null) return fieldView(rs, cm, mm.field(), declared, st);
 
         List<Resolver.Method> all = mm.methods();
         List<Resolver.Method> selected = Resolver.filterByParams(all, q.params());
