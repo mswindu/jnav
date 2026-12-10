@@ -5,17 +5,32 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs the whole matrix before publishing and publishes the package built here.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A pull request keeps only its latest run. Anything else gets a group of its own (run_id): a shared group would let a
+# newer pending run cancel an older pending one, so a commit on main could stay unchecked.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
   build:
-    name: ${{ matrix.os }} / JDK ${{ matrix.java }}
+    name: ${{ matrix.os }} / JDK ${{ matrix.java }} / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,57 +41,141 @@ jobs:
           # macOS-specific code (JDK discovery, paths) does not depend on the JDK version.
           - os: macos-latest
             java: 21
+        include:
+          # The launcher's minimum Node.js (engines in npm/package.json) and the current LTS.
+          - java: 21
+            node: 20
+          - java: 25
+            node: 24
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Above the sum of the step timeouts: a job that times out is cancelled, and the failure report below would not run.
+    timeout-minutes: 45
+    env:
+      # Maven Central hiccups should not fail the build: retry downloads (resolver for Maven 3.9+, wagon before).
+      MAVEN_OPTS: >-
+        -Daether.connector.http.retryHandler.count=5
+        -Dmaven.wagon.http.retryHandler.count=5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: ${{ matrix.node }}
+
+      # Maven and Gradle downloads for the core and the fixture workspace. The key changes with every version bump
+      # (core/pom.xml), so restore-keys brings back the previous cache instead of downloading everything again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+          key: deps-${{ runner.os }}-${{ hashFiles('core/pom.xml', 'testprojects/**/pom.xml', 'testprojects/**/*.gradle.kts', 'testprojects/**/libs.versions.toml', 'testprojects/**/gradle-wrapper.properties') }}
+          restore-keys: deps-${{ runner.os }}-
 
       - name: Build and unit tests
         shell: bash
+        timeout-minutes: 15
         run: |
           set -o pipefail
           node tools/build.mjs 2>&1 | tee "$RUNNER_TEMP/build.log"
 
-      # Failed tests and the end of the build output as annotations: visible in the run summary without the log.
-      - name: Report failed tests
-        if: failure()
+      # Checks the package as users get it: installed from the .tgz, not run from the source tree, so a file missing
+      # from "files" in npm/package.json fails here.
+      - name: Install the package
         shell: bash
+        timeout-minutes: 5
         run: |
-          if [ -f "$RUNNER_TEMP/build.log" ]; then
-            msg=$(grep -vE '^\[INFO\] (Download|Progress)' "$RUNNER_TEMP/build.log" | tail -n 40 | head -c 3500 \
-              | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
-            echo "::error title=build output (last lines)::$msg"
-          fi
-          for f in core/target/surefire-reports/*.txt; do
-            [ -f "$f" ] || continue
-            grep -qE '<<< (FAILURE|ERROR)!' "$f" || continue
-            msg=$(head -c 3000 "$f" | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
-            echo "::error title=$(basename "$f" .txt)::$msg"
-          done
+          set -o pipefail
+          version=$(node -p "require('./npm/package.json').version")
+          name=$(node -p "require('./npm/package.json').name")
+          prefix="$RUNNER_TEMP/npm-global"
+          npm install -g --prefix "$prefix" "./dist/jnav-$version.tgz" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          # global bin: <prefix> on Windows, <prefix>/bin elsewhere; bash on Windows needs a POSIX path in PATH
+          bin=$prefix
+          if command -v cygpath >/dev/null; then bin=$(cygpath -u "$prefix"); fi
+          PATH="$bin:$bin/bin:$PATH" jnav version | tee -a "$RUNNER_TEMP/install.log" | grep -F "jnav $version "
+          echo "JNAV_LAUNCHER=$(npm root -g --prefix "$prefix")/$name/bin/jnav.js" >> "$GITHUB_ENV"
 
       - name: End-to-end check on the fixture workspace
         shell: bash
+        timeout-minutes: 15
         run: |
+          set -o pipefail
           export JNAV_HOME="$RUNNER_TEMP/jnav-home"
           export JNAV_JAVA_HOME="$JAVA_HOME"
-          node npm/bin/jnav.js version
-          node npm/bin/jnav.js trust testprojects/workspace
-          node npm/bin/jnav.js status --project testprojects/workspace
-          node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed"
+          {
+            node "$JNAV_LAUNCHER" version
+            node "$JNAV_LAUNCHER" trust testprojects/workspace
+            node "$JNAV_LAUNCHER" status --project testprojects/workspace
+            node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
+              "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed"
+          } 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
       - name: Upload package
         if: matrix.os == 'ubuntu-latest' && matrix.java == 21
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jnav-package
           path: dist/*.tgz
+          if-no-files-found: error
+
+      # The cause as annotations: visible in the run summary without opening the log.
+      - name: Report the failure
+        if: failure()
+        shell: bash
+        run: |
+          set +e +o pipefail # report what can be reported; head closing the pipe early is fine here
+          annotate() { # title, file: the last lines of the file as an error annotation
+            [ -s "$2" ] || return 0
+            local msg
+            # one line: % and newlines escaped as the workflow command format requires
+            msg=$(grep -avE '^\[INFO\] (Download|Progress)' "$2" | tail -n 40 | head -c 3500 \
+              | sed 's/%/%25/g; s/\r$//' | awk '{ printf "%s%s", (NR > 1 ? "%0A" : ""), $0 }')
+            echo "::error title=$1::$msg"
+          }
+          annotate "build output (last lines)" "$RUNNER_TEMP/build.log"
+          annotate "package install (last lines)" "$RUNNER_TEMP/install.log"
+          annotate "end-to-end output (last lines)" "$RUNNER_TEMP/e2e.log"
+          annotate "jnav.log (last lines)" "$RUNNER_TEMP/jnav-home/cache/logs/jnav.log"
+          # GitHub shows at most 10 error annotations per step: up to 5 failed test classes, the rest is in the logs artifact
+          shown=0
+          for f in core/target/surefire-reports/*.txt; do
+            [ "$shown" -lt 5 ] || break
+            if [ -f "$f" ] && grep -qE '<<< (FAILURE|ERROR)!' "$f"; then
+              annotate "$(basename "$f" .txt)" "$f"
+              shown=$((shown + 1))
+            fi
+          done
+          exit 0
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.os }}-jdk${{ matrix.java }}
+          path: |
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/jnav-home/cache/logs/
+            core/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # jnav leaves the fixture's Gradle daemon running. On Windows its open files in ~/.gradle make the cache save
+      # (a post step, after this one) fail, so stop it first.
+      - name: Stop Gradle daemons
+        if: always()
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          if [ -d ~/.gradle/daemon ]; then
+            (cd testprojects/workspace/repositories/gradle-kts && ./gradlew --stop) || true
+          fi

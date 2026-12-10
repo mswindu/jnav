@@ -1,15 +1,40 @@
 // Smoke test of the MCP server over stdio, as an agent would use it.
-// Usage: node tools/mcp-smoke.mjs [--strict] <project dir> ["query" ...]
+// Usage: node tools/mcp-smoke.mjs [--strict] [--launcher <jnav.js>] [--timeout <seconds>] <project dir> ["query" ...]
 // Checks that stdout carries only JSON-RPC and prints each tool answer with its time.
 // --strict: also fail if an answer is an error or says that results may be incomplete
 // (resolve dependencies first, e.g. with `jnav status`).
-import { spawn } from 'node:child_process';
+// --launcher: the jnav.js to run (default: npm/bin/jnav.js of this tree; CI passes the one of the installed package).
+// --timeout: fail if the whole check takes longer (default 300 s), instead of hanging until the CI job times out.
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const wrapper = path.join(here, '..', 'npm', 'bin', 'jnav.js');
 const argv = process.argv.slice(2);
+const usage = (message) => {
+  console.error(message);
+  process.exit(2);
+};
+// --name value or --name=value; the last one wins
+const option = (name, def) => {
+  let value = def;
+  for (let i = 0; i < argv.length; ) {
+    if (argv[i] === name) {
+      if (argv[i + 1] === undefined) usage(`${name} needs a value`);
+      value = argv[i + 1];
+      argv.splice(i, 2);
+    } else if (argv[i].startsWith(name + '=')) {
+      value = argv[i].slice(name.length + 1);
+      argv.splice(i, 1);
+    } else {
+      i++;
+    }
+  }
+  return value;
+};
+const wrapper = path.resolve(option('--launcher', path.join(here, '..', 'npm', 'bin', 'jnav.js')));
+const timeoutSeconds = Number(option('--timeout', '300'));
+if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) usage('--timeout needs a number of seconds > 0');
 const strict = argv.includes('--strict');
 const positional = argv.filter((a) => a !== '--strict');
 const projectDir = path.resolve(positional[0] || '.');
@@ -20,6 +45,29 @@ const child = spawn(process.execPath, [wrapper, 'mcp'], { cwd: projectDir, stdio
 let buf = '';
 const waiting = new Map();
 let failures = 0;
+let finished = false;
+
+// Kills the launcher and the JVM it started. On Windows killing the launcher alone leaves the JVM running, holding
+// the inherited stderr: a CI step piping into tee would then wait for its own timeout.
+function killServer() {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+  } else {
+    child.kill();
+  }
+}
+
+const timer = setTimeout(() => {
+  console.error(`TIMEOUT: no result after ${timeoutSeconds} s`);
+  killServer();
+  process.exit(1);
+}, timeoutSeconds * 1000);
+// Without this a crashed server leaves the requests pending forever. 'close', not 'exit': its last output is read.
+child.on('close', (code, signal) => {
+  if (finished) return;
+  console.error(`SERVER EXITED EARLY: code ${code}, signal ${signal}`);
+  process.exit(1);
+});
 
 child.stdout.setEncoding('utf8');
 child.stdout.on('data', (chunk) => {
@@ -80,8 +128,10 @@ for (const q of queries) {
 
 const ping = await request('ping', {});
 console.log(`\nping: ${JSON.stringify(ping.result)}`);
+finished = true;
 child.stdin.end();
-child.on('exit', (code) => {
+child.on('close', (code) => {
+  clearTimeout(timer);
   console.log(`server exited with ${code}; failures: ${failures}`);
   process.exit(failures === 0 && code === 0 ? 0 : 1);
 });
