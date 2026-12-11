@@ -225,7 +225,8 @@ function printMcpConfig(args) {
       (project
         ? ''
         : "\nThe server searches the agent's project folder (MCP roots) or the directory the agent starts it in.\n" +
-          'If your agent supports neither, run `jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
+          'If your agent does not report its folder and starts servers elsewhere, run\n' +
+          '`jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
       "\nAgent instructions: add this to AGENTS.md, CLAUDE.md or your agent's instruction file,\n" +
       'so the model calls jnav instead of guessing library APIs:\n\n' +
       AGENT_INSTRUCTIONS +

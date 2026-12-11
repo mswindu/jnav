@@ -30,14 +30,16 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 `mcp-smoke.mjs` drives the server over stdio like an agent, fails on any non-JSON line on stdout, and prints the
 size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux and Windows
 with JDK 21 + Node 20 and JDK 25 + Node 24, and on macOS with JDK 25, against the package installed from the `.tgz`;
-failures show up as annotations in the run summary. `release.yml` runs the same CI before publishing that package.
+failures show up as annotations in the run summary; a second run with `--roots` starts the server in an empty
+directory and passes the project through MCP roots. `release.yml` runs the same CI before publishing that package.
 Run the unit tests on JDK 21 too when touching JDK handling: the local default JDK is usually newer and hides
 release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
 
 ## Layout
 
 - `core/src/main/java/dev/jnav/`
-  - `Main` — CLI entry and command dispatch. `mcp/McpServer` — stdio JSON-RPC, tools only.
+  - `Main` — CLI entry and command dispatch. `mcp/McpServer` — stdio JSON-RPC: tools, plus `roots/list`
+    to the client for the default project folder.
   - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
     "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes
     (never indexed as dependencies; lookups redirect to the source file).
@@ -88,8 +90,9 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   current dir), `.cmd` launchers, jar file locks (idle jars are closed), paths with
   spaces. Cache dir rules exist twice — `util/Dirs.java` and `cacheDir()` in `npm/bin/jnav.js` — keep them equal.
 - **Timeouts.** MCP clients give up after ~60 s. Each MCP call has a deadline of `McpServer.REQUEST_BUDGET`
-  (`FIRST_WAIT` 30 s + `Decompiler.TIMEOUT_SECONDS` 20 s) from its arrival (`util/Deadline`): the wait for the index
-  and decompilations take what is left of it, never their full timeout again. Tool calls run in a pool
+  (`FIRST_WAIT` 30 s + `Decompiler.TIMEOUT_SECONDS` 20 s) from its arrival (`util/Deadline`): the wait for the client's
+  roots (`ROOTS_WAIT`, once per session), the wait for the index and decompilations take what is left of it, never their
+  full timeout again. Tool calls run in a pool
   (`McpServer.POOL_SIZE`), so a long call must not hold locks that other calls need (`Workspace` monitors).
 - **Baselines.** Core compiles with `--release 21`: no newer APIs. The launcher is CommonJS for Node 20 with no npm
   dependencies. Decompiled output is Java only (Vineflower's Kotlin plugin is excluded in the shade config).

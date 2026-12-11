@@ -31,6 +31,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -44,8 +45,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * MCP server over stdio (newline-delimited JSON-RPC). Uses only the tools part of the protocol,
- * so it works with simple clients. Tool results are plain text meant for a model to read.
+ * MCP server over stdio (newline-delimited JSON-RPC). Needs only the tools part of the protocol, so it works with
+ * simple clients; asks clients that support roots for their project folder. Tool results are plain text for a model.
  */
 public final class McpServer {
     private static final List<String> VERSIONS = List.of("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05");
@@ -174,7 +175,7 @@ public final class McpServer {
         JsonObject params = msg.has("params") && msg.get("params").isJsonObject() ? msg.getAsJsonObject("params") : new JsonObject();
         switch (method) {
             case "initialize" -> {
-                clientRoots(params);
+                if (!initialized) clientRoots(params); // a repeated initialize must not drop the roots already known
                 reply(id, initializeResult(params));
                 warmup();
             }
@@ -186,7 +187,16 @@ public final class McpServer {
                 }
             }
             case "notifications/roots/list_changed" -> {
-                if (initialized && clientRoots) askRoots();
+                if (initialized && clientRoots) {
+                    // calls wait a little for the new roots, as at the start; then they keep the folder they had
+                    CompletableFuture<Path> previous = defaultDir;
+                    if (previous.isDone()) {
+                        CompletableFuture<Path> f = new CompletableFuture<>();
+                        f.completeOnTimeout(previous.getNow(startDir), rootsWait.toNanos(), TimeUnit.NANOSECONDS);
+                        defaultDir = f;
+                    }
+                    askRoots();
+                }
             }
             case "ping" -> reply(id, new JsonObject());
             case "tools/list" -> reply(id, toolsList());
@@ -260,11 +270,20 @@ public final class McpServer {
         send(o);
     }
 
-    /** A response of the client: only the answer to the last roots/list counts. Runs on the reading thread: no slow work. */
+    /**
+     * A response of the client: only the answer to the last roots/list counts. Read on the reading thread, chosen on
+     * another: a root on an unreachable network share must not stop the server from reading the next messages.
+     */
     private void response(JsonObject msg) {
         JsonElement id = msg.get("id");
         String expected = rootsRequest;
         if (expected == null || id == null || !id.isJsonPrimitive() || !expected.equals(id.getAsString())) return;
+        Thread t = new Thread(() -> rootsAnswer(expected, msg), "jnav-roots");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void rootsAnswer(String id, JsonObject msg) {
         Path chosen = null;
         try {
             if (msg.has("result") && msg.get("result").isJsonObject()) chosen = chooseRoot(msg.getAsJsonObject("result"), startDir);
@@ -273,6 +292,7 @@ public final class McpServer {
             Log.warn("cannot read the client's roots: " + msg, e);
         }
         Path dir = chosen == null ? startDir : chosen;
+        if (!id.equals(rootsRequest)) return; // the roots changed again meanwhile: the newer answer decides
         CompletableFuture<Path> f = defaultDir;
         if (!f.complete(dir)) {
             // a later answer (roots changed, or the first answer came after the wait): for the calls from now on
@@ -307,6 +327,7 @@ public final class McpServer {
             if (d != null && Files.isDirectory(d)) dirs.add(d);
         }
         if (dirs.isEmpty()) return null;
+        if (dirs.size() > 1) Log.info("client roots: " + dirs + "; one is searched by default, the others with project_dir");
         Path start = real(startDir);
         for (Path d : dirs) {
             if (start.startsWith(real(d))) return null;
@@ -321,8 +342,9 @@ public final class McpServer {
 
     /** A {@code file:} URI as a path, or null: other schemes, malformed URIs. {@code file:///c%3A/x} and localhost work. */
     static Path rootDir(String uri) {
+        String s = uri.strip();
         try {
-            URI u = new URI(uri.strip());
+            URI u = new URI(s);
             if (!"file".equalsIgnoreCase(u.getScheme())) return null;
             String path = u.getPath();
             if (path == null || path.isEmpty()) return null;
@@ -331,7 +353,23 @@ public final class McpServer {
                 return Path.of(new URI("file", "//" + host + path, null)); // a UNC path on Windows
             }
             return Path.of(new URI("file", null, path, null)).toAbsolutePath().normalize();
-        } catch (URISyntaxException | RuntimeException e) {
+        } catch (URISyntaxException e) {
+            return unencodedFileUri(s);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Some clients write {@code file://} + the path as it is: {@code file://C:\x}, {@code file:///home/a b}. */
+    private static Path unencodedFileUri(String s) {
+        if (!s.regionMatches(true, 0, "file://", 0, 7)) return null;
+        String rest = s.substring(7);
+        if (rest.regionMatches(true, 0, "localhost/", 0, 10)) rest = rest.substring(9);
+        if (rest.matches("^/[A-Za-z]:.*")) rest = rest.substring(1); // file:///C:\x
+        try {
+            Path p = Path.of(rest);
+            return p.isAbsolute() ? p.normalize() : null;
+        } catch (RuntimeException e) {
             return null;
         }
     }
@@ -467,9 +505,7 @@ public final class McpServer {
     }
 
     private String runTool(String name, JsonObject args, long arrived) {
-        String pd = str(args, "project_dir");
-        Path base = defaultDir(Deadline.atMost(rootsWait));
-        Path dir = pd == null ? base : base.resolve(Dirs.userPath(pd)).normalize(); // "." is the project, not the server's cwd
+        Path dir = projectDir(str(args, "project_dir"));
         if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
         Workspace ws = workspaces.get(dir);
         // what is left of the wait after the queue and the discovery of the builds
@@ -492,6 +528,26 @@ public final class McpServer {
             }
             default -> throw new BadRequest("Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.");
         };
+    }
+
+    /**
+     * The call's project_dir: absolute as given, a {@code file:} URI (agents see roots as URIs), or relative to the
+     * project folder ("." is the project, not the server's start directory); without one, the project folder.
+     */
+    private Path projectDir(String pd) {
+        if (pd == null) return defaultDir(Deadline.atMost(rootsWait));
+        Path p;
+        if (pd.regionMatches(true, 0, "file:", 0, 5)) {
+            p = rootDir(pd);
+            if (p == null) throw new BadRequest("project_dir is not a directory path or file: URI: " + pd);
+            return p;
+        }
+        try {
+            p = Dirs.userPath(pd);
+        } catch (InvalidPathException e) {
+            throw new BadRequest("project_dir is not a valid path: " + pd);
+        }
+        return p.isAbsolute() ? p : defaultDir(Deadline.atMost(rootsWait)).resolve(p).normalize();
     }
 
     /** A tool call with wrong arguments: the message is the answer, marked as an error. */

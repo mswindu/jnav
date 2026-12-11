@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- MCP: the server asks the agent for its project folder (MCP roots) and searches there, so clients that start servers
-  in another directory no longer need `jnav mcp-config --project`. A directory pinned with `--project` or
+- MCP: the server asks the agent for its project folder (MCP roots) and searches there, so clients that support roots
+  and start servers in another directory no longer need `jnav mcp-config --project`. A directory pinned with `--project` or
   `JNAV_PROJECT_DIR` still wins; a server started inside one of the agent's folders keeps its directory. A relative
   `project_dir` (for example `.`) now means a folder inside the project, not inside the server's start directory.
 

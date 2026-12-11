@@ -63,6 +63,10 @@ class McpRootsTest {
         return dir;
     }
 
+    /** A start directory outside the builds' folder, without a build. */
+    @TempDir
+    Path elsewhere;
+
     @AfterEach
     void closeJars() {
         ZipsAccess.closeAll();
@@ -73,7 +77,7 @@ class McpRootsTest {
         final BlockingQueue<JsonObject> messages = new LinkedBlockingQueue<>();
         private final ByteArrayOutputStream line = new ByteArrayOutputStream();
         final McpServer server;
-        private int nextId = 1;
+        int nextId = 1;
 
         Client(Path start, boolean pinned, Duration rootsWait) {
             server = new McpServer(new PrintStream(this, true, StandardCharsets.UTF_8), start, pinned, new Workspaces(false),
@@ -241,7 +245,7 @@ class McpRootsTest {
 
     @Test
     void withoutAnAnswerTheStartDirectoryIsUsedAndOnlyTheFirstCallsWait() throws Exception {
-        Client client = new Client(a, false, rootsWait(0.5));
+        Client client = new Client(a, false, rootsWait(3));
         client.start(true, false);
         JsonObject req = client.request(5);
         assertNotNull(req);
@@ -249,10 +253,14 @@ class McpRootsTest {
         assertTrue(found(text, "org.a.A"), text);
         long t0 = System.nanoTime();
         client.text(client.lookup("org.a.A"));
-        assertTrue(System.nanoTime() - t0 < TimeUnit.MILLISECONDS.toNanos(450), "the second call waited again");
+        assertTrue(System.nanoTime() - t0 < TimeUnit.MILLISECONDS.toNanos(2500), "the second call waited again");
 
-        client.answerRoots(req, b); // a late answer counts for the calls after it
-        String later = client.text(client.lookup("org.b.B"));
+        client.answerRoots(req, b); // a late answer counts for the calls after it (it is read on another thread)
+        String later = "";
+        for (int i = 0; i < 20 && !found(later, "org.b.B"); i++) {
+            Thread.sleep(100);
+            later = client.text(client.lookup("org.b.B"));
+        }
         assertTrue(found(later, "org.b.B"), later);
     }
 
@@ -290,6 +298,17 @@ class McpRootsTest {
         assertTrue(seconds(t0) < 10, "waited for the timeout");
         String other = client.text(client.lookup("org.b.B")); // only the root as a whole has the other builds
         assertFalse(found(other, "org.b.B"), other);
+    }
+
+    @Test
+    void aRootAboveSeveralBuildsSearchesThemAll() throws Exception {
+        Client client = new Client(elsewhere, false, rootsWait(LONG));
+        client.start(true, false);
+        JsonObject req = client.request(5);
+        assertNotNull(req);
+        client.answerRoots(req, fixture);
+        assertTrue(found(client.text(client.lookup("org.b.B")), "org.b.B"));
+        assertTrue(found(client.text(client.lookup("org.c.C")), "org.c.C"));
     }
 
     @Test
@@ -342,14 +361,16 @@ class McpRootsTest {
 
     @Test
     void projectDirOfTheCallWinsOverTheRootAndARelativeOneStartsAtIt() throws Exception {
-        Client client = new Client(a, false, rootsWait(LONG));
+        Client client = new Client(elsewhere, false, rootsWait(LONG));
         client.start(true, false);
         JsonObject req = client.request(5);
         assertNotNull(req);
-        client.answerRoots(req, b);
+        client.answerRoots(req, fixture);
         assertTrue(found(client.text(client.lookup("org.a.A", a)), "org.a.A"));
-        String dot = client.text(client.lookup("org.b.B", Path.of(".")));
-        assertTrue(found(dot, "org.b.B"), dot);
+        String rel = client.text(client.lookup("org.c.C", Path.of("c")));
+        assertTrue(found(rel, "org.c.C"), rel);
+        String notThere = client.text(client.lookup("org.b.B", Path.of("c")));
+        assertFalse(found(notThere, "org.b.B"), notThere);
     }
 
     @Test
@@ -366,8 +387,69 @@ class McpRootsTest {
     }
 
     @Test
-    void aSecondInitializedNotificationAsksOnce() throws Exception {
+    void aRepeatedInitializeKeepsTheRoot() throws Exception {
+        Client client = new Client(a, false, rootsWait(0.5));
+        client.start(true, false);
+        JsonObject req = client.request(5);
+        assertNotNull(req);
+        client.answerRoots(req, b);
+        assertTrue(found(client.text(client.lookup("org.b.B")), "org.b.B"));
+        client.send("{\"jsonrpc\": \"2.0\", \"id\": 99, \"method\": \"initialize\", \"params\": {\"capabilities\": "
+                + "{\"roots\": {}}}}");
+        Thread.sleep(800);
+        String text = client.text(client.lookup("org.b.B"));
+        assertTrue(found(text, "org.b.B"), text);
+    }
+
+    @Test
+    void anAbsoluteProjectDirDoesNotWaitForRootsAndAFileUriIsAccepted() throws Exception {
         Client client = new Client(a, false, rootsWait(LONG));
+        client.start(true, false);
+        JsonObject req = client.request(5); // answered only at the end
+        assertNotNull(req);
+        long t0 = System.nanoTime();
+        String text = client.text(client.lookup("org.b.B", b));
+        assertTrue(found(text, "org.b.B"), text);
+        assertTrue(seconds(t0) < 10, "waited for roots");
+        int id = client.nextId++;
+        client.send("{\"jsonrpc\": \"2.0\", \"id\": " + id + ", \"method\": \"tools/call\", \"params\": {\"name\": "
+                + "\"java_lookup\", \"arguments\": {\"query\": \"org.c.C\", \"project_dir\": "
+                + new JsonPrimitive(c.toUri().toString()) + "}}}");
+        String uri = client.text(id);
+        assertTrue(found(uri, "org.c.C"), uri);
+        client.answerRoots(req, a); // its warmup must not run after the test
+    }
+
+
+    @Test
+    void responsesThatAreNotTheAnswerAreNeverAnswered() throws Exception {
+        Client client = new Client(a, false, rootsWait(0.5));
+        client.send("{\"jsonrpc\": \"2.0\", \"method\": \"notifications/roots/list_changed\"}"); // before initialize
+        client.start(true, false);
+        JsonObject req = client.request(5);
+        assertNotNull(req);
+        String lines = "{\"jsonrpc\": \"2.0\", \"id\": \"other\", \"result\": {}}\n"
+                + "{\"jsonrpc\": \"2.0\", \"id\": 5, \"result\": {\"roots\": 1}}\n"
+                + "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": 1, \"message\": \"x\"}}\n"
+                + "{\"jsonrpc\": \"2.0\", \"id\": " + req.get("id") + ", \"result\": {\"roots\": [{\"uri\": {}}]}}\n";
+        client.server.loop(new BufferedReader(new StringReader(lines)));
+        JsonObject m = client.next(0.5);
+        assertNull(m, "the server answered a response: " + m);
+    }
+
+    @Test
+    void listChangedBeforeInitializedIsIgnored() throws Exception {
+        Client client = new Client(a, false, rootsWait(0.5));
+        client.send("{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"initialize\", \"params\": {\"capabilities\": "
+                + "{\"roots\": {\"listChanged\": true}}}}");
+        assertNotNull(client.next(5));
+        client.send("{\"jsonrpc\": \"2.0\", \"method\": \"notifications/roots/list_changed\"}");
+        assertNull(client.request(0.5));
+    }
+
+    @Test
+    void aSecondInitializedNotificationAsksOnce() throws Exception {
+        Client client = new Client(a, false, rootsWait(0.5));
         client.start(true, false);
         assertNotNull(client.request(5));
         client.send("{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}");
@@ -385,6 +467,10 @@ class McpRootsTest {
         assertNull(McpServer.rootDir("https://example.com/x"));
         assertNull(McpServer.rootDir("not a uri"));
         assertNull(McpServer.rootDir("file:"));
+        // written without encoding by some clients: file:// + the path as it is
+        assertEquals(b, McpServer.rootDir("file://" + b));
+        assertEquals(b, McpServer.rootDir("file://" + (b.toString().startsWith("/") ? "" : "/") + b));
+        assertEquals(b, McpServer.rootDir(b.toUri() + "?x=1#y"));
     }
 
     @Test

@@ -166,8 +166,9 @@ most clients, TOML for Codex, and a `claude mcp add` command for Claude Code.
 
 The server looks for builds in the agent's project folder: the folder the agent reports through MCP roots (Claude Code,
 VS Code and other clients that support them), else the directory the agent starts the server in. In a build it uses
-that build; in a workspace folder, every build below it. If your agent supports neither, pin the directory (a pinned
-directory wins over the agent's folder):
+that build; in a workspace folder, every build below it; a start directory inside the reported folder is kept. If your
+agent does not report its folder and starts servers elsewhere, pin the directory (a pinned directory wins over the
+agent's folder):
 
 ```
 jnav mcp-config --project ~/work/my-workspace
@@ -201,7 +202,8 @@ call `java_lookup`. If it does not, check the MCP entry (step 2) and the instruc
 | `java_source` | Class source by line range; resource files inside jars (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
 | `java_explain_error` | Explains compile errors about library classes: what really exists, correct signatures and imports. |
 
-Each tool takes an optional `project_dir`. jnav uses only the `tools` part of MCP, so it works with simple clients.
+Each tool takes an optional `project_dir`. jnav needs only the `tools` part of MCP, so it works with simple clients; it
+also asks clients that support roots for their project folder.
 
 ## CLI
 
@@ -268,7 +270,8 @@ The notes in jnav's answers name the build and the command that fixes it.
   `jnav status` in a terminal: it waits until resolution finishes (up to 25 min).
 - **`not trusted`, or `jnav is not allowed to run Gradle there`** (or `Maven`). Run the `jnav trust "<dir>"` command
   from the note. See [Trust your workspace](#1-trust-your-workspace).
-- **`no Gradle or Maven build found in <dir>`.** The agent started the server in another directory. Pin the project
+- **`no Gradle or Maven build found in <dir>`.** The agent started the server in another directory (or reported another
+  folder through MCP roots). Pin the project
   with `jnav mcp-config --project <dir>` and update the agent's entry, or pass `project_dir` in the call.
 - **`project_dir does not exist: <dir>`.** The directory in the call or in `jnav mcp-config --project` is wrong.
   Run `jnav mcp-config --project <full path>` again and update the agent's entry.

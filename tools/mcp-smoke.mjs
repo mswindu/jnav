@@ -157,6 +157,7 @@ finished = true;
 child.stdin.end();
 child.on('close', (code) => {
   clearTimeout(timer);
+  if (roots) fs.rmdirSync(cwd); // empty: the server writes nothing there
   console.log(`server exited with ${code}; failures: ${failures}`);
   process.exit(failures === 0 && code === 0 ? 0 : 1);
 });
