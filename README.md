@@ -168,7 +168,9 @@ jnav init
 `GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json`). It changes only user-level settings, never a project, shows the
 plan first and asks before writing (`--yes` to skip the question, `--dry-run` to only show it). Before its first change
 to a file it keeps a copy next to it (`*.jnav-backup`). Run it again after moving or upgrading jnav or Node;
-`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found.
+`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found. A rerun keeps your own
+settings of the jnav entry (a timeout, extra environment variables), except for Claude Code, whose entry is registered
+again. Codex reads `~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists: add the block there yourself.
 
 For other clients, or to do it by hand:
 
@@ -229,6 +231,7 @@ jnav status                                           builds, coverage, cache, J
 jnav trust [dir] | jnav untrust <dir> | jnav trusted  manage trusted directories
 jnav maven [dir] [options]                            how Maven runs for the builds in dir (see Maven)
 jnav cache clean                                      delete cached dependency lists and decompiled code
+jnav init [--yes] [--dry-run] [--remove]              set up the coding agents found on this machine
 jnav mcp-config [--project <dir>]                     print the MCP server entry
 jnav java | jnav version
 ```
@@ -282,7 +285,8 @@ The notes in jnav's answers name the build and the command that fixes it.
 - **`not trusted`, or `jnav is not allowed to run Gradle there`** (or `Maven`). Run the `jnav trust "<dir>"` command
   from the note. See [Trust your workspace](#1-trust-your-workspace).
 - **`no Gradle or Maven build found in <dir>`.** The agent started the server in another directory. Pin the project
-  with `jnav mcp-config --project <dir>` and update the agent's entry, or pass `project_dir` in the call.
+  with `jnav init --project <dir>` (or `jnav mcp-config --project <dir>` and update the agent's entry), or pass
+  `project_dir` in the call.
 - **`project_dir does not exist: <dir>`.** The directory in the call or in `jnav mcp-config --project` is wrong.
   Run `jnav mcp-config --project <full path>` again and update the agent's entry.
 - **A class is "not found", but the project uses it.** If the answer has no `results may be incomplete`, the class is

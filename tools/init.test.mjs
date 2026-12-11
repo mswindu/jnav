@@ -47,12 +47,18 @@ function init(sb, args, extraEnv = {}) {
  * A fake `claude` CLI: a node script that logs its argv as JSON, one call per line; `mcp add` fails if {@code addFails}.
  * On Windows it is reached through a claude.cmd, as npm installs it.
  */
-function fakeClaude(sb, addFails = false) {
+function fakeClaude(sb, addFails = false, registered = false) {
   const log = sb.file('claude.log');
+  const state = sb.file('claude-registered');
+  if (registered) write(state, '');
   const script = sb.file('fake-claude.js');
+  // like the real CLI: add fails while an entry with the name exists
   write(script, `const fs = require('fs'); const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
-process.exit(a[0] === 'mcp' && a[1] === 'add' && ${addFails} ? 1 : 0);`);
+const state = ${JSON.stringify(state)};
+if (a[1] === 'remove') { const had = fs.existsSync(state); fs.rmSync(state, { force: true }); process.exit(had ? 0 : 1); }
+if (a[1] === 'add') { if (${addFails} || fs.existsSync(state)) process.exit(1); fs.writeFileSync(state, ''); }
+process.exit(0);`);
   if (WIN) {
     write(path.join(sb.bin, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
   } else {
@@ -120,7 +126,7 @@ test('an old jnav entry with another path is replaced', () => {
   assert.equal(init(sb, ['--yes']).code, 0);
   const toml = read(sb.file('.codex', 'config.toml'));
   assert.ok(!toml.includes('/old/'), toml);
-  assert.ok(!toml.includes('[mcp_servers.jnav.env]'), toml);
+  assert.match(toml, /\[mcp_servers\.jnav\.env\]\nX = "1"/); // the user's own subtable stays
   assert.match(toml, /\[other\]\na = 1/);
   assert.equal(toml.split('[mcp_servers.jnav]').length, 2, toml);
   assert.equal(JSON.parse(read(sb.file('.qwen', 'settings.json'))).mcpServers.jnav.command, process.execPath);
@@ -150,16 +156,24 @@ test('a settings file with comments is not touched', () => {
   assert.match(r.out, /mcpServers/);
 });
 
-test('claude: the user-scope entry is replaced through the CLI, which gets each argument intact', () => {
+const ADD = ['mcp', 'add', '--scope', 'user', 'jnav', '--', process.execPath, launcher, 'mcp'];
+const REMOVE = ['mcp', 'remove', '--scope', 'user', 'jnav'];
+
+test('claude: registered through the CLI, which gets each argument intact', () => {
   const sb = sandbox();
   const calls = fakeClaude(sb);
   const r = init(sb, ['--yes']);
   assert.equal(r.code, 0, r.out);
-  assert.deepEqual(calls(), [
-    ['mcp', 'remove', '--scope', 'user', 'jnav'],
-    ['mcp', 'add', '--scope', 'user', 'jnav', '--', process.execPath, launcher, 'mcp'],
-  ]);
+  assert.deepEqual(calls(), [ADD]);
   assert.match(read(sb.file('.claude', 'CLAUDE.md')), /java_lookup/);
+});
+
+test('claude: an existing entry is replaced, removed only after add said it exists', () => {
+  const sb = sandbox();
+  const calls = fakeClaude(sb, false, true);
+  const r = init(sb, ['--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(calls(), [ADD, REMOVE, ADD]);
 });
 
 test('claude: a failed add is reported, the other agents are still set up, the exit code is 1', () => {
@@ -346,4 +360,80 @@ test('CLAUDE_CONFIG_DIR is used instead of ~/.claude', () => {
   assert.equal(init(sb, ['--yes'], { CLAUDE_CONFIG_DIR: dir }).code, 0);
   assert.match(read(path.join(dir, 'CLAUDE.md')), /java_lookup/);
   assert.ok(!fs.existsSync(sb.file('.claude')));
+});
+
+test('an array of tables after jnav stays', () => {
+  const sb = sandbox();
+  write(sb.file('.codex', 'config.toml'), '[mcp_servers.jnav]\ncommand = "old"\n\n[[hooks]]\nname = "a"\n');
+  assert.equal(init(sb, ['--yes']).code, 0);
+  assert.match(read(sb.file('.codex', 'config.toml')), /\[\[hooks\]\]\nname = "a"/);
+  assert.equal(init(sb, ['--remove', '--yes']).code, 0);
+  assert.equal(read(sb.file('.codex', 'config.toml')), '[[hooks]]\nname = "a"\n');
+});
+
+test('a file that cannot be read is not replaced', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex', 'config.toml'), { recursive: true }); // reading it fails, and not with "no such file"
+  const r = init(sb, ['--yes']);
+  assert.ok(fs.statSync(sb.file('.codex', 'config.toml')).isDirectory(), r.out);
+  assert.match(r.out, /cannot be read/);
+});
+
+test('a linked settings file is written through the link', () => {
+  const sb = sandbox();
+  const target = sb.file('dotfiles', 'config.toml');
+  write(target, 'model = "o4"\n');
+  fs.mkdirSync(sb.file('.codex'));
+  try {
+    fs.symlinkSync(target, sb.file('.codex', 'config.toml'));
+  } catch (e) {
+    return; // no right to create links here (Windows without developer mode)
+  }
+  assert.equal(init(sb, ['--yes']).code, 0);
+  assert.ok(fs.lstatSync(sb.file('.codex', 'config.toml')).isSymbolicLink());
+  assert.match(read(target), /\[mcp_servers\.jnav\]/);
+});
+
+test("the user's own settings of the jnav entry are kept on a rerun", () => {
+  const sb = sandbox();
+  write(sb.file('.codex', 'config.toml'),
+    '[mcp_servers.jnav]\ncommand = "/old/node"\nargs = [\n  "/old/jnav.js",\n  "mcp",\n]\nstartup_timeout_sec = 30\n\n[mcp_servers.jnav.env]\nJAVA_HOME = "/jdk"\n');
+  write(sb.file('.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { jnav: { command: '/old/node', args: ['/old/jnav.js', 'mcp'], timeout: 60, env: { JAVA_HOME: '/jdk' } } } }));
+  assert.equal(init(sb, ['--yes']).code, 0);
+  const toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(!toml.includes('/old/'), toml);
+  assert.match(toml, /startup_timeout_sec = 30/);
+  assert.match(toml, /\[mcp_servers\.jnav\.env\]\nJAVA_HOME = "\/jdk"/);
+  const jnav = JSON.parse(read(sb.file('.cursor', 'mcp.json'))).mcpServers.jnav;
+  assert.deepEqual(jnav, { command: process.execPath, args: [launcher, 'mcp'], timeout: 60, env: { JAVA_HOME: '/jdk' } });
+});
+
+test('a quoted table name for jnav is left alone', () => {
+  const sb = sandbox();
+  const text = '["mcp_servers".jnav]\ncommand = "x"\n';
+  write(sb.file('.codex', 'config.toml'), text);
+  init(sb, ['--yes']);
+  assert.equal(read(sb.file('.codex', 'config.toml')), text);
+});
+
+test('--remove leaves no comment of the jnav table behind', () => {
+  const sb = sandbox();
+  write(sb.file('.codex', 'config.toml'), 'a = 1\n\n[mcp_servers.jnav]\n# my note\ncommand = "x"\n# args = []\n');
+  assert.equal(init(sb, ['--remove', '--yes']).code, 0);
+  assert.equal(read(sb.file('.codex', 'config.toml')), 'a = 1\n');
+});
+
+test('from the npx cache, --remove and --dry-run still work', () => {
+  const sb = sandbox();
+  const npx = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
+  fs.cpSync(path.join(root, 'npm', 'bin'), path.join(npx, 'bin'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(npx, 'package.json'));
+  write(sb.file('.codex', 'AGENTS.md'), '# Mine\n\n<!-- jnav:begin x -->\nold\n<!-- jnav:end -->\n');
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^(home|userprofile|codex_home|claude_config_dir)$/i.test(k)) env[k] = v;
+  env.HOME = sb.home;
+  env.USERPROFILE = sb.home;
+  const r = spawnSync(process.execPath, [path.join(npx, 'bin', 'jnav.js'), 'init', '--remove', '--yes'], { env, encoding: 'utf8', input: '' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(read(sb.file('.codex', 'AGENTS.md')), '# Mine\n');
 });

@@ -169,7 +169,10 @@ jnav init
 `GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json`). Он меняет только пользовательские настройки, никогда — проект,
 сначала показывает план и спрашивает перед записью (`--yes` — без вопроса, `--dry-run` — только показать). Перед первым
 изменением файла сохраняет копию рядом (`*.jnav-backup`). Запустите его снова после переноса или обновления jnav или
-Node; `jnav init --remove` убирает jnav; `--agent <имя>` настраивает агента, которого он не нашёл.
+Node; `jnav init --remove` убирает jnav; `--agent <имя>` настраивает агента, которого он не нашёл. Повторный запуск сохраняет
+ваши собственные настройки записи jnav (таймаут, дополнительные переменные окружения), кроме Claude Code, где запись
+регистрируется заново. Codex читает `~/.codex/AGENTS.override.md` вместо `AGENTS.md`, если он есть: добавьте блок туда
+сами.
 
 Для других клиентов или чтобы сделать это вручную:
 
@@ -233,6 +236,7 @@ jnav status                                            сборки, покры�
 jnav trust [dir] | jnav untrust <dir> | jnav trusted   доверенные каталоги
 jnav maven [dir] [параметры]                           как запускается Maven для сборок в dir (см. Maven)
 jnav cache clean                                       очистить кэш списков jar и декомпиляции
+jnav init [--yes] [--dry-run] [--remove]               настроить агентов, найденных на этой машине
 jnav mcp-config [--project <dir>]                      запись MCP-сервера для настроек агента
 jnav java | jnav version
 ```
@@ -287,7 +291,8 @@ PowerShell 5.1) и системная. Через `|` Windows PowerShell 5.1 п�
 - **`not trusted` или `jnav is not allowed to run Gradle there`** (или `Maven`). Выполните команду
   `jnav trust "<dir>"` из пометки. См. [Разрешить запуск сборки](#1-разрешить-запуск-сборки).
 - **`no Gradle or Maven build found in <dir>`.** Агент запустил сервер в другом каталоге. Закрепите проект через
-  `jnav mcp-config --project <dir>` и обновите запись в настройках агента или передайте `project_dir` в вызове.
+  `jnav init --project <dir>` (или `jnav mcp-config --project <dir>` и обновите запись в настройках агента) или
+  передайте `project_dir` в вызове.
 - **`project_dir does not exist: <dir>`.** Каталог в вызове или в `jnav mcp-config --project` указан неверно.
   Выполните `jnav mcp-config --project <полный путь>` заново и обновите запись в настройках агента.
 - **Класс «не найден», хотя проект его использует.** Если в ответе нет `results may be incomplete`, класса нет

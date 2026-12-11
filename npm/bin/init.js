@@ -46,11 +46,12 @@ function exists(p) {
   }
 }
 
+/** The file's text; null if it does not exist; {error} if it exists but cannot be read (it must not be replaced). */
 function readText(f) {
   try {
     return fs.readFileSync(f, 'utf8');
-  } catch (_) {
-    return null;
+  } catch (e) {
+    return e.code === 'ENOENT' ? null : { error: e.code || e.message };
   }
 }
 
@@ -83,7 +84,8 @@ function onPath(name) {
  */
 function stableNode() {
   const n = onPath('node');
-  return n && real(n) === real(process.execPath) ? n : process.execPath;
+  // fnm puts a per-shell link on PATH that it deletes later
+  return n && !n.includes('fnm_multishells') && real(n) === real(process.execPath) ? n : process.execPath;
 }
 
 function agents(home) {
@@ -119,7 +121,8 @@ function instructionsEdit(text, instructions, remove) {
     return { refuse: 'its jnav block is broken (a <!-- jnav:begin --> without <!-- jnav:end -->, or two blocks): fix it by hand' };
   }
   if (begins === 0 && body.replace(/\r\n/g, '\n').includes(instructions)) {
-    return { same: true, note: 'already has the jnav instructions (added by hand, not by jnav init)' };
+    return { same: true, note: remove ? 'has the jnav instructions added by hand: remove them yourself'
+      : 'already has the jnav instructions (added by hand, not by jnav init)' };
   }
   const eol = eolOf(body);
   const rest = body.replace(BLOCK, eol).replace(/\s+$/, '');
@@ -133,59 +136,91 @@ function tomlString(s) {
 }
 
 /**
- * [mcp_servers.jnav] and its subtables, replaced or appended; removed with {@code remove}. Refuses when jnav is
- * written in another form (an inline table, dotted keys, a quoted name): a second definition would make the file
- * invalid and Codex would not start.
+ * [mcp_servers.jnav] and its subtables, replaced or appended; removed with {@code remove}. On an update the user's own
+ * keys and subtables of the entry stay (startup_timeout_sec, [mcp_servers.jnav.env]); command and args are jnav's.
+ * Refuses when jnav is written in another form (an inline table, dotted keys, a quoted name): a second definition
+ * would make the file invalid, and Codex would not start.
  */
 function tomlEdit(text, server, remove) {
   const [bom, body] = splitBom(text);
   const eol = eolOf(body);
-  const lines = body.split(/\r?\n/);
-  const out = [];
+  const out = []; // everything that is not jnav's
+  const own = []; // the jnav table: its header line is dropped, the rest kept in order (subtable headers included)
   let inJnav = false;
   let table = '';
   let multiline = null; // the delimiter of an open multi-line string
   let found = false;
-  for (const line of lines) {
+  let skipArray = false; // inside a multi-line `args = [` of jnav's table
+  const commentsBack = () => {
+    // comments right above the next table belong to it
+    const kept = [];
+    while (own.length && /^\s*#/.test(own[own.length - 1])) kept.unshift(own.pop());
+    out.push(...kept);
+  };
+  for (const line of body.split(/\r?\n/)) {
     if (multiline) {
       if (line.includes(multiline)) multiline = null;
-      if (!inJnav) out.push(line);
+      (inJnav ? own : out).push(line);
       continue;
     }
-    const header = /^\s*\[(?!\[)\s*([^\]]+?)\s*\]\s*(#.*)?$/.exec(line);
+    const header = /^\s*(\[\[?)\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line);
     if (header) {
-      table = header[1].replace(/\s+/g, '');
-      if (/^mcp_servers\.(["'])jnav\1/.test(table)) return { refuse: 'jnav is written as a quoted table name' };
-      const jnav = table === 'mcp_servers.jnav' || table.startsWith('mcp_servers.jnav.');
-      if (jnav) found = true;
-      if (!jnav && inJnav) {
-        // comments right above the next table belong to it
-        const kept = [];
-        while (out.length && /^\s*(#.*)?$/.test(out[out.length - 1]) && out[out.length - 1].trim() !== '') kept.unshift(out.pop());
-        out.push(...kept);
-      }
+      const raw = header[2];
+      const name = raw.replace(/\s+/g, '').replace(/["']/g, '');
+      const jnav = name === 'mcp_servers.jnav' || name.startsWith('mcp_servers.jnav.');
+      if (jnav && (/["']/.test(raw) || header[1] === '[[')) return { refuse: 'jnav is written with a quoted or array table name' };
+      if (inJnav && !jnav) commentsBack();
+      table = name;
       inJnav = jnav;
-      if (jnav) continue;
-    } else if (!inJnav && ((table === 'mcp_servers' && /^\s*["']?jnav["']?\s*[.=]/.test(line)) || (table === '' && /^\s*mcp_servers\s*\.\s*["']?jnav/.test(line)))) {
+      if (jnav) {
+        found = true;
+        if (name !== 'mcp_servers.jnav') own.push(line.trim()); // a subtable: kept with its header
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+    if (!inJnav && ((table === 'mcp_servers' && /^\s*["']?jnav["']?\s*[.=]/.test(line))
+        || (table === '' && /^\s*["']?mcp_servers["']?\s*\.\s*["']?jnav/.test(line)))) {
       return { refuse: 'jnav is written as an inline table or with dotted keys' };
     }
     const open = /=\s*('''|""")/.exec(line);
     if (open && line.split(open[1]).length === 2) multiline = open[1];
-    if (inJnav) {
-      // a comment block at the end of jnav's table may introduce the next one: keep comment lines for now
-      if (/^\s*#/.test(line)) out.push(line);
+    if (!inJnav) {
+      out.push(line);
       continue;
     }
-    out.push(line);
+    if (skipArray) {
+      if (line.includes(']')) skipArray = false;
+      continue;
+    }
+    if (table === 'mcp_servers.jnav' && /^\s*(command|args)\s*=/.test(line)) {
+      if (/^\s*args\s*=\s*\[/.test(line) && !line.includes(']')) skipArray = true;
+      continue;
+    }
+    own.push(line);
   }
   if (remove && !found) return { text };
   const rest = out.join(eol).replace(/\s+$/, '');
   if (remove) return { text: bom + (rest ? rest + eol : '') };
+  const hasEnv = own.some((l) => /^\s*env\s*=/.test(l) || /^\[\s*mcp_servers\s*\.\s*jnav\s*\.\s*env\s*\]/.test(l));
+  if (server.env && hasEnv) return { refuse: 'the jnav entry has its own env: add JNAV_PROJECT_DIR to it yourself' };
   const block = ['[mcp_servers.jnav]', `command = ${tomlString(server.command)}`, `args = [${server.args.map(tomlString).join(', ')}]`];
   if (server.env) {
     block.push(`env = { ${Object.entries(server.env).map(([k, v]) => `${k} = ${tomlString(v)}`).join(', ')} }`);
   }
-  return { text: bom + (rest ? rest + eol + eol : '') + block.join(eol) + eol };
+  // the user's keys, then the subtables, each separated by one blank line
+  const kept = [];
+  for (const l of own) {
+    if (/^\[/.test(l)) {
+      while (kept.length && kept[kept.length - 1].trim() === '') kept.pop();
+      kept.push('', l);
+    } else if (l.trim() !== '' || (kept.length && kept[kept.length - 1].trim() !== '')) {
+      kept.push(l);
+    }
+  }
+  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop();
+  return { text: bom + (rest ? rest + eol + eol : '') + [...block, ...kept].join(eol) + eol };
 }
 
 /** mcpServers.jnav set or removed, keeping the BOM, indentation and line endings; refuses what is not plain JSON. */
@@ -207,9 +242,17 @@ function jsonEdit(text, server, remove) {
     delete servers.jnav;
     if (Object.keys(servers).length === 0) delete obj.mcpServers;
   } else {
-    if (servers && JSON.stringify(servers.jnav) === JSON.stringify(server)) return { text };
+    // the user's own keys of the entry (timeout, env) stay; command and args are jnav's, and so is JNAV_PROJECT_DIR
+    const old = servers && servers.jnav && typeof servers.jnav === 'object' && !Array.isArray(servers.jnav) ? servers.jnav : {};
+    const entry = { ...old, command: server.command, args: server.args };
+    const env = { ...(old.env && typeof old.env === 'object' ? old.env : {}) };
+    delete env.JNAV_PROJECT_DIR;
+    Object.assign(env, server.env || {});
+    if (Object.keys(env).length) entry.env = env;
+    else delete entry.env;
+    if (servers && JSON.stringify(servers.jnav) === JSON.stringify(entry)) return { text };
     obj.mcpServers = servers || {};
-    obj.mcpServers.jnav = server;
+    obj.mcpServers.jnav = entry;
   }
   const indent = (/\n([ \t]+)\S/.exec(body) || [null, '  '])[1];
   const eol = eolOf(body);
@@ -249,6 +292,9 @@ function shown(args) {
 
 function fileStep(agent, file, edit, what, remove, entryForHand) {
   const before = readText(file);
+  if (before !== null && typeof before === 'object') {
+    return { agent, kind: 'print', text: `${file}: not changed, it cannot be read (${before.error})` };
+  }
   const text = before === null ? '' : before;
   const r = edit(text);
   if (r.refuse) {
@@ -308,21 +354,30 @@ function writeKeepingMode(file, text, mode) {
 function apply(step) {
   if (step.kind === 'write') {
     let mode;
+    // a linked file (dotfiles kept in a repository) is written where the link points, and stays a link
+    const target = step.before !== null ? real(step.file) : step.file;
     if (step.before !== null) {
-      mode = fs.statSync(step.file).mode & 0o7777;
+      mode = fs.statSync(target).mode & 0o7777;
       const backup = step.file + '.jnav-backup';
       if (!exists(backup)) {
-        fs.copyFileSync(step.file, backup);
+        fs.copyFileSync(target, backup);
         fs.chmodSync(backup, mode);
       }
     }
-    writeKeepingMode(step.file, step.after, mode);
+    writeKeepingMode(target, step.after, mode);
     return { ok: true, text: 'done' };
   }
   if (step.kind === 'claude') {
-    const removed = runClaude(step.exe, CLAUDE_REMOVE); // an old entry, maybe with another path; failing is fine
-    if (step.args === CLAUDE_REMOVE) return { ok: true, text: removed.status === 0 ? 'done' : 'not registered at user scope' };
-    const r = runClaude(step.exe, step.args);
+    if (step.args === CLAUDE_REMOVE) {
+      const removed = runClaude(step.exe, CLAUDE_REMOVE);
+      return { ok: true, text: removed.status === 0 ? 'done' : 'not registered at user scope' };
+    }
+    // add first: the old entry is removed only when add says one exists, so a failing add keeps it
+    let r = runClaude(step.exe, step.args);
+    if (r.status !== 0) {
+      runClaude(step.exe, CLAUDE_REMOVE);
+      r = runClaude(step.exe, step.args);
+    }
     if (r.status === 0) return { ok: true, text: 'done' };
     const why = String(r.stderr || r.stdout || (r.error && r.error.message) || `exit code ${r.status}`).trim();
     return { ok: false, text: `failed (${why}); run it yourself: ${shown(step.args)}` };
@@ -333,7 +388,10 @@ function apply(step) {
 function ask(question) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    let answered = false;
+    rl.on('close', () => answered || resolve(false)); // Ctrl+D, Ctrl+C
     rl.question(question, (answer) => {
+      answered = true;
       rl.close();
       resolve(/^\s*(y|yes|)\s*$/i.test(answer));
     });
@@ -343,7 +401,7 @@ function ask(question) {
 async function init(args, ctx) {
   const o = parse(args, ctx.userPath);
   const say = (s) => process.stdout.write(s + '\n');
-  if (ctx.launcher.split(/[\\/]/).includes('_npx')) {
+  if (!o.remove && !o.dryRun && ctx.launcher.split(/[\\/]/).includes('_npx')) {
     process.stderr.write('jnav: jnav init writes the path of this jnav into the agents\' settings, and this one is in the npx cache, '
       + 'which can be cleared. Install it first: npm install -g @mswindu/jnav\n');
     process.exit(2);
