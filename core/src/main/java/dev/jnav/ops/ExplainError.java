@@ -41,6 +41,14 @@ public final class ExplainError {
     private static final Pattern PKG_MISSING = Pattern.compile("package (\\S+) does not exist");
     private static final Pattern NOT_ABSTRACT = Pattern.compile("does not override abstract method (\\w+)\\((.*?)\\) in (\\S+)");
     private static final Pattern CANNOT_ACCESS = Pattern.compile("(?:cannot access|class file for) ([\\w.$]+)");
+    /** Lines after "cannot find symbol" searched for its symbol: and location: lines. */
+    private static final int SYMBOL_LINES = 15;
+    private static final Pattern PS_ERROR_ID = Pattern.compile("\\s*\\+\\s*FullyQualifiedErrorId\\s*:\\s*NativeCommandError\\s*");
+    private static final Pattern PS_CATEGORY = Pattern.compile("\\s*\\+\\s*CategoryInfo\\s*:.*");
+    private static final Pattern PS_PLUS = Pattern.compile("\\s*\\+.*");
+    private static final Pattern PS_MESSAGE = Pattern.compile("(\\S+) : (.*)");
+    /** How many lines an ErrorRecord's message, or its CategoryInfo, may take when wrapped at the window width. */
+    private static final int PS_WRAPPED_LINES = 5;
 
     /**
      * @param argCount number of arguments at the call site, or -1 if unknown
@@ -92,7 +100,7 @@ public final class ExplainError {
     }
 
     static List<Problem> parse(String output) {
-        String[] lines = Text.lines(output);
+        String[] lines = Text.lines(withoutPowerShellErrors(output));
         Map<String, Problem> out = new LinkedHashMap<>();
         String where = null;
         String path = null;
@@ -156,7 +164,7 @@ public final class ExplainError {
         String symKind = null;
         String symName = null;
         String locType = null;
-        for (int j = i + 1; j < Math.min(lines.length, i + 10); j++) {
+        for (int j = i + 1; j < Math.min(lines.length, i + SYMBOL_LINES); j++) {
             String lj = clean(lines[j]);
             if (lj.contains("cannot find symbol") || (lj.contains("error") && FILE_LINE.matcher(lj).find())) break;
             Matcher sm = SYMBOL.matcher(lj);
@@ -190,6 +198,55 @@ public final class ExplainError {
 
     private static void add(Map<String, Problem> out, Problem p) {
         out.putIfAbsent(p.kind() + "|" + p.type() + "|" + p.name(), p);
+    }
+
+    /**
+     * Compiler output passed through {@code 2>&1} in Windows PowerShell 5.1: the first stderr line of a native program
+     * becomes an ErrorRecord, printed as {@code <command> : <line>} (wrapped at the window width), a localized position
+     * line, {@code + <code>} lines, {@code + CategoryInfo} (which may repeat the error) and
+     * {@code + FullyQualifiedErrorId : NativeCommandError}. The block pushed the error's {@code location:} line out of
+     * reach; here it is replaced with the original line. Other output is returned as is.
+     */
+    static String withoutPowerShellErrors(String output) {
+        if (!output.contains("NativeCommandError")) return output;
+        List<String> lines = new ArrayList<>(List.of(Text.lines(output.replace("\uFEFF", ""))));
+        for (int end = 0; end < lines.size(); end++) {
+            if (!PS_ERROR_ID.matcher(lines.get(end)).matches()) continue;
+            int category = end - 1;
+            while (category >= 0 && end - category <= PS_WRAPPED_LINES && !PS_CATEGORY.matcher(lines.get(category)).matches()) category--;
+            if (category < 0 || end - category > PS_WRAPPED_LINES || !PS_CATEGORY.matcher(lines.get(category)).matches()) {
+                lines.remove(end--); // not the usual layout: drop only the line that is surely PowerShell's
+                continue;
+            }
+            int top = category; // the first "+ <code>" line
+            while (top > 0 && PS_PLUS.matcher(lines.get(top - 1)).matches()) top--;
+            int position = top - 1;
+            int start = -1;
+            for (int i = position - 1; i >= 0 && position - i <= PS_WRAPPED_LINES; i--) {
+                String l = lines.get(i);
+                if (!PS_PLUS.matcher(l).matches() && PS_MESSAGE.matcher(l).matches()) {
+                    start = i;
+                    break;
+                }
+            }
+            int last = end + 1 < lines.size() && lines.get(end + 1).isBlank() ? end + 1 : end;
+            if (start < 0) {
+                lines.subList(top, last + 1).clear(); // keep what is above: it may be a line of its own
+                end = top - 1;
+                continue;
+            }
+            Matcher m = PS_MESSAGE.matcher(lines.get(start));
+            StringBuilder message = new StringBuilder(m.matches() ? m.group(2) : lines.get(start));
+            // Undo the wrapping: a wrapped piece is as long as the window is wide, the longest line of the block.
+            // The line just above the "+" lines is the position line (or the last piece of it), never the message.
+            int width = 0;
+            for (int i = start; i <= end; i++) width = Math.max(width, lines.get(i).length());
+            for (int i = start + 1; i < position && lines.get(i - 1).length() >= width; i++) message.append(lines.get(i));
+            lines.subList(start, last + 1).clear();
+            lines.add(start, message.toString());
+            end = start;
+        }
+        return String.join("\n", lines);
     }
 
     private static String clean(String l) {

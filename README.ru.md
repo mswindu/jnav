@@ -1,5 +1,9 @@
 # jnav
 
+[![CI](https://github.com/mswindu/jnav/actions/workflows/ci.yml/badge.svg)](https://github.com/mswindu/jnav/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@mswindu/jnav.svg)](https://www.npmjs.com/package/@mswindu/jnav)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/mswindu/jnav/blob/main/LICENSE)
+
 **Показывает ИИ-агенту реальный код Java-библиотек — в тех версиях, которые подключены к проекту.**
 
 jnav — MCP-сервер и CLI. Агент получает классы, методы и ресурсы jar-зависимостей проекта (в том числе внутренних
@@ -8,12 +12,16 @@ jnav — MCP-сервер и CLI. Агент получает классы, ме
 
 [English version](https://github.com/mswindu/jnav/blob/main/README.md)
 
+**Впервые здесь?** Начните с [быстрого старта](#быстрый-старт).
+**Уже пользуетесь?** [Обновление](#обновление) · [Командная строка](#командная-строка) ·
+[Как читать ответы](#как-читать-ответы) · [Если что-то не работает](#если-что-то-не-работает) · [Maven](#maven)
+
 ## Зачем
 
 Агент пишет код по памяти: метод переименован две версии назад, такой перегрузки нет, метод JDK новее версии Java
-проекта. Компиляция падает, агент угадывает снова. jnav замыкает этот цикл:
+проекта. Компиляция падает, агент угадывает снова. jnav даёт агенту проверить, а не угадывать:
 
-- **Один вызов, неточный ввод.** `RestClient`, `RestClient.Builder.baseUrl`, `ObjectMapper.readValue(String, Class)`,
+- **Один вызов, имя можно писать неточно.** `RestClient`, `RestClient.Builder.baseUrl`, `ObjectMapper.readValue(String, Class)`,
   `new ObjectMapper` — простые и полные имена, с типами параметров и без.
 - **Настоящий код.** Из `*-sources.jar` или `src.zip` JDK; декомпиляция (Vineflower), если исходников нет.
 - **Точные версии.** Classpath — из самой сборки, отдельно для каждой сборки в workspace из нескольких репозиториев.
@@ -25,60 +33,127 @@ jnav — MCP-сервер и CLI. Агент получает классы, ме
 - **Для моделей, в том числе небольших.** Три инструмента, короткие текстовые ответы с явным следующим шагом,
   жёсткий потолок размера ответа.
 
-## Требования
+## Пример
+
+```
+$ jnav lookup "List.reversed"
+Method java.util.List.reversed
+From: JDK 25
+
+Code: source (src.zip)
+WARNING: reversed appeared in Java 21 and is NOT available in Java 17, which this project compiles for.
+// java/util/List.java, lines 885-903
+...
+```
+
+```
+$ jnav explain-error build.log
+[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
+    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
+      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
+      ...
+    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+```
+
+## Быстрый старт
+
+Нужны JDK 21+, Node.js 20+ и проект на Gradle или Maven (подробнее — [Требования](#требования)).
+Команды одинаковые на Windows, macOS и Linux (в cmd, чтобы сменить и диск, пишите `cd /d <каталог>`).
+Вместо `ObjectMapper` подставьте любой класс из своих зависимостей:
+
+```
+npm install -g @mswindu/jnav
+cd <ваш проект или workspace>
+jnav trust
+jnav status
+jnav lookup "ObjectMapper.readValue(String, Class)"
+jnav mcp-config
+```
+
+Что делает каждый шаг и что вы должны увидеть:
+
+1. `jnav trust` разрешает jnav запускать сборку Gradle/Maven в этом каталоге (так он узнаёт classpath) и показывает
+   найденные сборки.
+2. `jnav status` ждёт, пока Gradle/Maven разрешат зависимости: при первом запуске с пустым кэшем — минуты, потом —
+   секунды. У каждой сборки должно быть `ready` и `jars: N, with sources from the build: M`.
+3. `jnav lookup` печатает код метода и строку `From: <группа>:<артефакт>:<версия>` — ту версию, которую использует
+   ваша сборка.
+4. `jnav mcp-config` печатает запись для настроек MCP вашего агента и текст для `AGENTS.md`. Перезапустите агента.
+
+Если шаг не получился — см. [Если что-то не работает](#если-что-то-не-работает). Подробно каждый шаг описан
+в разделе [Настройка](#настройка).
+
+## Как это работает
+
+1. jnav находит сборки Gradle и Maven в каталоге: одну сборку или *workspace* — папку с несколькими сборками внутри,
+   например `repositories/app1`, `repositories/app2`.
+2. В [доверенном](#1-разрешить-запуск-сборки) каталоге он один раз запускает инструмент сборки и получает jar из
+   classpath и их `*-sources.jar`. Список кэшируется и строится заново, только когда меняются build-файлы.
+3. Имена классов из этих jar и из JDK, на которой работает jnav, попадают в индекс. Классы самого проекта не
+   индексируются: на них jnav отвечает путём к исходному файлу.
+4. Структура класса — методы, поля, сигнатуры, родительские типы — читается из байткода, поэтому она точна независимо
+   от того, есть ли у библиотеки исходники. Код берётся из `*-sources.jar` (для JDK — из `src.zip`); если исходников
+   нет, класс декомпилируется в Java с помощью Vineflower, результат кэшируется.
+5. API JDK сверяется с версией Java, под которую собирается проект, по `lib/ct.sym` из JDK.
+
+Всё работает на вашей машине. В сеть ходят только Gradle и Maven — скачивают зависимости, как обычно.
+
+## Настройка
+
+### Требования
 
 - **JDK 21+** (рекомендуется 25) для запуска jnav. Версия не обязана совпадать с версией Java проекта.
   Лучше полная JDK: её `lib/ct.sym` нужен для сверки API JDK с версией проекта (в JRE его нет).
 - **Node.js 20+** (команда `jnav` — небольшая обёртка на Node.js).
-- **Gradle или Maven** проекта: wrapper (`gradlew`, `mvnw`), команда в `PATH` или (Maven) встроенный в IntelliJ IDEA.
+- **Gradle или Maven** проекта: wrapper (`gradlew`, `mvnw`) или команда в `PATH`, а для Maven — ещё и Maven,
+  встроенный в IntelliJ IDEA.
   Для многомодульных сборок рекомендуется Maven 3.9+ (см. [Maven](#maven)).
 
 Поддерживаются Windows, macOS и Linux.
 
-## Установка
+### Установка
 
 ```
 npm install -g @mswindu/jnav
 jnav version
-jnav java        # на какой JDK работает jnav
+jnav java
 ```
 
-Пакет опубликован в scope `@mswindu`, команда — `jnav`.
+`jnav java` показывает, на какой JDK работает jnav.
 
-Порядок выбора JDK: `JNAV_JAVA_HOME`, если задан; иначе самая новая JDK 21+ из `JAVA_HOME`, обычных каталогов
-установки (Windows — `Program Files\<вендор>`; macOS — `java_home`, Homebrew; Linux — `/usr/lib/jvm`; а также
-`~/.jdks`, SDKMAN, asdf) и `PATH`.
+Пакет опубликован в scope `@mswindu`, команда — `jnav`.
 
 Установка без доступа к npmjs.com (например, через зеркало или из файла): `npm install -g jnav-<версия>.tgz`.
 Файл `.tgz` прикладывается к каждому [релизу на GitHub](https://github.com/mswindu/jnav/releases).
 
-### Обновление
+Порядок выбора JDK: `JNAV_JAVA_HOME`, если задан; иначе самая новая JDK 21+ (полная JDK раньше JRE, релиз раньше
+early-access сборки) из `JAVA_HOME`, обычных каталогов
+установки (Windows — `Program Files\<вендор>`; macOS — `java_home`, Homebrew; Linux — `/usr/lib/jvm`; а также
+`~/.jdks`, SDKMAN, asdf) и `PATH`. Чтобы закрепить конкретную JDK, задайте `JNAV_JAVA_HOME`
+(см. [Как задать переменные окружения](#как-задать-переменные-окружения)).
 
-```
-npm install -g @mswindu/jnav@latest
-jnav version
-```
+### Пути в примерах
 
-`npm view @mswindu/jnav version` показывает последнюю версию; что изменилось — в
-[списке изменений](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md).
-После обновления перезапустите агента (или перезагрузите его MCP-серверы): запущенный `jnav mcp` работает на старой
-версии до перезапуска. На Windows перед обновлением закройте агентов, которые используют jnav: запущенный jnav держит
-свой jar открытым, и npm может не суметь его заменить (`EBUSY`, `EPERM`). Доверенные каталоги, параметры `jnav maven`
-и кэш сохраняются; если новая версия разрешает зависимости иначе, первый запрос после обновления разрешит их заново.
-Без доступа к npmjs.com установите `.tgz` нового релиза так же, как в первый раз.
+В примерах ниже используется `~/work/my-workspace`. Они работают как написано в любой оболочке: jnav сам понимает `~`
+в начале пути как домашний каталог, потому что cmd и Windows PowerShell передают `~` программе без изменений. На
+Windows работает и `~\work`. Это касается путей самого jnav (каталоги, `--project`, `--settings`, `--repo`, ...);
+значения `jnav maven --arg` и `--env` передаются в Maven как есть.
 
-## Настройка
+Относительные пути тоже работают: `.`, `../app` (на Windows и `..\app`). Пути с пробелами берите в кавычки. Каталог,
+который действительно называется `~`, пишите как `./~`.
 
 ### 1. Разрешить запуск сборки
 
 Чтобы узнать classpath, jnav запускает Gradle/Maven проекта, а значит выполняет код сборки. Это делается только в
-каталогах, которые вы явно разрешили:
+доверенных каталогах — тех, которые вы явно разрешили:
 
 ```
-jnav trust C:\work\my-workspace
+jnav trust ~/work/my-workspace
 ```
 
-Разрешение действует на каталог и всё, что внутри. Список — `jnav trusted`, убрать — `jnav untrust <dir>`.
+Без каталога `jnav trust` разрешает текущий. Разрешение действует на каталог и всё, что внутри.
+Список — `jnav trusted`, убрать — `jnav untrust <dir>`. Что jnav меняет в проекте —
+[Что jnav делает с проектом](#что-jnav-делает-с-проектом).
 
 ### 2. Подключить MCP-сервер к агенту
 
@@ -86,14 +161,14 @@ jnav trust C:\work\my-workspace
 jnav mcp-config
 ```
 
-печатает готовые записи с абсолютными путями (так они работают и на Windows): JSON `mcpServers` для большинства
-клиентов, TOML для Codex и команду `claude mcp add` для Claude Code.
+`jnav mcp-config` печатает готовые записи с абсолютными путями (так они работают и на Windows): JSON `mcpServers`
+для большинства клиентов, TOML для Codex и команду `claude mcp add` для Claude Code.
 
-Сервер ищет сборки в каталоге, где его запустил агент: в самой сборке — её корень; в папке-workspace
-(спецификации + `repositories/`) — все сборки ниже. Если агент запускает сервер в другом каталоге, закрепите каталог:
+Сервер ищет сборки в каталоге, где его запустил агент. Если сервер запущен внутри сборки, он работает с этой сборкой;
+если в папке workspace — со всеми сборками внутри. Если агент запускает сервер в другом каталоге, закрепите каталог:
 
 ```
-jnav mcp-config --project C:\work\my-workspace
+jnav mcp-config --project ~/work/my-workspace
 ```
 
 ### 3. Подсказать агенту, когда пользоваться инструментом
@@ -111,17 +186,113 @@ Use the jnav MCP tools for the code of Java libraries (jar dependencies, includi
 - For configuration files inside jars (META-INF/..., *.properties) use java_source.
 ```
 
-### 4. Проверить
+### 4. Проверить агента
+
+Сначала выполните `jnav status` в проекте (см. [Быстрый старт](#быстрый-старт)): все сборки должны быть `ready`.
+Затем перезапустите агента и спросите его о классе библиотеки, например «Какие перегрузки есть у
+ObjectMapper.readValue?». Он должен вызвать `java_lookup`. Если нет — проверьте запись MCP (шаг 2) и текст
+инструкций (шаг 3).
+
+## Инструменты MCP
+
+| Инструмент | Что делает |
+|---|---|
+| `java_lookup` | Класс → его методы и поля. Метод или поле → его код (из sources или декомпилированный). Принимает неточные имена. |
+| `java_source` | Код класса по номерам строк; файлы ресурсов внутри jar (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
+| `java_explain_error` | Разбор ошибок компиляции по классам библиотек: что есть на самом деле, правильные сигнатуры и импорты. |
+
+У каждого инструмента есть необязательный `project_dir`. jnav использует только часть MCP `tools`, поэтому работает
+с простыми клиентами.
+
+## Командная строка
+
+Для агента без MCP те же операции доступны из командной строки:
 
 ```
-cd C:\work\my-workspace
-jnav status
-jnav lookup "ObjectMapper.readValue(String, Class)"
+jnav lookup <класс или член> [--all]                   оглавление класса или код члена
+jnav source <класс|ресурс> [from] [to] [--artifact <текст>]
+                                                       код класса по строкам или файл ресурса из jar
+jnav explain-error [файл|-]                            разбор ошибок компиляции (по умолчанию stdin)
+jnav status                                            сборки, покрытие, кэш, JDK
+jnav trust [dir] | jnav untrust <dir> | jnav trusted   доверенные каталоги
+jnav maven [dir] [параметры]                           как запускается Maven для сборок в dir (см. Maven)
+jnav cache clean                                       очистить кэш списков jar и декомпиляции
+jnav mcp-config [--project <dir>]                      запись MCP-сервера для настроек агента
+jnav java | jnav version
 ```
 
-`jnav status` показывает найденные сборки, сколько jar и sources найдено, что не разрешилось и почему. Первый запуск
-в проекте ждёт Gradle/Maven (минуты при пустом кэше); дальше список jar берётся из кэша и пересобирается только при
-изменении build-файлов.
+`lookup`, `source`, `explain-error` и `status` принимают `--project <dir>` (по умолчанию — текущий каталог или
+`JNAV_PROJECT_DIR`).
+
+### Разбор упавшей сборки
+
+`jnav explain-error` читает вывод компилятора из файла или из stdin. Передавайте вывод целиком: строки после ошибки
+(`symbol:`, `location:`) называют класс.
+
+```
+# macOS / Linux
+./gradlew build 2>&1 | jnav explain-error
+./mvnw compile 2>&1 | jnav explain-error
+
+# Windows, PowerShell или cmd
+.\gradlew.bat build 2>&1 | jnav explain-error
+.\mvnw.cmd compile 2>&1 | jnav explain-error
+```
+
+Чтобы сохранить вывод, запишите его в файл и передайте файл: `./gradlew build > build.log 2>&1` (Windows:
+`.\gradlew.bat build > build.log 2>&1`), затем `jnav explain-error build.log`. Читается любая кодировка, в которой пишут оболочки: UTF-8, UTF-16 (`>` в Windows
+PowerShell 5.1) и системная. Через `|` Windows PowerShell 5.1 передаёт текст в ASCII, поэтому буквы вне ASCII в путях
+станут `?`; находить ошибки jnav это не мешает.
+
+## Как читать ответы
+
+- `From:` — артефакт и версия, из которых взят класс, и сборка, которая его использует. В квадратных скобках — если
+  jar недоступен основному коду: `[test classpath only ...]`, `[runtime only ...]`,
+  `[only in integrationTestCompileClasspath ...]`. Если сборки workspace подключают jar по-разному, в скобках
+  указано, к каким сборкам это относится: `(build: one, two) [in one: test classpath only ...]`.
+- `NOTE: the builds of this workspace use different versions of this library` — сборки подключают разные версии;
+  показана одна, для другой нужен `project_dir` этой сборки.
+- `NOT available in Java N` — метод или класс JDK новее версии Java, под которую собирается проект.
+- `Code: source (sources.jar)` — исходник; `decompiled` — декомпиляция (sources нет или библиотека не на Java).
+- `Note: results may be incomplete` — часть зависимостей не разрешена (сборка упала, каталог не доверенный, сборка
+  ещё идёт или build-файлы только что изменились). Отрицательный ответ **без** этой пометки означает, что класса нет
+  в classpath проекта.
+- Классы самого проекта не индексируются: jnav отвечает путём к их исходному файлу.
+
+## Если что-то не работает
+
+Начните с `jnav status` в каталоге проекта: он показывает каждую сборку, разрешены ли её зависимости и если нет, то
+почему. Пометки в ответах jnav называют сборку и команду, которая это исправит.
+
+- **Первый ответ говорит, что зависимости ещё разрешаются** (`still being resolved`). Первый запуск в проекте ждёт,
+  пока Gradle/Maven скачают зависимости; с пустым кэшем это минуты. Вызов MCP ждёт до 30 с, потом отвечает тем, что
+  готово, с пометкой `results may be incomplete`. Повторите вызов через минуту или запустите `jnav status`
+  в терминале: он дождётся конца разрешения (до 25 мин).
+- **`not trusted` или `jnav is not allowed to run Gradle there`** (или `Maven`). Выполните команду
+  `jnav trust "<dir>"` из пометки. См. [Разрешить запуск сборки](#1-разрешить-запуск-сборки).
+- **`no Gradle or Maven build found in <dir>`.** Агент запустил сервер в другом каталоге. Закрепите проект через
+  `jnav mcp-config --project <dir>` и обновите запись в настройках агента или передайте `project_dir` в вызове.
+- **`project_dir does not exist: <dir>`.** Каталог в вызове или в `jnav mcp-config --project` указан неверно.
+  Выполните `jnav mcp-config --project <полный путь>` заново и обновите запись в настройках агента.
+- **Класс «не найден», хотя проект его использует.** Если в ответе нет `results may be incomplete`, класса нет
+  в classpath этой сборки: проверьте зависимость или передайте `project_dir` той сборки, где он есть. Если пометка
+  есть, `jnav status` покажет, какая сборка не разрешилась и почему.
+- **Maven падает: 401/403, неизвестный хост, сертификат, нет доступа к Maven Central.** В пометке сказано, какой
+  `settings.xml` использовался и какой командой это исправить. Обычно дело в неверном `settings.xml`: задайте свой
+  через `jnav maven <dir> --settings <файл>`. См. [Maven](#maven).
+- **`${env.X}` в `settings.xml` пустая.** Агент, запущенный из GUI, не видит переменные из профиля вашей оболочки.
+  См. «Переменные окружения в settings.xml» в разделе [Maven](#maven).
+- **`the project compiles for Java N, but jnav runs on JDK M`.** Установите JDK новее или укажите её в
+  `JNAV_JAVA_HOME` (см. [Как задать переменные окружения](#как-задать-переменные-окружения)); `jnav java` покажет,
+  какая JDK используется.
+- **`npm install -g` падает с `EACCES` (macOS, Linux).** npm не может писать в системный каталог Node.js. Не
+  используйте `sudo`: установите Node.js через менеджер версий (nvm, fnm, Volta) или дайте npm каталог в домашней
+  папке — `npm config set prefix ~/.npm-global` — и добавьте `~/.npm-global/bin` в `PATH`.
+- **`EBUSY` или `EPERM` при обновлении на Windows.** Закройте агентов, которые используют jnav, и повторите
+  обновление (см. [Обновление](#обновление)).
+
+Не помогло? `jnav status` печатает путь к логу jnav. Создайте [issue](https://github.com/mswindu/jnav/issues)
+с выводом `jnav status` и частью лога о сбое.
 
 ## Maven
 
@@ -144,11 +315,14 @@ settings.xml использовался и какой командой это и
 глубокий каталог переопределяет отдельные параметры):
 
 ```
-jnav maven C:\work\my-workspace --settings C:\corp\settings.xml
-jnav maven C:\work\my-workspace\app2 --repo D:\m2 --arg -Pcorp
-jnav maven C:\work\my-workspace               # что использует каждая сборка и почему
-jnav maven C:\work\my-workspace --reset
+jnav maven ~/work/my-workspace --settings ~/corp/settings.xml
+jnav maven ~/work/my-workspace/app2 --repo ~/corp-repository --arg -Pcorp
+jnav maven ~/work/my-workspace
+jnav maven ~/work/my-workspace --reset
 ```
+
+Без параметров `jnav maven <dir>` показывает, что использует каждая сборка и почему; `--reset` удаляет параметры
+каталога.
 
 Другие параметры: `--global-settings <файл>`, `--home <каталог Maven>`, `--plugin-version <v>`, `--no-args`,
 `--compile`.
@@ -157,12 +331,20 @@ jnav maven C:\work\my-workspace --reset
 корня проекта:
 
 ```
-jnav maven . --settings settings.xml   # путь от текущего каталога, сохраняется как абсолютный
-jnav maven .                           # settings.xml: <проект>\settings.xml (jnav maven ...)
+jnav maven . --settings settings.xml
+jnav maven .
 ```
 
-Чтобы его использовали также `mvn`, IntelliJ IDEA и CI, вместо этого пропишите его в `.mvn/maven.config` проекта:
-`-s` и `settings.xml` двумя строками (Maven 3.9+ читает каждую строку как один аргумент; путь — от корня проекта).
+Путь берётся от текущего каталога и сохраняется как абсолютный. Вторая команда после этого должна вывести
+`settings.xml: <проект>/settings.xml (jnav maven ...)`.
+
+Чтобы его использовали также `mvn`, IntelliJ IDEA и CI, вместо этого пропишите его в `.mvn/maven.config` проекта
+двумя строками (Maven 3.9+ читает каждую строку как один аргумент; путь — от корня проекта):
+
+```
+-s
+settings.xml
+```
 
 **Переменные окружения в settings.xml** (`${env.NEXUS_PASSWORD}` и подобные) попадают в Maven:
 - из окружения, в котором запущен jnav. Агент, запущенный из GUI, не получает переменные из `~/.bashrc` и `~/.zshrc`;
@@ -182,50 +364,33 @@ jnav maven .                           # settings.xml: <проект>\settings.x
 Со старым Maven их зависимости не попадают в список, и ответ об этом говорит; тогда `jnav maven <dir> --compile`
 разрешает jnav запускать `mvn compile` (обновляет `target/`).
 
-## Инструменты MCP
+## Обновление
 
-| Инструмент | Что делает |
-|---|---|
-| `java_lookup` | Класс → его методы и поля. Метод или поле → его код (из sources или декомпилированный). Принимает неточные имена. |
-| `java_source` | Код класса по номерам строк; файлы ресурсов внутри jar (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
-| `java_explain_error` | Разбор ошибок компиляции по классам библиотек: что есть на самом деле, правильные сигнатуры и импорты. |
+`npm view @mswindu/jnav version` показывает последнюю версию; что изменилось — в
+[списке изменений](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md).
 
-У каждого инструмента есть необязательный `project_dir`. jnav использует только часть MCP `tools`, поэтому работает
-с простыми клиентами.
+1. На Windows сначала закройте агентов, которые используют jnav: запущенный jnav держит свой jar открытым, и npm не
+   сможет его заменить (`EBUSY`, `EPERM`).
+2. Обновите:
+   ```
+   npm install -g @mswindu/jnav@latest
+   jnav version
+   ```
+   Без доступа к npmjs.com установите `.tgz` нового релиза так же, как в первый раз.
+3. Перезапустите агента (или перезагрузите его MCP-серверы): запущенный `jnav mcp` работает на старой версии до
+   перезапуска.
 
-## Командная строка
+Доверенные каталоги, параметры `jnav maven` и кэш сохраняются; если новая версия разрешает зависимости иначе, первый
+запрос после обновления разрешит их заново.
 
-Для агента без MCP те же операции доступны из командной строки:
+## Удаление
 
 ```
-jnav lookup <класс или член> [--all]                   оглавление класса или код члена
-jnav source <класс|ресурс> [from] [to] [--artifact <текст>]
-jnav explain-error [файл|-]                            разбор ошибок компиляции (по умолчанию stdin)
-jnav status                                            сборки, покрытие, кэш, JDK
-jnav trust [dir] | jnav untrust <dir> | jnav trusted   доверенные каталоги
-jnav maven [dir] [параметры]                           как запускается Maven для сборок в dir (см. Maven)
-jnav cache clean                                       очистить кэш списков jar и декомпиляции
-jnav mcp-config [--project <dir>]                      запись MCP-сервера для настроек агента
-jnav java | jnav version
+npm uninstall -g @mswindu/jnav
 ```
 
-`lookup`, `source`, `explain-error` и `status` принимают `--project <dir>` (по умолчанию — текущий каталог или
-`JNAV_PROJECT_DIR`).
-
-## Как читать ответы
-
-- `From:` — артефакт и версия, из которых взят класс, и сборка, которая его использует. В квадратных скобках — если
-  jar недоступен основному коду: `[test classpath only ...]`, `[runtime only ...]`,
-  `[only in integrationTestCompileClasspath ...]`. Если сборки workspace подключают jar по-разному, в скобках
-  указано, к каким сборкам это относится: `(build: one, two) [in one: test classpath only ...]`.
-- `NOTE: the builds of this workspace use different versions of this library` — сборки подключают разные версии;
-  показана одна, для другой нужен `project_dir` этой сборки.
-- `NOT available in Java N` — метод или класс JDK новее версии Java, под которую собирается проект.
-- `Code: source (sources.jar)` — исходник; `decompiled` — декомпиляция (sources нет или библиотека не на Java).
-- `Note: results may be incomplete` — часть зависимостей не разрешена (сборка упала, каталог не доверенный, сборка
-  ещё идёт или build-файлы только что изменились). Отрицательный ответ **без** этой пометки означает, что класса нет
-  в classpath проекта.
-- Классы самого проекта не индексируются: jnav отвечает путём к их исходному файлу.
+Затем удалите запись jnav из настроек агента и, при желании, каталоги кэша и конфига из раздела
+[Файлы и переменные окружения](#файлы-и-переменные-окружения).
 
 ## Что jnav делает с проектом
 
@@ -234,9 +399,9 @@ jnav java | jnav version
 - jnav ничего не собирает: модули Maven, зависящие друг от друга, читаются из их POM. `mvn compile` (обновляет
   `target/`) запускается, только если вы это разрешили через `jnav maven <dir> --compile` (нужно для Maven старше 3.9).
 - Maven 4 сам создаёт каталоги `target/` (`project-local-repo`), даже когда только читает зависимости.
-- Если в Gradle настроен toolchain, а такого JDK на машине нет, зависимости разрешаются по версии языка из toolchain
-  без самого JDK (пометка в `jnav status`).
-- После правки build-файла следующий вызов ждёт нового списка зависимостей (до 30 с), а не отвечает по старому.
+- Если в Gradle настроен toolchain, а такой JDK на машине нет, зависимости разрешаются по версии языка из toolchain
+  без самой JDK (пометка в `jnav status`).
+- После правки build-файла следующий вызов MCP ждёт нового списка зависимостей (до 30 с), а не отвечает по старому.
   Пересобранный jar (SNAPSHOT) перечитывается; открытые jar закрываются через 10 с простоя, чтобы на Windows не мешать
   `mvn install`.
 
@@ -260,13 +425,32 @@ jnav java | jnav version
 
 Путь к логу показывает `jnav status`.
 
-## Удаление
+### Как задать переменные окружения
 
 ```
-npm uninstall -g @mswindu/jnav
+# macOS / Linux (bash, zsh): только в этой оболочке; чтобы сохранить, добавьте строку в ~/.zshrc или ~/.bashrc
+export JNAV_JAVA_HOME=/path/to/jdk-25
+
+# Windows, PowerShell: только в этом окне
+$env:JNAV_JAVA_HOME = "C:\Program Files\Java\jdk-25"
+
+# Windows, cmd: только в этом окне
+set "JNAV_JAVA_HOME=C:\Program Files\Java\jdk-25"
+
+# Windows, PowerShell или cmd: для вашего пользователя, в программах, запущенных позже
+setx JNAV_JAVA_HOME "C:\Program Files\Java\jdk-25"
 ```
 
-Затем удалите запись jnav из настроек агента и, при желании, каталоги кэша и конфига из таблицы выше.
+После `setx` перезапустите агента (из нового окна терминала, если запускаете его оттуда). Агент, запущенный из GUI
+(Dock в macOS, меню «Пуск» в Windows), не читает профили оболочки вроде `~/.zshrc`. Для такого агента задайте
+переменную в записи jnav в его настройках MCP: большинство клиентов принимает там объект `env`, например
+`"env": { "JNAV_JAVA_HOME": "/path/to/jdk-25" }`. На Windows удваивайте обратные слэши в JSON:
+`"C:\\Program Files\\Java\\jdk-25"`.
+
+## Участие в разработке
+
+Сообщения об ошибках и pull request'ы приветствуются. Как собрать из исходников и как устроен проект — в
+[CONTRIBUTING.md](https://github.com/mswindu/jnav/blob/main/CONTRIBUTING.md).
 
 ## Лицензия
 

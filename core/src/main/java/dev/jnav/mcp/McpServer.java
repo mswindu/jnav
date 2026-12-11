@@ -16,6 +16,7 @@ import dev.jnav.ops.Lookup;
 import dev.jnav.ops.SourceOp;
 import dev.jnav.ops.Style;
 import dev.jnav.util.Deadline;
+import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
 import dev.jnav.workspace.Workspace;
 import dev.jnav.workspace.Workspaces;
@@ -295,7 +296,7 @@ public final class McpServer {
 
     private String runTool(String name, JsonObject args, long arrived) {
         String pd = str(args, "project_dir");
-        Path dir = pd == null ? defaultDir : Path.of(pd);
+        Path dir = pd == null ? defaultDir : Dirs.userPath(pd);
         if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
         Workspace ws = workspaces.get(dir);
         // what is left of the wait after the queue and the discovery of the builds

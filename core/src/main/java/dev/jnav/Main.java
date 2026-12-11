@@ -14,6 +14,7 @@ import dev.jnav.ops.StatusOp;
 import dev.jnav.ops.Style;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 
 import java.io.FileDescriptor;
@@ -82,9 +83,9 @@ public final class Main {
                 }
                 case "explain-error" -> {
                     Path dir = projectDir(args);
-                    String text = args.isEmpty() || args.get(0).equals("-")
-                            ? new String(System.in.readAllBytes(), StandardCharsets.UTF_8)
-                            : Files.readString(Path.of(args.get(0)), StandardCharsets.UTF_8);
+                    String text = Text.decode(args.isEmpty() || args.get(0).equals("-")
+                            ? System.in.readAllBytes()
+                            : Files.readAllBytes(Dirs.userPath(args.get(0))));
                     Workspace ws = new Workspace(dir, true);
                     ClassIndex ix = ws.index(CLI_WAIT);
                     out.println(ExplainError.run(ix, ws, text, Style.CLI));
@@ -104,7 +105,7 @@ public final class Main {
                 }
                 case "untrust" -> {
                     if (args.isEmpty()) code = usageError("jnav untrust <dir>");
-                    else out.println(Trust.remove(Path.of(args.get(0))) ? "Removed." : "Was not in the list: " + Trust.list());
+                    else out.println(Trust.remove(Dirs.userPath(args.get(0))) ? "Removed." : "Was not in the list: " + Trust.list());
                 }
                 case "trusted" -> {
                     List<Path> list = Trust.list();
@@ -133,7 +134,7 @@ public final class Main {
 
     /** {@code jnav trust [dir]}: allows running the builds in dir and shows what was found there. */
     private static int trust(List<String> args) throws IOException {
-        Path dir = args.isEmpty() ? Path.of("") : Path.of(args.get(0));
+        Path dir = args.isEmpty() ? Path.of("") : Dirs.userPath(args.get(0));
         if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir.toAbsolutePath());
         Path t = Trust.add(dir);
         out.println("Trusted: " + t);
@@ -180,12 +181,16 @@ public final class Main {
                     + " [--plugin-version <v>] [--arg <maven argument>]... [--no-args] [--env NAME=value]... [--no-env]"
                     + " [--compile|--no-compile] [--reset]");
         }
-        Path dir = (args.isEmpty() ? Path.of("") : Path.of(args.get(0))).toAbsolutePath().normalize();
+        Path dir = (args.isEmpty() ? Path.of("") : Dirs.userPath(args.get(0))).toAbsolutePath().normalize();
         if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir);
-        if (settings != null && !Files.isRegularFile(Path.of(settings))) return usageError("no such file: " + Path.of(settings).toAbsolutePath());
-        if (global != null && !Files.isRegularFile(Path.of(global))) return usageError("no such file: " + Path.of(global).toAbsolutePath());
+        settings = absolute(settings);
+        global = absolute(global);
+        repo = absolute(repo);
+        home = absolute(home);
+        if (settings != null && !Files.isRegularFile(Path.of(settings))) return usageError("no such file: " + settings);
+        if (global != null && !Files.isRegularFile(Path.of(global))) return usageError("no such file: " + global);
         if (home != null && !Files.isRegularFile(Path.of(home, "bin", Dirs.isWindows() ? "mvn.cmd" : "mvn"))) {
-            return usageError("not a Maven installation (no bin/" + (Dirs.isWindows() ? "mvn.cmd" : "mvn") + "): " + Path.of(home).toAbsolutePath());
+            return usageError("not a Maven installation (no bin/" + (Dirs.isWindows() ? "mvn.cmd" : "mvn") + "): " + home);
         }
         if (Dirs.isWindows()) {
             // Maven runs through cmd.exe, which would expand %NAME% inside arguments.
@@ -199,7 +204,7 @@ public final class Main {
         boolean change = settings != null || global != null || repo != null || home != null || plugin != null || !extra.isEmpty()
                 || clearArgs || compile != null || !env.isEmpty() || clearEnv;
         if (change) {
-            MavenConfig.update(dir, new MavenConfig.Entry(absolute(settings), absolute(global), absolute(repo), absolute(home),
+            MavenConfig.update(dir, new MavenConfig.Entry(settings, global, repo, home,
                     plugin, clearArgs ? List.of() : extra.isEmpty() ? null : extra, compile,
                     clearEnv ? Map.of() : env.isEmpty() ? null : env));
             if (!env.isEmpty()) out.println("Note: --env values are stored in plain text in " + MavenConfig.file() + ".");
@@ -234,8 +239,9 @@ public final class Main {
         return out;
     }
 
+    /** A path option as stored in maven.json: absolute, with ~ expanded. */
     private static String absolute(String p) {
-        return p == null ? null : Path.of(p).toAbsolutePath().normalize().toString();
+        return p == null ? null : Dirs.userPath(p).toAbsolutePath().normalize().toString();
     }
 
     private static String readVersion() {
@@ -256,7 +262,7 @@ public final class Main {
         String p = option(args, "--project");
         if (p == null) p = option(args, "-p");
         if (p == null) p = System.getenv("JNAV_PROJECT_DIR");
-        return Path.of(p == null || p.isBlank() ? "" : p).toAbsolutePath().normalize();
+        return Dirs.userPath(p == null || p.isBlank() ? "" : p).toAbsolutePath().normalize();
     }
 
     private static String option(List<String> args, String name) {

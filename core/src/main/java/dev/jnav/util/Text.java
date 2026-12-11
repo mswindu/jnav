@@ -1,5 +1,9 @@
 package dev.jnav.util;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -96,6 +100,54 @@ public final class Text {
     public static String lastSegment(String s) {
         int i = Math.max(s.lastIndexOf('.'), s.lastIndexOf('$'));
         return s.substring(i + 1);
+    }
+
+    /**
+     * Text of compiler output as a shell saved or piped it: UTF-8 or UTF-16 (Windows PowerShell 5.1 writes UTF-16
+     * with {@code >}), with or without a BOM, else the system encoding (a localized javac). Never fails.
+     */
+    public static String decode(byte[] b) {
+        String nativeEncoding = System.getProperty("native.encoding");
+        Charset system;
+        try {
+            system = nativeEncoding == null ? Charset.defaultCharset() : Charset.forName(nativeEncoding);
+        } catch (IllegalArgumentException e) {
+            system = Charset.defaultCharset();
+        }
+        return decode(b, system);
+    }
+
+    static String decode(byte[] b, Charset fallback) {
+        int n = b.length;
+        if (n >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+            return new String(b, 3, n - 3, StandardCharsets.UTF_8);
+        }
+        if (n >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE) return new String(b, 2, n - 2, StandardCharsets.UTF_16LE);
+        if (n >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF) return new String(b, 2, n - 2, StandardCharsets.UTF_16BE);
+        Charset utf16 = utf16WithoutBom(b);
+        if (utf16 != null) return new String(b, utf16);
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(b)).toString();
+        } catch (CharacterCodingException e) {
+            return new String(b, fallback); // replaces what it cannot read
+        }
+    }
+
+    /** UTF-16 without a BOM: in mostly-ASCII text every other byte is NUL (that is valid UTF-8, so it needs a check). */
+    private static Charset utf16WithoutBom(byte[] b) {
+        int n = Math.min(b.length, 512) & ~1;
+        if (n < 4) return null;
+        int evenNul = 0;
+        int oddNul = 0;
+        for (int i = 0; i < n; i += 2) {
+            if (b[i] == 0) evenNul++;
+            if (b[i + 1] == 0) oddNul++;
+        }
+        int pairs = n / 2;
+        // UTF-8 and single-byte text never contain NUL; a few on the other side are characters like U+0400
+        if (oddNul >= pairs * 0.8 && evenNul <= pairs * 0.05) return StandardCharsets.UTF_16LE;
+        if (evenNul >= pairs * 0.8 && oddNul <= pairs * 0.05) return StandardCharsets.UTF_16BE;
+        return null;
     }
 
     public static String[] lines(String text) {

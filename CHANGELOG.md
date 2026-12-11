@@ -23,6 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Paths that start with `~` (`~/work/app`, on Windows also `~\work\app`) mean the home directory in every command,
+  `--project`, the path options of `jnav maven`, `project_dir` of MCP calls and `jnav mcp-config --project`. cmd and
+  Windows PowerShell pass `~` to programs unchanged, so on Windows jnav used a directory named `~` in the current one
+  (`jnav trust ~/work/app` failed with "not a directory"). A directory really named `~` is now written `./~`.
+  `jnav mcp-config --project` warns when the directory does not exist.
+- `jnav explain-error <file>` failed with `MalformedInputException` on a file in UTF-16 (what `>` writes in Windows
+  PowerShell 5.1) or in the system encoding (a localized `javac`). It now reads UTF-8, UTF-16 (with a BOM, or mostly
+  ASCII text without one) and other text in the system encoding.
+- `jnav explain-error` and `java_explain_error` with compiler output passed through `2>&1` in Windows PowerShell 5.1:
+  the error record PowerShell inserts after the first stderr line hid the `location:` line, and the answer said "The
+  error does not name the class". The record is now removed and the error line restored, also when PowerShell wrapped
+  it at the window width.
 - One MCP server used with several `project_dir` values (e.g. a folder of repositories, then one repository or
   module): answers named the builds of other projects in `From:`, "Package ... is in:" and the `project_dir` hint for
   another version, and a jar test-only in one project lost its `[test classpath only ...]` note once another project
