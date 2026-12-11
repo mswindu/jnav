@@ -221,11 +221,15 @@ function printMcpConfig(args) {
       '\n\nCodex (~/.codex/config.toml):\n' +
       toml.join('\n') +
       '\n\nClaude Code:\n' +
-      `claude mcp add --scope user jnav -- ${JSON.stringify(process.execPath)} ${JSON.stringify(__filename)} mcp\n` +
+      `claude mcp add --scope user jnav${project ? ` -e ${JSON.stringify(`JNAV_PROJECT_DIR=${project}`)}` : ''} -- ` +
+      `${JSON.stringify(process.execPath)} ${JSON.stringify(__filename)} mcp\n` +
       (project
         ? ''
-        : '\nThe server searches the directory the agent starts it in. If your agent starts it elsewhere,\n' +
-          'run `jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
+        : "\nThe server searches the agent's project folder (MCP roots) or the directory the agent starts it in.\n" +
+          'If your agent does not report its folder and starts servers elsewhere, run\n' +
+          '`jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
+      '\n`jnav init` does all this for Claude Code, Codex, Gemini CLI, Qwen Code, GigaCode\n' +
+      'and Cursor (only the server entry).\n' +
       "\nAgent instructions: add this to AGENTS.md, CLAUDE.md or your agent's instruction file,\n" +
       'so the model calls jnav instead of guessing library APIs:\n\n' +
       AGENT_INSTRUCTIONS +
@@ -236,6 +240,10 @@ function printMcpConfig(args) {
 function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'mcp-config') return printMcpConfig(args.slice(1));
+  if (args[0] === 'init') {
+    const ctx = { launcher: __filename, instructions: AGENT_INSTRUCTIONS, userPath };
+    return require('./init.js').init(args.slice(1), ctx).catch((e) => fail(`init failed: ${e.message}`));
+  }
   if (!fs.existsSync(JAR)) fail(`core jar not found at ${JAR}; reinstall the package`);
 
   const java = findJava();

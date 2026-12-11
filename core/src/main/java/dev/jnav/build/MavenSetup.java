@@ -4,6 +4,7 @@ import dev.jnav.config.MavenConfig;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
+import dev.jnav.util.PathText;
 import dev.jnav.util.Proc;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -254,12 +255,18 @@ public final class MavenSetup {
     private static final Set<String> SET_BY_MVN = Set.of(
             "MAVEN_PROJECTBASEDIR", "MAVEN_HOME", "MAVEN_CMD_LINE_ARGS", "MAVEN_MAIN_CLASS", "CLASSWORLDS_JAR", "CLASSWORLDS_LAUNCHER");
 
-    /** {@code -Denv.X=...} given to Maven anywhere: Maven then resolves {@code ${env.X}} from it. */
-    private Set<String> envProperties() {
-        Set<String> out = new HashSet<>();
+    /** Every argument Maven gets: {@code .mvn/maven.config} and {@code MAVEN_ARGS} (Maven reads them itself), then jnav's. */
+    List<String> allArgs() {
         List<String> all = new ArrayList<>(readTokens(mavenConfigFile));
         all.addAll(envTokens);
         all.addAll(args());
+        return all;
+    }
+
+    /** {@code -Denv.X=...} given to Maven anywhere: Maven then resolves {@code ${env.X}} from it. */
+    private Set<String> envProperties() {
+        Set<String> out = new HashSet<>();
+        List<String> all = allArgs();
         for (int i = 0; i < all.size(); i++) {
             String t = all.get(i);
             if (t.equals("-D") && i + 1 < all.size()) t = "-D" + all.get(i + 1);
@@ -448,32 +455,40 @@ public final class MavenSetup {
 
     // ---- cache key, report -----------------------------------------------------------------------------
 
-    /** Everything about the setup that can change the dependency list: part of the cache key. */
+    /**
+     * Hash of everything that changes how Maven resolves this build. Paths inside the build are written relative to
+     * it, so a copy of the build elsewhere (a git worktree) gets the same fingerprint and shares the cached list;
+     * paths outside stay absolute.
+     */
     public String fingerprint() {
         Hashing h = new Hashing();
         Value s = settings();
-        h.add("settings=" + s.value());
+        h.add(portable("settings=" + s.value()));
         h.add(content(s.path()));
         Value g = globalSettings();
         if (g != null) {
-            h.add("global=" + g.value());
+            h.add(portable("global=" + g.value()));
             h.add(content(g.path()));
         }
-        h.add("repo=" + localRepo().value());
-        h.add("args=" + String.join("\u0000", args()));
-        h.add("mvn=" + mvnDir);
+        h.add(portable("repo=" + localRepo().value()));
+        h.add(portable("args=" + String.join("\u0000", args())));
+        h.add(portable("mvn=" + mvnDir));
         h.add(content(mavenConfigFile));
         h.add(content(mvnDir == null ? null : mvnDir.resolve("extensions.xml")));
-        h.add("MAVEN_ARGS=" + String.join("\u0000", envTokens));
-        for (Path rc : MavenRc.files(rcSkipped())) h.add("rc=" + rc).add(content(rc));
+        h.add(portable("MAVEN_ARGS=" + String.join("\u0000", envTokens)));
+        for (Path rc : MavenRc.files(rcSkipped())) h.add(portable("rc=" + rc)).add(content(rc));
         // A variable the settings use may come from the system environment: setting it must re-resolve.
-        referencedEnv().values().forEach(names -> names.forEach(n -> h.add("${env." + n + "}=" + env(n))));
-        extraEnv().forEach((k, v) -> h.add("env=" + k + "=" + v.value()));
+        referencedEnv().values().forEach(names -> names.forEach(n -> h.add(portable("${env." + n + "}=" + env(n)))));
+        extraEnv().forEach((k, v) -> h.add(portable("env=" + k + "=" + v.value())));
         h.add("plugin=" + pluginVersion());
         h.add("compile=" + compileAllowed());
         // A different Maven can resolve differently (e.g. Maven 3.9+ resolves modules without building them).
-        h.add("home=" + config.entry().home() + "|" + customHome());
+        h.add(portable("home=" + config.entry().home() + "|" + customHome()));
         return h.hex();
+    }
+
+    private String portable(String s) {
+        return PathText.replaceRoot(s, root, "<root>");
     }
 
     /** Lines for {@code jnav status} and {@code jnav trust}: what Maven runs with and why. */

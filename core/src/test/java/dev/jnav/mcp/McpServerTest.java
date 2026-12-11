@@ -101,7 +101,7 @@ class McpServerTest {
     /** A build Gradle would resolve (trusted, no list in the cache): with {@link WorkspacesAccess} it waits for a latch. */
     private Path resolvingBuild() throws IOException {
         Path a = Files.createDirectories(dir.resolve("resolving"));
-        Files.writeString(a.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(a, "");
         Trust.add(a);
         return a;
     }

@@ -4,6 +4,7 @@ import dev.jnav.TestBuilds;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ClasspathCacheTest {
     @TempDir
@@ -22,7 +24,7 @@ class ClasspathCacheTest {
 
     /** A Gradle build root with one (empty) jar file on its list; the cache only checks that the jar exists. */
     private BuildRoot root() throws IOException {
-        Files.writeString(dir.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(dir, "");
         return new BuildRoot(dir, BuildRoot.Kind.GRADLE);
     }
 
@@ -38,7 +40,7 @@ class ClasspathCacheTest {
         String key = BuildInputs.key(root);
         ResolvedBuild stored = result(key, System.currentTimeMillis(), List.of());
         ClasspathCache.store(root, stored);
-        assertEquals(stored, ClasspathCache.load(key));
+        assertSameList(stored, ClasspathCache.load(key, root));
     }
 
     @Test
@@ -46,10 +48,10 @@ class ClasspathCacheTest {
         BuildRoot root = root();
         ResolvedBuild stored = result(BuildInputs.key(root), System.currentTimeMillis(), List.of());
         ClasspathCache.store(root, stored);
-        Files.writeString(dir.resolve("settings.gradle"), "rootProject.name = 'changed'\n");
+        TestBuilds.settingsGradle(dir, "rootProject.name = 'changed'\n");
 
-        assertNull(ClasspathCache.load(BuildInputs.key(root)));
-        assertEquals(stored, ClasspathCache.loadLast(root));
+        assertNull(ClasspathCache.load(BuildInputs.key(root), root));
+        assertSameList(stored, ClasspathCache.loadLast(root));
     }
 
     @Test
@@ -58,7 +60,7 @@ class ClasspathCacheTest {
         Path entry = Files.createDirectories(ClasspathCache.dir()).resolve(key + ".json");
         Files.writeString(entry, "{\"artifacts\": [ not json");
         try {
-            assertNull(ClasspathCache.load(key));
+            assertNull(ClasspathCache.load(key, new BuildRoot(dir, BuildRoot.Kind.GRADLE)));
         } finally {
             Files.delete(entry);
         }
@@ -71,7 +73,7 @@ class ClasspathCacheTest {
         long old = System.currentTimeMillis() - ClasspathCache.PARTIAL_TTL_MS - 60_000;
         ClasspathCache.store(root, result(key, old, List.of("project :, configuration compileClasspath: repository down")));
 
-        assertNull(ClasspathCache.load(key));
+        assertNull(ClasspathCache.load(key, root));
         assertNotNull(ClasspathCache.loadLast(root));
     }
 
@@ -81,7 +83,7 @@ class ClasspathCacheTest {
         String key = BuildInputs.key(root);
         long old = System.currentTimeMillis() - ClasspathCache.PARTIAL_TTL_MS - 60_000;
         ClasspathCache.store(root, result(key, old, List.of()));
-        assertNotNull(ClasspathCache.load(key));
+        assertNotNull(ClasspathCache.load(key, root));
     }
 
     @Test
@@ -112,4 +114,216 @@ class ClasspathCacheTest {
         assertEquals(List.of(), errors);
         assertEquals(1, maxInside.get());
     }
+
+    private static void assertSameList(ResolvedBuild expected, ResolvedBuild actual) {
+        assertNotNull(actual);
+        assertEquals(expected.key(), actual.key());
+        assertEquals(expected.root(), actual.root());
+        assertEquals(expected.artifacts(), actual.artifacts());
+        assertEquals(expected.failures(), actual.failures());
+        assertEquals(expected.notes(), actual.notes());
+    }
+
+    // ---- one list for every copy of a build -------------------------------------------------------------
+
+    private static String uniqueKey() {
+        return "shared-" + UUID.randomUUID();
+    }
+
+    private static BuildRoot gradle(Path d) throws IOException {
+        Files.createDirectories(d);
+        return new BuildRoot(d, BuildRoot.Kind.GRADLE);
+    }
+
+    private static Path file(Path f) throws IOException {
+        Files.createDirectories(f.getParent());
+        return Files.write(f, new byte[0]);
+    }
+
+    private static ResolvedBuild list(BuildRoot root, String key, Artifact... artifacts) {
+        return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), List.of(artifacts), List.of(),
+                null, List.of(), 17, null);
+    }
+
+    private static Artifact dep(Path jar, Path sources) {
+        return new Artifact("org.x:x:1", jar.toString(), sources == null ? null : sources.toString(), Artifact.MAIN_COMPILE,
+                "compileClasspath");
+    }
+
+    @Test
+    void aListOfAnotherCopyIsServedForThisCopy() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        Path jar = file(dir.resolve("m2/x-1.jar"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(jar, null)));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(b.dir().toString(), got.root());
+        assertEquals(List.of(dep(jar, null)), got.artifacts());
+    }
+
+    @Test
+    void jarsInsideTheOtherCopyAreTakenFromThisCopy() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String rel = ".m2/repo/x-1.jar";
+        String relSources = ".m2/repo/x-1-sources.jar";
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(file(a.dir().resolve(rel)), file(a.dir().resolve(relSources)))));
+        file(b.dir().resolve(rel));
+        file(b.dir().resolve(relSources));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(List.of(dep(b.dir().resolve(rel), b.dir().resolve(relSources))), got.artifacts());
+    }
+
+    @Test
+    void aJarThisCopyDoesNotHaveMakesItResolveItself() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(file(a.dir().resolve("libs/x-1.jar")), null)));
+        assertNull(ClasspathCache.load(key, b));
+    }
+
+    @Test
+    void theCopyThatResolvedMayBeGone() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(file(a.dir().resolve("libs/x-1.jar")), null)));
+        file(b.dir().resolve("libs/x-1.jar"));
+        Files.delete(a.dir().resolve("libs/x-1.jar"));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(List.of(dep(b.dir().resolve("libs/x-1.jar"), null)), got.artifacts());
+    }
+
+    @Test
+    void sourcesThisCopyDoesNotHaveAreDropped() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        Path jar = file(dir.resolve("m2/x-1.jar"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(jar, file(a.dir().resolve("src-jars/x-1-sources.jar")))));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(List.of(dep(jar, null)), got.artifacts());
+    }
+
+    @Test
+    void pathsReportedThroughTheRealPathOfTheOtherCopyAreMoved() throws IOException {
+        Path real = Files.createDirectories(dir.resolve("real/app"));
+        Path link = dir.resolve("link");
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "cannot create links here: " + e);
+        }
+        BuildRoot a = new BuildRoot(link, BuildRoot.Kind.GRADLE);
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        // Gradle reports real paths, the root is the path as given
+        ClasspathCache.store(a, list(a, key, dep(file(real.toRealPath().resolve("libs/x-1.jar")), null)));
+        file(b.dir().resolve("libs/x-1.jar"));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(List.of(dep(b.dir().resolve("libs/x-1.jar"), null)), got.artifacts());
+    }
+
+    @Test
+    void aPathThatOnlyStartsWithTheSameTextIsNotMoved() throws IOException {
+        BuildRoot a = gradle(dir.resolve("app"));
+        BuildRoot other = gradle(dir.resolve("other"));
+        Path jar = file(dir.resolve("app2/x-1.jar"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(jar, null)));
+
+        ResolvedBuild got = ClasspathCache.load(key, other);
+        assertNotNull(got);
+        assertEquals(List.of(dep(jar, null)), got.artifacts());
+    }
+
+    @Test
+    void messagesNameThisCopy() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/my app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        String aDir = a.dir().toString();
+        ClasspathCache.store(a, new ResolvedBuild(aDir, key, System.currentTimeMillis(), List.of(),
+                List.of("module " + aDir + File.separator + "sub failed"), "cannot read " + aDir + File.separator + "pom.xml",
+                List.of("settings: " + aDir + File.separator + "s.xml", "other: " + aDir + "2" + File.separator + "x"),
+                null, "run: jnav maven \"" + aDir + "\" --compile"));
+
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        String bDir = b.dir().toString();
+        assertEquals(List.of("module " + bDir + File.separator + "sub failed"), got.failures());
+        assertEquals(List.of("settings: " + bDir + File.separator + "s.xml", "other: " + aDir + "2" + File.separator + "x"),
+                got.notes());
+        assertEquals("run: jnav maven \"" + bDir + "\" --compile", got.hint());
+        assertEquals("cannot read " + bDir + File.separator + "pom.xml", got.error());
+    }
+
+    @Test
+    void anEntryWithoutARootIsServedAsItIs() throws IOException {
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        Path jar = file(dir.resolve("m2/x-1.jar"));
+        String key = uniqueKey();
+        Path entry = Files.createDirectories(ClasspathCache.dir()).resolve(key + ".json");
+        Files.writeString(entry, "{\"key\": \"" + key + "\", \"timestamp\": " + System.currentTimeMillis()
+                + ", \"artifacts\": [{\"coords\": \"org.x:x:1\", \"jar\": " + new com.google.gson.Gson().toJson(jar.toString())
+                + ", \"rank\": 0, \"scope\": \"compileClasspath\"}], \"failures\": [], \"notes\": []}");
+        ResolvedBuild got = ClasspathCache.load(key, b);
+        assertNotNull(got);
+        assertEquals(jar.toString(), got.artifacts().get(0).jar());
+    }
+
+    @Test
+    void eachCopyGetsItsOwnPathsWhenTheyTakeTurnsResolving() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String rel = "libs/x-1.jar";
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(file(a.dir().resolve(rel)), null)));
+        ClasspathCache.store(b, list(b, key, dep(file(b.dir().resolve(rel)), null)));
+
+        ResolvedBuild got = ClasspathCache.load(key, a);
+        assertNotNull(got);
+        assertEquals(List.of(dep(a.dir().resolve(rel), null)), got.artifacts());
+    }
+
+    @Test
+    void aListThatDependsOnFilesOutsideTheBuildIsNotShared() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        Path jar = file(dir.resolve("m2/x-1.jar"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, new ResolvedBuild(a.dir().toString(), key, System.currentTimeMillis(), List.of(dep(jar, null)),
+                List.of(), null, List.of(), null, null, null, true));
+        assertNull(ClasspathCache.load(key, b));
+        assertNotNull(ClasspathCache.load(key, a));
+
+        // the other copy resolves for itself and must not take the place of the first one's list
+        ClasspathCache.store(b, new ResolvedBuild(b.dir().toString(), key, System.currentTimeMillis(), List.of(dep(jar, null)),
+                List.of(), null, List.of(), null, null, null, true));
+        assertEquals(a.dir().toString(), ClasspathCache.load(key, a).root());
+        assertEquals(b.dir().toString(), ClasspathCache.load(key, b).root());
+    }
+
+    @Test
+    void aBrokenEntryIsAMissNotAnError() throws IOException {
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        Path entry = Files.createDirectories(ClasspathCache.dir()).resolve(key + ".json");
+        Files.writeString(entry, "{\"root\": \"/elsewhere\", \"key\": \"" + key + "\", \"artifacts\": [null], \"failures\": []}");
+        assertNull(ClasspathCache.load(key, b));
+    }
 }
+

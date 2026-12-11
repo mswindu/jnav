@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Reading the files the init script writes (one {@code .tsv} per Gradle project). */
 class GradleResolverTest {
@@ -96,4 +98,39 @@ class GradleResolverTest {
         assertEquals(Artifact.OTHER_RUNTIME, GradleResolver.configurationRank("jmhRuntimeClasspath"));
         assertEquals(Artifact.OTHER, GradleResolver.configurationRank("annotationProcessor"));
     }
+
+    @Test
+    void aProjectOutsideTheBuildMakesTheListLocal() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        Path out = Files.createDirectories(dir.resolve("out-outside"));
+        Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", root.toString()));
+        Files.writeString(out.resolve("lib.tsv"), line("PROJECT", ":lib", dir.resolve("lib").toString()));
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertTrue(GradleResolver.leavesRoot(res, root));
+    }
+
+    @Test
+    void projectsInsideTheBuildKeepTheListShared() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        Path out = Files.createDirectories(dir.resolve("out-inside"));
+        Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", root.toString()));
+        Files.writeString(out.resolve("sub.tsv"), line("PROJECT", ":sub", root.resolve("sub").toString()));
+        Files.writeString(out.resolve("x.tsv"), line("PROJECT", ":x", root.resolve("x").toString()));
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertFalse(GradleResolver.leavesRoot(res, root));
+    }
+
+    @Test
+    void aDirectoryThatOnlyStartsWithTheRootsNameIsOutside() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        Path out = Files.createDirectories(dir.resolve("out-prefix"));
+        Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", root.toString()));
+        Files.writeString(out.resolve("app2.tsv"), line("PROJECT", ":app2", dir.resolve("app2").toString()));
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertTrue(GradleResolver.leavesRoot(res, root));
+    }
 }
+

@@ -5,41 +5,67 @@ import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Cache key of a build's dependency list: hash of every file that can change the list.
- * Gradle: build scripts, properties, version catalogs, lock files, wrapper, buildSrc/build-logic.
+ * Gradle: build scripts, properties (also {@code local.properties}), version catalogs, lock files, wrapper, buildSrc/build-logic.
  * Maven: all pom.xml, .mvn/, and the Maven setup (settings files, local repository, arguments; see {@link MavenSetup}).
  */
 public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
     static final String RESOLVER_VERSION = "r3";
+    /** Builds whose key was tied to their path, logged once per process: the key is computed on every check. */
+    private static final Set<Path> TIED_LOGGED = ConcurrentHashMap.newKeySet();
     private static final Set<String> SKIP = Set.of(".git", ".gradle", ".idea", "node_modules", "build", "target", "out");
 
     private BuildInputs() {}
 
     public static String key(BuildRoot root) {
-        List<Path> files = collect(root);
-        Hashing h = new Hashing().add(RESOLVER_VERSION).add(root.kind().name())
-                .add(root.dir().toAbsolutePath().normalize().toString());
+        return key(root, gradleUserHome());
+    }
+
+    /**
+     * The key depends on the contents of the build files, not on where the build lies: a git worktree or a clone with
+     * the same build files shares the cached list ({@link ClasspathCache} moves paths inside the build to the copy).
+     * Files outside the build that the build files refer to are not hashed: their paths go into the key instead, so
+     * copies that see different files there get different keys (see {@link OutsidePaths}).
+     */
+    static String key(BuildRoot root, Path gradleUserHome) {
+        Path dir = root.dir().toAbsolutePath().normalize();
+        Set<String> outside = new TreeSet<>();
+        List<Path> files = collect(root, outside);
+        Hashing h = new Hashing().add(RESOLVER_VERSION).add(root.kind().name());
         // JAVA_HOME is deliberately not part of the key: an agent started from a GUI often has a different
         // environment than the terminal where the cache was warmed up.
         for (Path f : files) {
             h.add(root.dir().relativize(f).toString().replace('\\', '/'));
             try {
-                h.add(Files.readAllBytes(f));
+                byte[] bytes = Files.readAllBytes(f);
+                h.add(bytes);
+                OutsidePaths.scan(dir, f.toAbsolutePath().normalize(), new String(bytes, StandardCharsets.UTF_8), outside);
             } catch (IOException e) {
                 h.add("<unreadable>");
             }
         }
+        if (outside.remove(OutsidePaths.UNKNOWN)) {
+            if (TIED_LOGGED.add(dir)) {
+                Log.info("cache key of " + dir + " is tied to its path: its build files refer to files outside it");
+            }
+            h.add("root=" + dir);
+        }
+        for (String target : outside) h.add("outside=" + target);
         if (root.kind() == BuildRoot.Kind.MAVEN) {
             try {
                 h.add(MavenSetup.detect(root.dir()).fingerprint());
@@ -49,10 +75,11 @@ public final class BuildInputs {
                 h.add("setup-error");
                 String env = System.getenv("MAVEN_ARGS");
                 h.add(env == null ? "" : env);
+                h.add("root=" + dir);
             }
             return h.hex();
         }
-        Path userFile = Dirs.home().resolve(".gradle").resolve("gradle.properties");
+        Path userFile = gradleUserHome.resolve("gradle.properties");
         try {
             h.add(Files.isRegularFile(userFile) ? Files.readAllBytes(userFile) : new byte[0]);
         } catch (IOException e) {
@@ -61,7 +88,21 @@ public final class BuildInputs {
         return h.hex();
     }
 
-    static List<Path> collect(BuildRoot root) {
+    /** Like Gradle: {@code GRADLE_USER_HOME}, else {@code ~/.gradle}. */
+    private static Path gradleUserHome() {
+        String env = System.getenv("GRADLE_USER_HOME");
+        if (env != null && !env.isBlank()) {
+            try {
+                return Path.of(env);
+            } catch (InvalidPathException ignored) {
+                // fall through to the default
+            }
+        }
+        return Dirs.home().resolve(".gradle");
+    }
+
+    /** Build files of the root, sorted; a link found on the way adds {@link OutsidePaths#UNKNOWN} to {@code outside}. */
+    private static List<Path> collect(BuildRoot root, Set<String> outside) {
         List<Path> out = new ArrayList<>();
         boolean gradle = root.kind() == BuildRoot.Kind.GRADLE;
         try {
@@ -72,6 +113,8 @@ public final class BuildInputs {
                     String name = dir.getFileName().toString();
                     if (SKIP.contains(name)) return FileVisitResult.SKIP_SUBTREE;
                     if (name.equals("src") && !inBuildLogic(root.dir().relativize(dir))) return FileVisitResult.SKIP_SUBTREE;
+                    // another git worktree kept inside this one (.claude/worktrees/x): a copy, not part of this build
+                    if (isWorktree(dir)) return FileVisitResult.SKIP_SUBTREE;
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -82,10 +125,15 @@ public final class BuildInputs {
                     boolean take = gradle
                             ? name.endsWith(".gradle") || name.endsWith(".gradle.kts") || name.equals("gradle.properties")
                               || name.endsWith(".versions.toml") || name.equals("gradle-wrapper.properties")
-                              || name.endsWith(".lockfile")
+                              || name.endsWith(".lockfile") || name.equals("local.properties")
                               || inBuildLogic(rel)
                             : name.equals("pom.xml") || rel.toString().replace('\\', '/').startsWith(".mvn/");
                     if (take) out.add(file);
+                    // A linked build file or directory (a module kept elsewhere) can lead outside, and the walk does not
+                    // follow links: the copies may see different files there.
+                    if (attrs.isSymbolicLink() && (take || Files.isDirectory(file)) && leadsOutside(root.dir(), file)) {
+                        outside.add(OutsidePaths.UNKNOWN);
+                    }
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -99,6 +147,26 @@ public final class BuildInputs {
         }
         out.sort(null);
         return out;
+    }
+
+    /** A linked worktree has a {@code .git} file pointing into {@code .git/worktrees/} of its repository. */
+    private static boolean isWorktree(Path dir) {
+        Path git = dir.resolve(".git");
+        if (!Files.isRegularFile(git)) return false;
+        try {
+            String s = Files.readString(git, StandardCharsets.UTF_8).replace('\\', '/');
+            return s.startsWith("gitdir:") && s.contains("/worktrees/");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static boolean leadsOutside(Path root, Path link) {
+        try {
+            return !link.toRealPath().startsWith(root.toRealPath());
+        } catch (IOException e) {
+            return true; // a dangling link: nothing to read now, but a copy may have it
+        }
     }
 
     private static boolean inBuildLogic(Path rel) {

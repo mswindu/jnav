@@ -56,7 +56,9 @@ public final class Main {
         try {
             switch (cmd) {
                 case "mcp" -> {
-                    McpServer.runStdio(projectDir(args));
+                    boolean pinned = args.contains("--project") || args.contains("-p")
+                            || System.getenv("JNAV_PROJECT_DIR") != null && !System.getenv("JNAV_PROJECT_DIR").isBlank();
+                    McpServer.runStdio(projectDir(args), pinned);
                     System.exit(0);
                 }
                 case "lookup" -> {
@@ -318,6 +320,8 @@ public final class Main {
                                                             --arg <arg>, --env NAME=value, --plugin-version <v>,
                                                             --compile, --reset
                   jnav cache clean                          delete cached dependency lists and decompiled code
+                  jnav init [--yes] [--dry-run] [--remove] [--agent <name>] [--project <dir>]
+                                                            set up the coding agents found on this machine
                   jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
                   jnav java                                 show which JDK runs jnav
                   jnav version
@@ -331,7 +335,8 @@ public final class Main {
                                                             (neither by mvn); the path is stored as absolute
                   jnav maven . --reset                      back to automatic detection
 
-                Update: npm install -g @mswindu/jnav@latest, then restart the agent
+                Update: npm install -g @mswindu/jnav@latest, then jnav init (if you set up the agents with it)
+                        and restart the agent
                 """.formatted(VERSION));
     }
 }
