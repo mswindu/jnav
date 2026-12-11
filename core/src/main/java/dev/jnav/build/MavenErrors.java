@@ -6,6 +6,9 @@ import dev.jnav.util.Text;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -71,16 +74,60 @@ final class MavenErrors {
                       + "project needs a corporate repository (mirror) from its own settings.xml. " + used + ". " + fix
                     : "Maven could not reach a repository (network, VPN or proxy). " + used + ". " + fix;
         }
+        if (o.contains("in offline mode")) {
+            return "Maven runs offline (-o) and some artifacts have not been downloaded yet. Ask the user to remove -o from "
+                    + "the Maven arguments (jnav status shows where they come from) or to download them once: mvn "
+                    + "dependency:resolve in " + root;
+        }
         if (o.contains("non-resolvable parent pom") || o.contains("non-resolvable import pom")) {
             return "a parent or BOM POM could not be downloaded, so the build cannot be read. " + used + ". " + fix;
         }
-        if (o.contains("could not transfer artifact") || o.contains("could not find artifact")
+        if (o.contains("could not transfer artifact") || o.contains("could not find artifact") || cachedFailure(output)
                 || o.contains("was not found in") || o.contains("failed to read artifact descriptor")) {
             return "some artifacts are not available from the repositories Maven used"
                     + (central ? " (Maven Central). If they come from a corporate repository, its settings.xml is missing" : "")
                     + ". " + used + ". " + fix;
         }
         return null;
+    }
+
+    /**
+     * Maven remembers a failed download in the local repository and does not try again until the repository's update
+     * interval (a day by default) has passed: "... was cached in the local repository, resolution will not be
+     * reattempted until ...". A plain retry then fails the same way even when the repository is back.
+     */
+    static boolean cachedFailure(String output) {
+        // Maven 3.0-3.8: "... was cached in the local repository, resolution will not be reattempted ...";
+        // 3.9 and 4: "... This failure was cached in the local repository and resolution is not reattempted ..."
+        return output != null && output.toLowerCase(Locale.ROOT).contains("was cached in the local repository");
+    }
+
+    /**
+     * Arguments that make a retry with {@code -U} pointless: updates already forced, no network ({@code -o}), or
+     * {@code -nsu}, which wins over {@code -U}.
+     */
+    static boolean updatesForcedOrImpossible(List<String> args) {
+        for (String a : args) {
+            if (a.equals("-U") || a.equals("--update-snapshots") || a.equals("-o") || a.equals("--offline")
+                    || a.equals("-nsu") || a.equals("--no-snapshot-updates")) return true;
+        }
+        return false;
+    }
+
+    private static final Pattern COORDS = Pattern.compile("([\\w.\\-]+):([\\w.\\-]+):[\\w\\-]+(?::[\\w.\\-]+){1,2}");
+    /** Not the failure's subject: the project the error is reported for, the plugin goal that ran. */
+    private static final Pattern FOR_PROJECT = Pattern.compile("(?:for|on) project \\S+|goal \\S+");
+
+    /** artifactIds that the lines about remembered failures name (not the project the error is reported for). */
+    static Set<String> cachedFailureArtifacts(String output) {
+        Set<String> out = new TreeSet<>();
+        if (output == null) return out;
+        for (String line : output.split("\\R")) {
+            if (!cachedFailure(line)) continue;
+            Matcher m = COORDS.matcher(FOR_PROJECT.matcher(line).replaceAll(""));
+            while (m.find()) out.add(m.group(1) + ":" + m.group(2));
+        }
+        return out;
     }
 
     /** A repository could not be reached at all (as opposed to an artifact missing there). */

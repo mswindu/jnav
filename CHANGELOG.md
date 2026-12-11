@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Maven: when Maven answers from its record of an earlier failed download ("was cached in the local repository ...
+  not reattempted until ..."), jnav runs it once more with `-U`, so a repository or VPN that is back is used at once
+  instead of the next day. Not when the arguments (also `.mvn/maven.config`, `MAVEN_ARGS`) have `-U`, `-o` or `-nsu`,
+  not for uninstalled sibling modules, and at most once a day for the same failures. Offline mode (`-o`) with missing
+  artifacts gets its own hint.
+
 ## [0.2.2] - 2026-12-11
 
 ### Changed
