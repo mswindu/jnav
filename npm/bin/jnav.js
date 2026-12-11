@@ -188,9 +188,24 @@ const AGENT_INSTRUCTIONS = [
   '- For configuration files inside jars (META-INF/..., *.properties) use java_source.',
 ].join('\n');
 
+// Same rule as the core (dev.jnav.util.Dirs.userPath): PowerShell and cmd pass ~ to programs as is.
+function userPath(p) {
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))) {
+    return path.join(os.homedir(), p.slice(2).replace(/^[/\\]+/, ''));
+  }
+  return p;
+}
+
 function printMcpConfig(args) {
   const i = args.indexOf('--project');
-  const project = i >= 0 && args[i + 1] ? path.resolve(args[i + 1]) : null;
+  const project = i >= 0 && args[i + 1] ? path.resolve(userPath(args[i + 1])) : null;
+  // every call of the server would fail with "project_dir does not exist"; a warning, never a reason to print nothing
+  if (project) {
+    let dir = false;
+    try { dir = fs.statSync(project).isDirectory(); } catch (_) { /* missing or unreadable */ }
+    if (!dir) process.stderr.write(`jnav: warning: not a directory: ${project}\n`);
+  }
   const server = { command: process.execPath, args: [__filename, 'mcp'] };
   if (project) server.env = { JNAV_PROJECT_DIR: project };
   const toml = [

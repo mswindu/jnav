@@ -10,6 +10,7 @@ import dev.jnav.config.Trust;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.source.DecompilerAccess;
+import dev.jnav.util.Dirs;
 import dev.jnav.workspace.Workspaces;
 import dev.jnav.workspace.WorkspacesAccess;
 import org.junit.jupiter.api.AfterEach;
@@ -39,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class McpServerTest {
     /** A complete build with one library jar, passed as project_dir. */
@@ -272,6 +274,19 @@ class McpServerTest {
         assertTrue(text(r).contains("From: org.lib:lib:1.0"), text(r));
         // hints are MCP calls, not CLI commands
         assertTrue(text(r).contains("java_lookup(\"org.lib.Greeter.hello\")"), text(r));
+    }
+
+    @Test
+    void projectDirMayStartWithTheHomeDirectory() throws IOException {
+        // user.home of the tests is under target/ (Surefire): a build there is reachable as ~/...
+        assumeTrue(Dirs.home().endsWith(Path.of("target", "test-home")), "user.home is not the test home: " + Dirs.home());
+        String name = "mcp-tilde"; // one directory for every run: its stored jar list is replaced
+        Path lib = TestBuilds.jarWithSources(Files.createDirectories(dir.resolve("repo")), "lib-1.0",
+                Map.of("org/lib/Greeter.java", TestBuilds.GREETER));
+        TestBuilds.build(Dirs.home().resolve(name), TestBuilds.mainDep("org.lib:lib:1.0", lib));
+        JsonObject r = call("java_lookup", "{\"query\": \"Greeter\", \"project_dir\": \"~/" + name + "\"}");
+        assertFalse(isError(r), text(r));
+        assertTrue(text(r).contains("From: org.lib:lib:1.0"), text(r));
     }
 
     @Test

@@ -22,6 +22,19 @@ public final class Dirs {
         return v == null || v.isBlank() ? null : v;
     }
 
+    /**
+     * A path the user typed, with a leading {@code ~} as the home directory: PowerShell and cmd pass {@code ~} to
+     * programs as is. {@code ~user} is not expanded; a backslash after {@code ~} counts only on Windows.
+     */
+    public static Path userPath(String p) {
+        if (p.equals("~")) return home();
+        if (p.startsWith("~/") || isWindows() && p.startsWith("~\\")) {
+            String rest = p.substring(2).replaceFirst("^[/\\\\]+", ""); // ~//x is not /x
+            return rest.isEmpty() ? home() : home().resolve(rest);
+        }
+        return Path.of(p);
+    }
+
     public static Path home() {
         return Path.of(System.getProperty("user.home"));
     }

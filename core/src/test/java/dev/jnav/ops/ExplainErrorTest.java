@@ -323,6 +323,173 @@ class ExplainErrorTest {
         assertEquals(1, ExplainError.parse(out).size());
     }
 
+    /**
+     * Windows PowerShell 5.1 turns the first stderr line of a native program into an ErrorRecord and prints its
+     * position block after it (captured from {@code node err.js 2>&1}); the block pushed {@code location:} away.
+     */
+    private static String powerShellBlock(String command, String position) {
+        return String.join("\n",
+                command + " : C:\\w\\App.java:10: error: cannot find symbol",
+                position,
+                "+ \"--- redirect (> 2>&1):\"; node err2.js > r2.log 2>&1; Get-Content r2. ...",
+                "+                           ~~~~~~~~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (C:\\w\\App.java:1...not find symbol:String) [], RemoteException",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                " ",
+                "        m.readValues(\"x\", Foo.class);",
+                "         ^",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper",
+                "1 error");
+    }
+
+    private static void assertReadValues(List<ExplainError.Problem> ps) {
+        assertEquals(1, ps.size(), ps.toString());
+        assertEquals("symbol:method", ps.get(0).kind());
+        assertEquals("com.f.ObjectMapper", ps.get(0).type());
+        assertEquals("readValues", ps.get(0).name());
+        assertEquals("App.java:10", ps.get(0).where());
+    }
+
+    @Test
+    void outputPassedThroughWindowsPowerShellIsRead() {
+        assertReadValues(ExplainError.parse("> Task :compileJava\n" + powerShellBlock("node", "At line:8 char:27")));
+        assertReadValues(ExplainError.parse(powerShellBlock("node", "At line:8 char:27").replace("\n", "\r\n")));
+        assertReadValues(ExplainError.parse(powerShellBlock("java.exe", "At C:\\b.ps1:3 char:1")));
+        // the position line is localized
+        for (String position : new String[] {"строка:1 знак:1", "In Zeile:8 Zeichen:27", "Ligne:1 : 1"}) {
+            assertReadValues(ExplainError.parse(powerShellBlock("gradlew.bat", position)));
+        }
+    }
+
+    @Test
+    void aPowerShellBlockThatRepeatsTheWholeErrorIsRead() {
+        // with a short path CategoryInfo is not shortened and itself reads like the error
+        String out = String.join("\n",
+                "javac.exe : App.java:10: error: cannot find symbol",
+                "At line:1 char:1",
+                "+ javac App.java 2>&1 | jnav explain-error",
+                "+ ~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (App.java:10: error: cannot find symbol:String) [], RemoteException",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                " ",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper");
+        assertReadValues(ExplainError.parse(out));
+    }
+
+    @Test
+    void aPowerShellBlockWrappedAtTheWindowWidthIsRead() {
+        // captured from Windows PowerShell 5.1, 120 columns: the message and CategoryInfo are wrapped
+        String out = String.join("\n",
+                "node : C:\\Users\\someone\\IdeaProjects\\very-long-project-name\\module-with-long-name\\src\\main\\java\\com\\example\\deep\\packag",
+                "e\\App.java:10: error: cannot find symbol",
+                "At line:3 char:1",
+                "+ node long.js > long.log 2>&1; Get-Content long.log | ForEach-Object { ...",
+                "+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (C:\\Users\\someon...not find symbol:String) [], RemoteExcept",
+                "   ion",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                " ",
+                "        m.readValues(\"x\", Foo.class);",
+                "         ^",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper");
+        assertReadValues(ExplainError.parse(out));
+    }
+
+    @Test
+    void aWrappedPositionLineIsNotTakenForThePartOfTheMessage() {
+        String position = "At C:\\Users\\someone\\IdeaProjects\\very-long-project-name\\scripts\\build\\all\\modules\\with\\a\\long\\name\\build-all-modules.p";
+        String out = String.join("\n",
+                "javac.exe : C:\\w\\App.java:3: error: cannot access com.foo.Bar",
+                position,
+                "s1:3 char:1",
+                "+ javac App.java 2>&1",
+                "+ ~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (C:\\w\\App.java:3...ccess com.foo.Bar:String) [], RemoteException",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                " ",
+                "  class file for com.foo.Bar not found");
+        List<ExplainError.Problem> ps = ExplainError.parse(out);
+        assertEquals(1, ps.size(), ps.toString());
+        assertEquals("access", ps.get(0).kind());
+        assertEquals("com.foo.Bar", ps.get(0).type());
+        assertEquals("App.java:3", ps.get(0).where());
+    }
+
+    @Test
+    void everyPowerShellBlockIsRemoved() {
+        String first = powerShellBlock("node", "At line:8 char:27").replace("1 error", "");
+        String second = powerShellBlock("node", "At line:9 char:1")
+                .replace("App.java:10", "Other.java:20").replace("readValues", "writeValues");
+        List<ExplainError.Problem> ps = ExplainError.parse(first + "\n" + second);
+        assertEquals(2, ps.size(), ps.toString());
+        assertEquals("App.java:10", ps.get(0).where());
+        assertEquals("Other.java:20", ps.get(1).where());
+        assertEquals("com.f.ObjectMapper", ps.get(1).type());
+    }
+
+    @Test
+    void aPowerShellBlockWithoutItsFirstLineDoesNotHideTheErrorBelow() {
+        String out = String.join("\n",
+                "+ ~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (App.java:9: error: cannot find symbol:String) [], RemoteException",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                "C:\\w\\App.java:10: error: cannot find symbol",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper");
+        assertReadValues(ExplainError.parse(out));
+    }
+
+    @Test
+    void aPowerShellBlockOnAnotherLineDoesNotHideTheErrorsBelow() {
+        String out = String.join("\n",
+                "javac.exe : warning: [options] system modules path not set in conjunction with -source 17",
+                "At line:1 char:1",
+                "+ .\\gradlew.bat build 2>&1 | jnav explain-error",
+                "+ ~~~~~~~~~~~~~~~~~~~~~~~~~~",
+                "    + CategoryInfo          : NotSpecified: (warning: [opti... with -source 17:String) [], RemoteException",
+                "    + FullyQualifiedErrorId : NativeCommandError",
+                " ",
+                "C:\\w\\App.java:10: error: cannot find symbol",
+                "        m.readValues(\"x\", Foo.class);",
+                "         ^",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper",
+                "C:\\w\\App.java:11: error: cannot find symbol",
+                "        m.writeValues(\"x\");",
+                "         ^",
+                "  symbol:   method writeValues(String)",
+                "  location: variable m of type com.f.ObjectMapper");
+        List<ExplainError.Problem> ps = ExplainError.parse(out);
+        assertEquals(2, ps.size(), ps.toString());
+        assertEquals("com.f.ObjectMapper", ps.get(0).type());
+        assertEquals("com.f.ObjectMapper", ps.get(1).type());
+        assertEquals("App.java:11", ps.get(1).where());
+    }
+
+    @Test
+    void linesWithAColonOrAPlusOutsideAPowerShellBlockAreKept() {
+        String out = String.join("\n",
+                "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project app: Compilation failure",
+                "+ some : text",
+                "C:\\w\\App.java:10: error: cannot find symbol",
+                "  symbol:   method readValues(String,Class<Foo>)",
+                "  location: variable m of type com.f.ObjectMapper");
+        assertReadValues(ExplainError.parse(out));
+    }
+
+    @Test
+    void theLocationIsFoundBelowLinesOfOtherOutput() {
+        // a long source line wrapped by the console, or lines another task printed in between
+        List<String> lines = new ArrayList<>(List.of("C:\\w\\App.java:10: error: cannot find symbol"));
+        for (int i = 0; i < 10; i++) lines.add("        .then(x -> x.call(" + i + "))");
+        lines.add("  symbol:   method readValues(String,Class<Foo>)");
+        lines.add("  location: variable m of type com.f.ObjectMapper");
+        assertReadValues(ExplainError.parse(String.join("\n", lines)));
+    }
+
     @Test
     void outputWithoutSupportedErrorsListsWhatIsSupported() {
         assertTrue(explain("").startsWith("No supported compile errors found."), explain(""));
