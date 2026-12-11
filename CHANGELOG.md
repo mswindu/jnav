@@ -23,15 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose outside paths jnav cannot work out (`rootDir.parentFile`, a Maven profile switched by a file) share with no
   copy. After the update every build resolves its dependencies once more (an untrusted build shows its old list as
   outdated until `jnav trust`).
-
 - The cache key of a Gradle build also covers `local.properties` and `gradle.properties` in `GRADLE_USER_HOME` (before,
   always `~/.gradle`).
-
 - MCP: the server asks the agent for its project folder (MCP roots) and searches there, so clients that support roots
   and start servers in another directory no longer need `jnav mcp-config --project`. A directory pinned with `--project`
   or `JNAV_PROJECT_DIR` still wins; a server started inside one of the agent's folders keeps its directory. A relative
   `project_dir` (for example `.`) now means a folder inside the project, not inside the server's start directory.
-
 - Maven: when Maven answers from its record of an earlier failed download ("was cached in the local repository ... not
   reattempted until ..."), jnav runs it once more with `-U`, so an artifact published since, or a repository that
   answered "not found" while it was broken, is used at once instead of the next day. Not when the arguments (also
