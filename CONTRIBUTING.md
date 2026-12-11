@@ -24,8 +24,8 @@ cd jnav
 node tools/build.mjs
 ```
 
-This runs the unit tests, builds the shaded core jar into `npm/lib/jnav-core.jar` and packs
-`dist/jnav-<version>.tgz`. Afterwards the launcher works straight from the source tree:
+This runs the unit tests and the launcher's node tests, builds the shaded core jar into `npm/lib/jnav-core.jar` and
+packs `dist/jnav-<version>.tgz`. Afterwards the launcher works straight from the source tree:
 
 ```
 node npm/bin/jnav.js version
@@ -55,8 +55,8 @@ stdout. CI runs the same steps on Linux, macOS and Windows.
 | Path | Contents |
 |---|---|
 | `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
-| `npm/` | npm package: Node.js launcher `bin/jnav.js` and `package.json` |
-| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test) |
+| `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`) |
 | `testprojects/` | fixture workspace for manual and CI checks |
 
 Packages of the core (`dev.jnav`):
@@ -68,7 +68,7 @@ Packages of the core (`dev.jnav`):
 - `bytecode/` — class structure from bytecode (ASM) rendered as Java.
 - `source/` — sources from `sources.jar` / `src.zip`, decompilation (Vineflower), member ranges (JavaParser).
 - `ops/` — operations: `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`.
-- `mcp/` — MCP server over stdio (tools only).
+- `mcp/` — MCP server over stdio (tools, plus `roots/list` to the client for the project folder).
 
 ## Guidelines
 

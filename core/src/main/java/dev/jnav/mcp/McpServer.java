@@ -332,12 +332,13 @@ public final class McpServer {
         for (Path d : dirs) {
             if (start.startsWith(real(d))) return null;
         }
+        // the real path: c:\x from a client and C:\x from the CLI must name one build (cache entries are keyed by text)
         for (Path d : dirs) {
             for (String f : List.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml")) {
-                if (Files.isRegularFile(d.resolve(f))) return d;
+                if (Files.isRegularFile(d.resolve(f))) return real(d);
             }
         }
-        return dirs.get(0);
+        return real(dirs.get(0));
     }
 
     /** A {@code file:} URI as a path, or null: other schemes, malformed URIs. {@code file:///c%3A/x} and localhost work. */
@@ -410,7 +411,7 @@ public final class McpServer {
                         + "Result: for a class, its methods and fields; for a method or field, its source code (decompiled if the library has no sources).",
                 prop("query", "string", "Class or member name; simple or full names, with or without parameter types."),
                 prop("all_members", "boolean", "Also list private and package-private members. Default false."),
-                prop("project_dir", "string", "Project or workspace directory. Default: the current directory.")));
+                prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_source",
                 "Read the source code of a dependency or JDK class by line numbers, or read resource files inside dependency jars "
                         + "(for example META-INF/spring/*.imports, META-INF/services/*, *.properties, *.xml). Use it when java_lookup "
@@ -419,14 +420,14 @@ public final class McpServer {
                 prop("from_line", "integer", "First line to show. Default 1."),
                 prop("to_line", "integer", "Last line to show. At most 400 lines per call."),
                 prop("artifact", "string", "For resources: only jars whose name contains this text, e.g. \"spring-boot-autoconfigure\"."),
-                prop("project_dir", "string", "Project or workspace directory. Default: the current directory.")));
+                prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_explain_error",
                 "Explain Java compile errors about library classes. Pass the compiler output (javac, Gradle or Maven) after a failed "
                         + "build. For errors like 'cannot find symbol', 'cannot be applied to given types', 'no suitable method found', "
                         + "'package does not exist' it shows what really exists in the library: similar methods with correct signatures, "
                         + "overloads, the right import.",
                 prop("compiler_output", "string", "The error output of the build, including the 'symbol:' and 'location:' lines."),
-                prop("project_dir", "string", "Project or workspace directory. Default: the current directory.")));
+                prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         return single("tools", tools);
     }
 

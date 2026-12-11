@@ -166,13 +166,17 @@ jnav init
 ```
 
 `jnav init` does steps 2 and 3 for the agents it finds: Claude Code (through `claude mcp add --scope user`, and
-`~/.claude/CLAUDE.md`), Codex (`~/.codex/config.toml` and `AGENTS.md`), Gemini CLI and Qwen Code (`settings.json` and
-`GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json`). It changes only user-level settings, never a project, shows the
-plan first and asks before writing (`--yes` to skip the question, `--dry-run` to only show it). Before its first change
-to a file it keeps a copy next to it (`*.jnav-backup`). Run it again after moving or upgrading jnav or Node;
-`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found. A rerun keeps your own
-settings of the jnav entry (a timeout, extra environment variables), except for Claude Code, whose entry is registered
-again. Codex reads `~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists: add the block there yourself.
+`CLAUDE.md` in `~/.claude` or `CLAUDE_CONFIG_DIR`), Codex (`config.toml` and `AGENTS.md` in `~/.codex` or
+`CODEX_HOME`), Gemini CLI and Qwen Code (`settings.json` and `GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json` only:
+Cursor has no user-level instruction file). It changes only user-level settings, never a project, shows the plan first
+and asks before writing (`--yes` to skip the question, needed without a terminal; `--dry-run` to only show it). Before
+its first change to a file it keeps a copy next to it (`*.jnav-backup`). A file it cannot edit safely (JSON with
+comments, jnav written in another TOML form) is left as it is, and the entry to add by hand is printed. Run it from an
+installed jnav, not through `npx` (its path would not last). Run it again after moving or upgrading jnav or Node;
+`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found; `--project <dir>` pins one
+directory for every project of these agents (rarely needed, see below). A rerun keeps your own settings of the jnav
+entry (a timeout, extra environment variables), except for Claude Code, whose entry is registered again. Codex reads
+`~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists: add the block there yourself.
 
 For other clients, or to do it by hand:
 
@@ -184,8 +188,9 @@ jnav mcp-config
 most clients, TOML for Codex, and a `claude mcp add` command for Claude Code.
 
 The server looks for builds in the agent's project folder: the folder the agent reports through MCP roots (Claude Code,
-VS Code and other clients that support them), else the directory the agent starts the server in. In a build it uses
-that build; in a workspace folder, every build below it; a start directory inside the reported folder is kept. If your
+VS Code and other clients that support them), else the directory the agent starts the server in. In a build it uses that
+build; in a workspace folder, every build below it; a start directory inside the reported folder is kept. Of several
+folders it takes the first with a build at its top (else the first); the others are reached with `project_dir`. If your
 agent does not report its folder and starts servers elsewhere, pin the directory (a pinned directory wins over the
 agent's folder):
 
@@ -195,7 +200,8 @@ jnav mcp-config --project ~/work/my-workspace
 
 ### 3. Tell the agent when to use it
 
-Add this to your agent's instruction file (`AGENTS.md`, `CLAUDE.md` or similar); `jnav mcp-config` prints it too:
+`jnav init` adds this block for Claude Code, Codex, Gemini CLI and Qwen Code. For other agents add it to the instruction
+file (`AGENTS.md`, `CLAUDE.md` or similar) yourself; `jnav mcp-config` prints it too:
 
 ```markdown
 ## Java libraries
@@ -221,8 +227,9 @@ call `java_lookup`. If it does not, check the MCP entry (step 2) and the instruc
 | `java_source` | Class source by line range; resource files inside jars (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
 | `java_explain_error` | Explains compile errors about library classes: what really exists, correct signatures and imports. |
 
-Each tool takes an optional `project_dir`. jnav needs only the `tools` part of MCP, so it works with simple clients; it
-also asks clients that support roots for their project folder.
+Each tool takes an optional `project_dir`: a path, relative to the project folder (`.` is the project) or absolute, or a
+`file:` URI. jnav needs only the `tools` part of MCP, so it works with simple clients; it also asks clients that support
+roots for their project folder.
 
 ## CLI
 
@@ -237,7 +244,8 @@ jnav status                                           builds, coverage, cache, J
 jnav trust [dir] | jnav untrust <dir> | jnav trusted  manage trusted directories
 jnav maven [dir] [options]                            how Maven runs for the builds in dir (see Maven)
 jnav cache clean                                      delete cached dependency lists and decompiled code
-jnav init [--yes] [--dry-run] [--remove]              set up the coding agents found on this machine
+jnav init [--yes] [--dry-run] [--remove] [--agent <name>] [--project <dir>]
+                                                      set up the coding agents found on this machine
 jnav mcp-config [--project <dir>]                     print the MCP server entry
 jnav java | jnav version
 ```
@@ -291,8 +299,8 @@ The notes in jnav's answers name the build and the command that fixes it.
 - **`not trusted`, or `jnav is not allowed to run Gradle there`** (or `Maven`). Run the `jnav trust "<dir>"` command
   from the note. See [Trust your workspace](#1-trust-your-workspace).
 - **`no Gradle or Maven build found in <dir>`.** The agent started the server in another directory (or reported another
-  folder through MCP roots). Pin the project with `jnav init --project <dir>` (or `jnav mcp-config --project <dir>` and
-  update the agent's entry), or pass `project_dir` in the call.
+  folder through MCP roots). Pin the project with `jnav init --project <dir>` (it pins it for all projects of these
+  agents) or `jnav mcp-config --project <dir>` and update the agent's entry, or pass `project_dir` in the call.
 - **`project_dir does not exist: <dir>`.** The directory in the call or in `jnav mcp-config --project` is wrong.
   Run `jnav mcp-config --project <full path>` again and update the agent's entry.
 - **A class is "not found", but the project uses it.** If the answer has no `results may be incomplete`, the class is
@@ -397,7 +405,8 @@ then allows jnav to run `mvn compile` (it updates `target/`).
    jnav version
    ```
    Without access to npmjs.com, install the new release's `.tgz` the same way as the first time.
-3. Restart the agent (or reload its MCP servers): a running `jnav mcp` stays on the old version until it restarts.
+3. If you set up the agents with `jnav init`, run it again: it updates the instruction block and the paths.
+4. Restart the agent (or reload its MCP servers): a running `jnav mcp` stays on the old version until it restarts.
 
 Trusted directories, `jnav maven` options and caches are kept; if the new version resolves dependencies differently,
 the first request after the update resolves them again.
@@ -409,9 +418,10 @@ jnav init --remove
 npm uninstall -g @mswindu/jnav
 ```
 
-`jnav init --remove` takes jnav out of the agents `jnav init` set up; remove it by hand from other clients. Optionally
-also delete the cache and config directories listed in
-[Files and environment](#files-and-environment).
+`jnav init --remove` takes the jnav entry and the instruction block out of the agents it finds (for Claude Code, the
+user-scope entry); instructions pasted by hand stay, and so do the `*.jnav-backup` files. Remove jnav by hand from other
+clients. Optionally also delete the cache and config directories listed in [Files and
+environment](#files-and-environment).
 
 ## What jnav does to your project
 
@@ -422,13 +432,13 @@ also delete the cache and config directories listed in
 - Maven 4 itself creates `target/` directories (`project-local-repo`) even when it only reads dependencies.
 - If a Gradle toolchain JDK is not installed, dependencies are resolved for the toolchain's language version without
   that JDK (noted in `jnav status`).
-- A copy of a resolved build with the same build files (a git worktree, a clone) gets the cached dependency list
-  even if its directory is not trusted: nothing runs there, the list is the one Gradle/Maven gave for those build
-  files. Jars inside the copy (a local repository in the project) are taken from the copy. When the build files point
-  outside the build (`includeBuild("../lib")`, `<module>../x</module>`), the list is shared only by copies that see the
-  same paths there; when jnav cannot work out such a path (`rootDir.parentFile`, a Maven profile switched by a file),
-  it is not shared at all. For Maven set up in IntelliJ IDEA, a copy shares the list
-  only when it has the same IDEA settings (a fresh worktree has no `.idea/workspace.xml`).
+- A copy of a resolved build with the same build files (a git worktree, a clone) gets the cached dependency list even if
+  its directory is not trusted: nothing runs there, the list is the one Gradle/Maven gave for those build files. Jars
+  inside the copy (a local repository in the project) are taken from the copy. When the build files point outside the
+  build (`includeBuild("../lib")`, `<module>../x</module>`), the list is shared only by copies that see the same paths
+  there; when jnav cannot work out such a path (`rootDir.parentFile`, a Maven profile switched by a file), it is not
+  shared at all. For Maven set up in IntelliJ IDEA, a copy shares the list only when it has the same IDEA settings (a
+  fresh worktree has no `.idea/workspace.xml`); for Gradle, the same `local.properties`, if the build has one.
 - After a build file changes, the next MCP call waits (up to 30 s) for the new dependency list instead of answering from
   the old one. Rebuilt jars (SNAPSHOTs) are re-read; idle jars are closed after 10 s so they do not block
   `mvn install` on Windows.

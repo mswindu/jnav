@@ -198,16 +198,28 @@ function tomlEdit(text, server, remove) {
       if (/^\s*args\s*=\s*\[/.test(line) && !line.includes(']')) skipArray = true;
       continue;
     }
+    // JNAV_PROJECT_DIR is jnav's (--project), the user's other variables are not
+    if (table === 'mcp_servers.jnav.env' && /^\s*["']?JNAV_PROJECT_DIR["']?\s*=/.test(line)) continue;
+    if (table === 'mcp_servers.jnav' && /^\s*env\s*=\s*\{.*\}\s*$/.test(line)) {
+      const cleaned = line.replace(/\s*["']?JNAV_PROJECT_DIR["']?\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*,?/, ' ')
+        .replace(/,\s*\}/, ' }').replace(/\{\s+/, '{ ').replace(/\s+\}/, ' }');
+      if (!/^\s*env\s*=\s*\{\s*\}\s*$/.test(cleaned)) own.push(cleaned);
+      continue;
+    }
     own.push(line);
   }
   if (remove && !found) return { text };
   const rest = out.join(eol).replace(/\s+$/, '');
   if (remove) return { text: bom + (rest ? rest + eol : '') };
-  const hasEnv = own.some((l) => /^\s*env\s*=/.test(l) || /^\[\s*mcp_servers\s*\.\s*jnav\s*\.\s*env\s*\]/.test(l));
-  if (server.env && hasEnv) return { refuse: 'the jnav entry has its own env: add JNAV_PROJECT_DIR to it yourself' };
   const block = ['[mcp_servers.jnav]', `command = ${tomlString(server.command)}`, `args = [${server.args.map(tomlString).join(', ')}]`];
   if (server.env) {
-    block.push(`env = { ${Object.entries(server.env).map(([k, v]) => `${k} = ${tomlString(v)}`).join(', ')} }`);
+    // into the user's env where there is one: a second env would make the file invalid
+    const pairs = Object.entries(server.env).map(([k, v]) => `${k} = ${tomlString(v)}`);
+    const sub = own.findIndex((l) => /^\[\s*mcp_servers\s*\.\s*jnav\s*\.\s*env\s*\]/.test(l));
+    const inline = own.findIndex((l) => /^\s*env\s*=\s*\{/.test(l));
+    if (sub >= 0) own.splice(sub + 1, 0, ...pairs);
+    else if (inline >= 0) own[inline] = own[inline].replace(/\{\s*/, `{ ${pairs.join(', ')}, `);
+    else block.push(`env = { ${pairs.join(', ')} }`);
   }
   // the user's keys, then the subtables, each separated by one blank line
   const kept = [];

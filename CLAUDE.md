@@ -9,9 +9,10 @@ one npm package. User docs: `README.md` (English) and `README.ru.md` (Russian) �
 Need JDK 21+ (25 recommended), Maven, Node.js 20+. Run from the repository root unless noted.
 
 ```
-node tools/build.mjs                    # unit tests + shaded jar (npm/lib/jnav-core.jar) + dist/jnav-<ver>.tgz
+node tools/build.mjs                    # unit + launcher tests, shaded jar (npm/lib/jnav-core.jar), dist/jnav-<ver>.tgz
 node tools/build.mjs --skip-tests       # same without tests
 cd core && mvn -q test                  # unit tests only
+node --test tools/init.test.mjs         # launcher tests (`jnav init`), fake HOME
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -43,14 +44,15 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
     "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes
     (never indexed as dependencies; lookups redirect to the source file).
-  - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs`
-    (cache key = hash of build files), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
-    `MavenResolver` (`dependency:list` + sources; sibling modules get empty stand-in jars from `dependency:tree`
-    passed via `maven.repo.local.tail`; `compile` only if allowed; launcher and plugin-version fallbacks),
-    `MavenSetup` (settings, repo, Maven home, args and env per build: jnav config > `.mvn/maven.config` >
-    `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files via `MavenRc`),
-    `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included), `ClasspathCache`
-    (jar lists shared across processes, file locks).
+  - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs` (cache key =
+    hash of build files, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
+    paths the build files reach outside the build), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
+    `MavenResolver` (`dependency:list` + sources; one `-U` retry when Maven remembers a failed download; sibling modules
+    get empty stand-in jars from `dependency:tree` passed via `maven.repo.local.tail`; `compile` only if allowed;
+    launcher and plugin-version fallbacks), `MavenSetup` (settings, repo, Maven home, args and env per build: jnav
+    config > `.mvn/maven.config` > `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files
+    via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
+    `ClasspathCache` (jar lists shared across processes and copies of a build, paths moved to the copy, file locks).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
   - `bytecode/ClassModel` — class structure from bytecode (ASM), rendered as Java.
@@ -59,12 +61,13 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
     `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
-    `Text`, `Hashing`, `Deadline` = what is left of an MCP call's time).
+    `Text`, `Hashing`, `PathText` = a directory inside free text, `Deadline` = what is left of an MCP call's time).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
-  `mcp-config` and `java` itself (no JVM). Its `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md`;
-  both READMEs quote it verbatim and `build.mjs` fails if they drift apart.
-- `tools/` — `build.mjs`, `mcp-smoke.mjs`. `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog,
-  toolchain 17, extra source set) and multi-module Maven with an uninstalled sibling module.
+  `mcp-config`, `java` and `init` (`npm/bin/init.js`: agents' user-level settings) itself (no JVM). Its
+  `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md` (and `jnav init` writes); both READMEs quote it
+  verbatim and `build.mjs` fails if they drift apart.
+- `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs`. `testprojects/workspace/` — fixture: Gradle Kotlin DSL
+  (version catalog, toolchain 17, extra source set) and multi-module Maven with an uninstalled sibling module.
 
 ## Rules that are easy to break
 
@@ -80,12 +83,14 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   `Workspace` or the ops.
 - **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
   allowed by `Trust`. The Maven `compile` retry is the single documented exception (updates `target/`), and it runs
-  only when the user allowed it with `jnav maven <dir> --compile`. Never log env values or secret `-D` values
+  only when the user allowed it with `jnav maven <dir> --compile`. `jnav init` writes agents' user-level settings
+  (never a project), only after the user confirms or passes `--yes`. Never log env values or secret `-D` values
   (`Proc.masked`).
 - **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR`, `user.home` and
   `USERPROFILE` under `target/` and clears `MAVEN_ARGS` (no developer `~/.mavenrc`/`settings.xml` leaks in); use
   `@TempDir` for files. Maven setup can still be found on the machine (`mvn` on PATH, IntelliJ installs): pass
-  explicit values (e.g. global settings) when a test depends on them.
+  explicit values (e.g. global settings) when a test depends on them. Launcher tests set `HOME`, `USERPROFILE`,
+  `CODEX_HOME` and `CLAUDE_CONFIG_DIR` to a temporary directory and put a fake `claude` on `PATH`.
 - **Cross-platform.** Windows matters: wrappers run as `.\gradlew.bat` (`cmd` may not search the
   current dir), `.cmd` launchers, jar file locks (idle jars are closed), paths with
   spaces. Cache dir rules exist twice — `util/Dirs.java` and `cacheDir()` in `npm/bin/jnav.js` — keep them equal.

@@ -437,3 +437,29 @@ test('from the npx cache, --remove and --dry-run still work', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(read(sb.file('.codex', 'AGENTS.md')), '# Mine\n');
 });
+
+test('the pinned directory follows --project on a rerun, next to the user\'s own variables', () => {
+  const sb = sandbox();
+  const a = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-init-a-'));
+  const b = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-init-b-'));
+  write(sb.file('.codex', 'config.toml'), '');
+  assert.equal(init(sb, ['--yes', '--project', a]).code, 0);
+  assert.equal(init(sb, ['--yes', '--project', b]).code, 0);
+  let toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(toml.includes(`JNAV_PROJECT_DIR = ${JSON.stringify(b)}`) && !toml.includes(JSON.stringify(a)), toml);
+  assert.equal(init(sb, ['--yes']).code, 0);
+  toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(!toml.includes('JNAV_PROJECT_DIR'), toml);
+
+  write(sb.file('.codex', 'config.toml'), '[mcp_servers.jnav]\ncommand = "x"\nenv = { JAVA_HOME = "/jdk", JNAV_PROJECT_DIR = "/old" }\n');
+  assert.equal(init(sb, ['--yes', '--project', b]).code, 0);
+  toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(toml.includes('JAVA_HOME = "/jdk"') && toml.includes(JSON.stringify(b)) && !toml.includes('/old'), toml);
+  assert.equal(toml.split('env =').length, 2, toml);
+
+  write(sb.file('.codex', 'config.toml'), '[mcp_servers.jnav]\ncommand = "x"\n\n[mcp_servers.jnav.env]\nJAVA_HOME = "/jdk"\n');
+  assert.equal(init(sb, ['--yes', '--project', b]).code, 0);
+  toml = read(sb.file('.codex', 'config.toml'));
+  assert.match(toml, /\[mcp_servers\.jnav\.env\]\nJNAV_PROJECT_DIR = [^\n]+\nJAVA_HOME = "\/jdk"/);
+  assert.ok(!/^env =/m.test(toml), toml);
+});

@@ -13,7 +13,8 @@ the project) are only parsed and decompiled, as below.
 
 Other guarantees:
 
-- jnav does not write into project directories; it writes only to its own cache and config directories.
+- jnav does not write into project directories; it writes only to its own cache and config directories, except
+  `jnav init`, which after confirmation writes the agents' user-level settings and keeps `*.jnav-backup` copies.
 - All MCP tools are read-only. jnav makes no network connections itself; Gradle and Maven download dependencies as
   they normally would.
 - Classes from jars are parsed and decompiled, never loaded or executed.
