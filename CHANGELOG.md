@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Copies of a build with the same build files (git worktrees, clones) share the cached dependency list: a new
+  worktree is ready at once, without running Gradle or Maven, also when its directory is not trusted, and two copies
+  starting together run the build tool once. Jars inside a copy are taken from that copy. Builds whose files point
+  outside the build (`includeBuild("../lib")`, `<module>../x</module>`) share only with copies that see the same paths
+  there; builds whose outside paths jnav cannot work out (`rootDir.parentFile`, a Maven profile switched by a file)
+  share with no copy. After the update every build resolves its dependencies once more (an
+  untrusted build shows its old list as outdated until `jnav trust`).
+- The cache key of a Gradle build also covers `local.properties` and `gradle.properties` in `GRADLE_USER_HOME`
+  (before, always `~/.gradle`).
+
 ## [0.2.2] - 2026-12-11
 
 ### Changed

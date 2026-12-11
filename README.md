@@ -89,7 +89,9 @@ If a step fails, see [Troubleshooting](#troubleshooting). Each step is explained
 1. jnav finds the Gradle and Maven builds under the directory: a single build, or a *workspace* — a folder with several
    builds below it, for example `repositories/app1`, `repositories/app2`.
 2. In a [trusted](#1-trust-your-workspace) directory it runs the build tool once to get the jars on the classpath and
-   their `*-sources.jar`. The list is cached and resolved again only when build files change.
+   their `*-sources.jar`. The list is cached and resolved again only when build files change. Copies of a build with
+   the same build files (git worktrees, clones) share the cached list, so a new worktree is ready at once, without
+   running Gradle or Maven.
 3. It indexes the class names of these jars and of the JDK jnav runs on. Classes of the project itself are not indexed:
    for them jnav answers with the path to the source file.
 4. The structure of a class — methods, fields, signatures, supertypes — is read from bytecode, so it is exact whether
@@ -394,6 +396,13 @@ Then remove the jnav entry from your agent settings and, optionally, the cache a
 - Maven 4 itself creates `target/` directories (`project-local-repo`) even when it only reads dependencies.
 - If a Gradle toolchain JDK is not installed, dependencies are resolved for the toolchain's language version without
   that JDK (noted in `jnav status`).
+- A copy of a resolved build with the same build files (a git worktree, a clone) gets the cached dependency list
+  even if its directory is not trusted: nothing runs there, the list is the one Gradle/Maven gave for those build
+  files. Jars inside the copy (a local repository in the project) are taken from the copy. When the build files point
+  outside the build (`includeBuild("../lib")`, `<module>../x</module>`), the list is shared only by copies that see the
+  same paths there; when jnav cannot work out such a path (`rootDir.parentFile`, a Maven profile switched by a file),
+  it is not shared at all. For Maven set up in IntelliJ IDEA, a copy shares the list
+  only when it has the same IDEA settings (a fresh worktree has no `.idea/workspace.xml`).
 - After a build file changes, the next MCP call waits (up to 30 s) for the new dependency list instead of answering from
   the old one. Rebuilt jars (SNAPSHOTs) are re-read; idle jars are closed after 10 s so they do not block
   `mvn install` on Windows.

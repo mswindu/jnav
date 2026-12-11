@@ -2,6 +2,9 @@ package dev.jnav.workspace;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.build.Artifact;
+import dev.jnav.build.BuildInputs;
+import dev.jnav.build.BuildRoot;
+import dev.jnav.build.ClasspathCache;
 import dev.jnav.build.ResolvedBuild;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
@@ -21,9 +24,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -69,7 +74,7 @@ class WorkspaceTest {
         assertEquals("From: org.x:x:1 (build: a, b)", from(ws, "org.x.Tool"));
 
         // build a is re-resolved without the jar: new build files, new list in the cache
-        Files.writeString(a.resolve("settings.gradle"), "rootProject.name = 'a2'\n");
+        TestBuilds.settingsGradle(a, "rootProject.name = 'a2'\n");
         TestBuilds.build(a);
         Thread.sleep(Workspace.RECHECK_MS + 200);
 
@@ -148,7 +153,7 @@ class WorkspaceTest {
     /** A build Gradle would resolve: trusted and without a list in the cache. */
     private Path trusted(String name) throws IOException {
         Path d = Files.createDirectories(dir.resolve(name));
-        Files.writeString(d.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(d, "");
         Trust.add(d);
         return d;
     }
@@ -182,7 +187,7 @@ class WorkspaceTest {
     @Test
     void untrustedBuildsWithoutListsAreIndexedOnce() throws IOException {
         for (String n : List.of("u1", "u2", "u3", "u4", "u5")) {
-            Files.writeString(Files.createDirectories(dir.resolve(n)).resolve("settings.gradle"), "");
+            TestBuilds.settingsGradle(Files.createDirectories(dir.resolve(n)), "");
         }
 
         Workspace ws = resolved(dir);
@@ -199,9 +204,9 @@ class WorkspaceTest {
     void cachedUntrustedAndOutdatedBuildsAreIndexedOnce() throws IOException {
         cached("c1");
         cached("c2");
-        Files.writeString(Files.createDirectories(dir.resolve("u1")).resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(Files.createDirectories(dir.resolve("u1")), "");
         cached("s1");
-        Files.writeString(dir.resolve("s1/settings.gradle"), "rootProject.name = 'changed'\n");
+        TestBuilds.settingsGradle(dir.resolve("s1"), "rootProject.name = 'changed'\n");
 
         Workspace ws = resolved(dir);
         assertEquals(1, ws.indexBuilds());
@@ -369,7 +374,7 @@ class WorkspaceTest {
 
     @Test
     void untrustedBuildWithoutACachedListAsksTheUserToTrustIt() throws IOException {
-        Files.writeString(dir.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(dir, "");
         Workspace ws = resolved(dir);
         assertEquals(Workspace.Status.UNTRUSTED, ws.builds().get(0).status);
         String note = ws.incompleteNote();
@@ -394,7 +399,7 @@ class WorkspaceTest {
     @Test
     void changedBuildFileInAnUntrustedDirectoryServesTheLastList() throws IOException {
         TestBuilds.build(dir, TestBuilds.mainDep("org.x:x:1", jar("x-1")));
-        Files.writeString(dir.resolve("settings.gradle"), "rootProject.name = 'changed'\n");
+        TestBuilds.settingsGradle(dir, "rootProject.name = 'changed'\n");
 
         Workspace ws = resolved(dir);
         Workspace.BuildState b = ws.builds().get(0);
@@ -437,4 +442,144 @@ class WorkspaceTest {
         assertTrue(note.contains("the project compiles for Java " + newer), note);
         assertTrue(note.contains("set JNAV_JAVA_HOME to a JDK " + newer + " or newer"), note);
     }
+
+    // ---- one list for every copy of a build -------------------------------------------------------------
+
+    /** A copy of a build at {@code where}: the same build files as every other copy made with {@code files}. */
+    private Path copy(String where, String files) throws IOException {
+        Path d = Files.createDirectories(dir.resolve(where));
+        Files.writeString(d.resolve("settings.gradle"), files);
+        return d;
+    }
+
+    private static String uniqueBuildFiles() {
+        return "rootProject.name = 'app' // " + UUID.randomUUID() + "\n";
+    }
+
+    private static Workspace.BuildState only(Workspace ws) {
+        assertEquals(1, ws.builds().size());
+        return ws.builds().get(0);
+    }
+
+    @Test
+    void aCopyOfAResolvedBuildGetsItsListWithoutRunningTheBuildTool() throws IOException {
+        String files = uniqueBuildFiles();
+        Path a = copy("p1/app", files);
+        Path b = copy("p2/app", files);
+        Artifact d = dep("sh1");
+        AtomicInteger runs = new AtomicInteger();
+        Workspace.ToolRunner tool = (root, key, work) -> {
+            runs.incrementAndGet();
+            return list(root.dir(), key, d);
+        };
+        try {
+            Trust.add(a);
+            assertTrue(found(new Workspace(a, false, tool), "sh1"));
+        } finally {
+            untrustAll(List.of(a));
+        }
+
+        Workspace wb = new Workspace(b, false, tool); // not trusted: nothing may run there
+        assertTrue(found(wb, "sh1"));
+        Workspace.BuildState sb = only(wb);
+        assertEquals(Workspace.Status.READY, sb.status);
+        assertFalse(sb.stale);
+        assertEquals(1, runs.get());
+        assertEquals(sb.root.dir().toString(), sb.result.root());
+        ResolvedBuild last = ClasspathCache.loadLast(sb.root);
+        assertTrue(last != null && last.root().equals(sb.root.dir().toString()), String.valueOf(last));
+    }
+
+    @Test
+    void twoCopiesStartingTogetherRunTheBuildToolOnce() throws Exception {
+        String files = uniqueBuildFiles();
+        Path a = copy("p1/app", files);
+        Path b = copy("p2/app", files);
+        Artifact d = dep("sh2");
+        AtomicInteger runs = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Workspace.ToolRunner tool = (root, key, work) -> {
+            runs.incrementAndGet();
+            entered.countDown();
+            try {
+                release.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return list(root.dir(), key, d);
+        };
+        Workspace wa = null;
+        Workspace wb = null;
+        try {
+            Trust.add(a);
+            Trust.add(b);
+            wa = new Workspace(a, false, tool);
+            wa.start();
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            wb = new Workspace(b, false, tool);
+            wb.start();
+            Workspace.BuildState sb = only(wb);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (sb.status != Workspace.Status.RESOLVING && System.nanoTime() < deadline) Thread.sleep(10);
+            Thread.sleep(300); // let it reach the lock the first copy holds
+            release.countDown();
+
+            assertTrue(found(wa, "sh2"));
+            assertTrue(found(wb, "sh2"));
+            assertEquals(1, runs.get());
+            assertEquals(sb.root.dir().toString(), sb.result.root());
+        } finally {
+            release.countDown();
+            if (wa != null) wa.index(Duration.ofSeconds(10));
+            if (wb != null) wb.index(Duration.ofSeconds(10));
+            untrustAll(List.of(a, b));
+        }
+    }
+
+    @Test
+    void anUntrustedCopyPicksUpTheListOnceAnotherCopyHasResolved() throws Exception {
+        String files = uniqueBuildFiles();
+        Path a = copy("p1/app", files);
+        Path b = copy("p2/app", files);
+        Artifact d = dep("sh3");
+        Workspace wb = new Workspace(b, false, (root, key, work) -> {
+            throw new AssertionError("must not run in an untrusted directory");
+        });
+        wb.index(Duration.ofSeconds(10));
+        assertEquals(Workspace.Status.UNTRUSTED, only(wb).status);
+
+        // another agent resolves the first copy meanwhile
+        BuildRoot ra = new BuildRoot(a, BuildRoot.Kind.GRADLE);
+        ClasspathCache.store(ra, list(a, BuildInputs.key(ra), d));
+        Thread.sleep(Workspace.RECHECK_MS + 100);
+
+        assertTrue(found(wb, "sh3"));
+        assertEquals(Workspace.Status.READY, only(wb).status);
+    }
+
+    @Test
+    void aCopyKeepsTheSharedListAsItsLastOneWhenItsBuildFilesChange() throws Exception {
+        String files = uniqueBuildFiles();
+        Path a = copy("p1/app", files);
+        Path b = copy("p2/app", files);
+        Artifact d = dep("sh4");
+        BuildRoot ra = new BuildRoot(a, BuildRoot.Kind.GRADLE);
+        ClasspathCache.store(ra, list(a, BuildInputs.key(ra), d));
+        Workspace wb = new Workspace(b, false, (root, key, work) -> {
+            throw new AssertionError("must not run in an untrusted directory");
+        });
+        assertTrue(found(wb, "sh4"));
+
+        Files.writeString(b.resolve("settings.gradle"), files + "include 'more'\n");
+        Thread.sleep(Workspace.RECHECK_MS + 100);
+
+        assertTrue(found(wb, "sh4"));
+        Workspace.BuildState sb = only(wb);
+        assertEquals(Workspace.Status.READY, sb.status);
+        assertTrue(sb.stale);
+        String note = wb.incompleteNote();
+        assertTrue(note != null && note.contains("using an outdated dependency list"), note);
+    }
 }
+
