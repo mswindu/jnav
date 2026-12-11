@@ -75,9 +75,9 @@ final class MavenErrors {
                     : "Maven could not reach a repository (network, VPN or proxy). " + used + ". " + fix;
         }
         if (o.contains("in offline mode")) {
-            return "Maven runs offline (-o) and some artifacts have not been downloaded yet. Ask the user to remove -o from "
-                    + "the Maven arguments (jnav status shows where they come from) or to download them once: mvn "
-                    + "dependency:resolve in " + root;
+            return "Maven runs offline and some artifacts have not been downloaded yet. Offline mode comes from -o (in jnav "
+                    + "maven --arg, .mvn/maven.config or MAVEN_ARGS) or <offline>true</offline> in settings.xml. Ask the user "
+                    + "to turn it off, or to download the artifacts once with network access: mvn dependency:resolve in " + root;
         }
         if (o.contains("non-resolvable parent pom") || o.contains("non-resolvable import pom")) {
             return "a parent or BOM POM could not be downloaded, so the build cannot be read. " + used + ". " + fix;

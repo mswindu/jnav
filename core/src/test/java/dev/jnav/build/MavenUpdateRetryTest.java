@@ -153,7 +153,8 @@ class MavenUpdateRetryTest {
         Run run = resolve(new Fake(false, OFFLINE, false, OFFLINE), List.of("-o"));
         assertEquals(1, run.calls().size(), run.calls().toString());
         String hint = String.valueOf(run.result().hint());
-        assertTrue(hint.contains("offline") && hint.contains("-o"), hint);
+        assertTrue(hint.contains("offline") && hint.contains("-o") && hint.contains("maven.config"), hint);
+        assertFalse(hint.contains("jnav status"), hint);
     }
 
     @Test
@@ -182,11 +183,32 @@ class MavenUpdateRetryTest {
     }
 
     @Test
-    void theSameFailureIsNotForcedAgainForADay() throws IOException {
+    void theSameFailureIsNotForcedAgainForADayAndTheHintSaysWhy() throws IOException {
         assertEquals(1, resolve(Fake.NEVER, List.of()).forced());
         Run again = resolve(Fake.NEVER, List.of());
         assertEquals(0, again.forced(), again.calls().toString());
         assertEquals(1, again.calls().size());
+        String hint = String.valueOf(again.result().hint());
+        assertTrue(hint.contains("remembers") && hint.contains("mvn -U"), hint);
+    }
+
+    @Test
+    void anotherMavenSetupMayForceAgain() throws IOException {
+        assertEquals(1, resolve(Fake.NEVER, List.of()).forced());
+        assertEquals(1, resolve(Fake.NEVER, List.of("-Pcorp")).forced()); // e.g. the user fixed the settings
+    }
+
+    @Test
+    void aFailureFixedByMinusUIsForcedAgainWhenItComesBack() throws IOException {
+        assertEquals(1, resolve(Fake.FIXED_BY_U, List.of()).forced());
+        assertEquals(1, resolve(Fake.FIXED_BY_U, List.of()).forced());
+    }
+
+    @Test
+    void aForcedRunThatFailsWithTheSameNumberOfJarsIsNotTaken() throws IOException {
+        Run run = resolve(new Fake(false, CACHED, false, "[ERROR] something else went wrong"), List.of());
+        assertEquals(1, run.forced());
+        assertFalse(run.result().notes().stream().anyMatch(n -> n.contains("-U")), run.result().notes().toString());
     }
 
     @Test
