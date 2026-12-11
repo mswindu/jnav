@@ -69,7 +69,7 @@ cd <your project or workspace>
 jnav trust
 jnav status
 jnav lookup "ObjectMapper.readValue(String, Class)"
-jnav mcp-config
+jnav init
 ```
 
 What each step does and what you should see:
@@ -79,8 +79,10 @@ What each step does and what you should see:
 2. `jnav status` waits for Gradle/Maven to resolve the dependencies — minutes on the first run with a cold cache,
    seconds afterwards. Each build should be `ready` with `jars: N, with sources from the build: M`.
 3. `jnav lookup` prints the method's code with `From: <group>:<artifact>:<version>` — the version your build uses.
-4. `jnav mcp-config` prints the entry to paste into your agent's MCP settings and the text to add to `AGENTS.md`.
-   Restart the agent.
+4. `jnav init` finds the coding agents on this machine (Claude Code, Codex, Gemini CLI, Qwen Code, Cursor), shows what
+   it will change in their user settings and, after you confirm, registers the MCP server and adds the instructions
+   (see [Register the MCP server](#2-register-the-mcp-server-with-your-agent)). Restart the agents. For another client,
+   `jnav mcp-config` prints the entry to paste.
 
 If a step fails, see [Troubleshooting](#troubleshooting). Each step is explained in [Setup](#setup).
 
@@ -156,6 +158,19 @@ Manage it with `jnav trusted` and `jnav untrust <dir>`. What jnav changes in you
 [What jnav does to your project](#what-jnav-does-to-your-project).
 
 ### 2. Register the MCP server with your agent
+
+```
+jnav init
+```
+
+`jnav init` does steps 2 and 3 for the agents it finds: Claude Code (through `claude mcp add --scope user`, and
+`~/.claude/CLAUDE.md`), Codex (`~/.codex/config.toml` and `AGENTS.md`), Gemini CLI and Qwen Code (`settings.json` and
+`GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json`). It changes only user-level settings, never a project, shows the
+plan first and asks before writing (`--yes` to skip the question, `--dry-run` to only show it). Before its first change
+to a file it keeps a copy next to it (`*.jnav-backup`). Run it again after moving or upgrading jnav or Node;
+`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found.
+
+For other clients, or to do it by hand:
 
 ```
 jnav mcp-config
@@ -379,10 +394,12 @@ the first request after the update resolves them again.
 ## Uninstall
 
 ```
+jnav init --remove
 npm uninstall -g @mswindu/jnav
 ```
 
-Then remove the jnav entry from your agent settings and, optionally, the cache and config directories listed in
+`jnav init --remove` takes jnav out of the agents `jnav init` set up; remove it by hand from other clients. Optionally
+also delete the cache and config directories listed in
 [Files and environment](#files-and-environment).
 
 ## What jnav does to your project

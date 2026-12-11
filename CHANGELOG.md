@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `jnav init`: registers the MCP server and adds the agent instructions for the coding agents found on the machine
+  (Claude Code, Codex, Gemini CLI, Qwen Code, Cursor), at user level. Shows the plan and asks first (`--yes`,
+  `--dry-run`), keeps a `*.jnav-backup` of each file before its first change, leaves alone what it cannot edit safely
+  (JSON with comments, jnav written in another TOML form) and prints the entry instead. `jnav init --remove` takes it
+  out again.
+
+### Fixed
+
+- `jnav mcp-config --project`: the `claude mcp add` line now pins the directory too.
+
 ## [0.2.2] - 2026-12-11
 
 ### Changed
