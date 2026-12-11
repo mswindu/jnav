@@ -313,7 +313,8 @@ Nothing to configure in the usual case: for every Maven build jnav detects how y
 
 Each build of a workspace gets its own settings, so a workspace may hold applications built with different
 `settings.xml` files. When Maven fails (no access to Maven Central, unknown host, certificate, 401/403), the answer
-says which settings.xml was used and the command to fix it. To set things explicitly for a directory and every build
+says which settings.xml was used and the command to fix it. If Maven remembers an earlier failed download (it does not
+retry for a day), jnav runs it once more with `-U`. To set things explicitly for a directory and every build
 below it (deeper directories override single options):
 
 ```

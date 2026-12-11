@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and start servers in another directory no longer need `jnav mcp-config --project`. A directory pinned with `--project` or
   `JNAV_PROJECT_DIR` still wins; a server started inside one of the agent's folders keeps its directory. A relative
   `project_dir` (for example `.`) now means a folder inside the project, not inside the server's start directory.
+- Maven: when Maven answers from its record of an earlier failed download ("was cached in the local repository ...
+  not reattempted until ..."), jnav runs it once more with `-U`, so an artifact published since, or a repository that
+  answered "not found" while it was broken, is used at once instead of the next day. Not when the arguments (also `.mvn/maven.config`, `MAVEN_ARGS`) have `-U`, `-o` or `-nsu`,
+  not for uninstalled sibling modules, and at most once a day for the same failures and Maven setup (the hint then
+  says how to retry now). Offline mode with missing artifacts gets its own hint.
 
 ## [0.2.2] - 2026-12-11
 

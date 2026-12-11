@@ -255,12 +255,18 @@ public final class MavenSetup {
     private static final Set<String> SET_BY_MVN = Set.of(
             "MAVEN_PROJECTBASEDIR", "MAVEN_HOME", "MAVEN_CMD_LINE_ARGS", "MAVEN_MAIN_CLASS", "CLASSWORLDS_JAR", "CLASSWORLDS_LAUNCHER");
 
-    /** {@code -Denv.X=...} given to Maven anywhere: Maven then resolves {@code ${env.X}} from it. */
-    private Set<String> envProperties() {
-        Set<String> out = new HashSet<>();
+    /** Every argument Maven gets: {@code .mvn/maven.config} and {@code MAVEN_ARGS} (Maven reads them itself), then jnav's. */
+    List<String> allArgs() {
         List<String> all = new ArrayList<>(readTokens(mavenConfigFile));
         all.addAll(envTokens);
         all.addAll(args());
+        return all;
+    }
+
+    /** {@code -Denv.X=...} given to Maven anywhere: Maven then resolves {@code ${env.X}} from it. */
+    private Set<String> envProperties() {
+        Set<String> out = new HashSet<>();
+        List<String> all = allArgs();
         for (int i = 0; i < all.size(); i++) {
             String t = all.get(i);
             if (t.equals("-D") && i + 1 < all.size()) t = "-D" + all.get(i + 1);

@@ -51,6 +51,21 @@ public final class MavenResolver {
         List<String> notes = new ArrayList<>();
 
         Attempt first = run.list(List.of(), false, "maven.log");
+        Force force = first.result.timedOut() ? Force.NO : shouldForceUpdates(first.result.output(), setup, root.dir());
+        if (force == Force.YES) {
+            // Maven would answer from its record of the failure for a day: ask the repositories again, once. Done before
+            // the retries for sibling modules: the markers it renews would make those fail the same way.
+            Log.info("maven: a failed download was remembered by Maven, retrying with -U in " + root.dir());
+            Attempt forced = run.list(List.of("-U"), false, "maven-update.log");
+            if (!forced.result.ok() || MavenErrors.cachedFailure(forced.result.output())) {
+                rememberForced(root.dir(), first.result.output(), setup); // it did not help: not again today
+            }
+            int more = forced.res.artifacts().size() - first.res.artifacts().size();
+            if (more > 0 || more == 0 && forced.result.ok()) {
+                first = forced;
+                notes.add("Maven had remembered a failed download; jnav ran it again with -U (forced update check)");
+            }
+        }
         SiblingRetry retry = withSiblingModules(run, first, notes);
         Attempt a = retry.attempt();
         String hint = retry.hint();
@@ -60,6 +75,11 @@ public final class MavenResolver {
         String error = null;
         List<Artifact> artifacts = res.artifacts();
         if (hint == null && (!a.result.ok() || !res.failures.isEmpty())) hint = MavenErrors.hint(a.result.output(), setup);
+        if (force == Force.RECENTLY && MavenErrors.cachedFailure(a.result.output())) {
+            String why = "Maven remembers that these downloads failed and does not try again until a day has passed; jnav "
+                    + "already retried with -U today. To try now, ask the user to run once: mvn -U dependency:resolve in " + root.dir();
+            hint = hint == null ? why : hint + ". " + why;
+        }
         if (!a.result.ok() && artifacts.isEmpty()) {
             // With a hint the raw text is only evidence: keep it short so the hint stays visible.
             String s = MavenErrors.summary(a.result.output(), hint != null ? 200 : 400);
@@ -74,6 +94,47 @@ public final class MavenResolver {
         }
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error, notes,
                 release, hint);
+    }
+
+    /** A retry with {@code -U} is not repeated for the same failures sooner than this (a partial list is retried every 30 min). */
+    static final long FORCE_AGAIN_MS = 24 * 3600_000L;
+
+    /**
+     * Whether to run Maven again with {@code -U}: it remembered failed downloads of artifacts that are not modules of
+     * this build (an uninstalled sibling is handled by the stand-ins; modules are matched by artifactId only) and
+     * nothing makes {@code -U} pointless. {@link Force#RECENTLY}: a forced run for the same failures and setup did not
+     * help within a day (an artifact that really does not exist would double every retry of a partial list).
+     */
+    enum Force { YES, NO, RECENTLY }
+
+    static Force shouldForceUpdates(String output, MavenSetup setup, Path root) {
+        if (!MavenErrors.cachedFailure(output) || MavenErrors.updatesForcedOrImpossible(setup.allArgs())) return Force.NO;
+        Set<String> failed = MavenErrors.cachedFailureArtifacts(output);
+        Set<String> modules = MavenTarget.moduleArtifactIds(root);
+        if (!failed.isEmpty() && failed.stream().allMatch(ga -> modules.contains(ga.substring(ga.indexOf(':') + 1)))) return Force.NO;
+        try {
+            Path f = forcedFile(root, output, setup);
+            boolean recent = Files.isRegularFile(f) && System.currentTimeMillis() - Files.getLastModifiedTime(f).toMillis() <= FORCE_AGAIN_MS;
+            return recent ? Force.RECENTLY : Force.YES;
+        } catch (IOException e) {
+            return Force.YES;
+        }
+    }
+
+    /** Per build, failed artifacts and Maven setup: fixed settings or credentials may well make -U work today. */
+    private static Path forcedFile(Path root, String output, MavenSetup setup) {
+        String id = root.toAbsolutePath().normalize() + "|" + MavenErrors.cachedFailureArtifacts(output) + "|" + setup.fingerprint();
+        return ClasspathCache.dir().resolve("maven-forced-" + Hashing.of(id) + ".txt");
+    }
+
+    private static void rememberForced(Path root, String output, MavenSetup setup) {
+        try {
+            Path f = forcedFile(root, output, setup);
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, String.valueOf(System.currentTimeMillis()), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            Log.warn("cannot remember the -U retry for " + root, e);
+        }
     }
 
     private record Attempt(Proc.Result result, Resolution res, List<String> failures) {}
