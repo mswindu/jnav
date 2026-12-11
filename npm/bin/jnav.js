@@ -255,9 +255,7 @@ function main() {
   }
 
   const mode = args[0] === 'mcp' ? 'mcp' : 'cli';
-  // JVM log output goes to stdout by default, which would break the MCP protocol: only errors, to stderr.
-  const jvm = ['-Xlog:disable', '-Xlog:all=error:stderr', '-XX:+UseSerialGC', '-XX:-UsePerfData', '-Xss4m'];
-  if (mode === 'cli') jvm.push('-XX:TieredStopAtLevel=1'); // faster start for one-shot commands
+  let cds = null;
   if (!process.env.JNAV_NO_CDS) {
     // Class Data Sharing archive, created on first exit, makes later starts faster.
     try {
@@ -265,13 +263,13 @@ function main() {
       fs.mkdirSync(dir, { recursive: true });
       // The archive is valid only for this exact jar file: key it by path and modification time.
       const id = crypto.createHash('sha1').update(`${JAR}|${fs.statSync(JAR).mtimeMs}|${java.exe}`).digest('hex').slice(0, 12);
-      jvm.push('-XX:+AutoCreateSharedArchive', `-XX:SharedArchiveFile=${path.join(dir, `jnav-${VERSION}-java${v.major}-${mode}-${id}.jsa`)}`);
+      cds = path.join(dir, `jnav-${VERSION}-java${v.major}-${mode}-${id}.jsa`);
     } catch (_) {
       // run without the archive
     }
   }
 
-  const child = spawn(java.exe, [...jvm, '-jar', JAR, ...args], { stdio: 'inherit', windowsHide: true });
+  const child = spawn(java.exe, [...jvmArgs(cds), '-jar', JAR, ...args], { stdio: 'inherit', windowsHide: true });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(sig, () => {
       try { child.kill(sig); } catch (_) { /* already gone */ }
@@ -281,6 +279,20 @@ function main() {
   child.on('exit', (code, signal) => process.exit(code === null ? (signal ? 1 : 0) : code));
 }
 
+/**
+ * JVM flags, with the CDS archive file (null: none), the same for the MCP server and one-shot commands. Measured on a 260-jar project: a small
+ * initial heap (the default is 1/64 of RAM, while ~100 MB is live) and C1 only (requests are short; C2 compiles cost
+ * memory and time without paying back) took the MCP server from ~600 MB to ~300 MB, and it answered faster. No -Xmx:
+ * large classpaths must not run out of heap.
+ */
+function jvmArgs(cds) {
+  // JVM log output goes to stdout by default, which would break the MCP protocol: only errors, to stderr.
+  const jvm = ['-Xlog:disable', '-Xlog:all=error:stderr', '-XX:+UseSerialGC', '-XX:-UsePerfData', '-Xss4m',
+    '-Xms32m', '-XX:TieredStopAtLevel=1'];
+  if (cds) jvm.push('-XX:+AutoCreateSharedArchive', `-XX:SharedArchiveFile=${cds}`);
+  return jvm;
+}
+
 if (require.main === module) main();
 
-module.exports = { AGENT_INSTRUCTIONS };
+module.exports = { AGENT_INSTRUCTIONS, jvmArgs };

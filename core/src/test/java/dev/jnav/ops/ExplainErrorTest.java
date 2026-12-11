@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,6 +25,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExplainErrorTest {
+    /** A project file that imports RestClient and calls a missing method of its Builder on line 7. */
+    private static final String USES_CLIENT = """
+            package com.app;
+
+            import org.web.RestClient;
+
+            public class UsesClient {
+                void call() {
+                    RestClient.builder().zzz();
+                }
+            }""";
+
     /** A workspace with two builds: "app" has the library jars, "other" has none. */
     @TempDir
     static Path base;
@@ -44,12 +57,63 @@ class ExplainErrorTest {
         Path testlib = TestBuilds.jar(repo, "testlib-1.0", Map.of(
                 "org/testonly/Fixture.java", "package org.testonly; public class Fixture {}"));
 
+        // Two libraries with a nested Builder each, as Spring's RestClient.Builder and WebClient.Builder
+        Path web = TestBuilds.jar(repo, "web-1.0", Map.of("org/web/RestClient.java", """
+                package org.web;
+                public interface RestClient {
+                    static Builder builder() { return null; }
+                    interface Builder {
+                        Builder baseUrl(String url);
+                        Builder baseUrl(java.net.URI url);
+                        Builder defaultHeaders(java.util.function.Consumer<String> headers);
+                        RestClient build();
+                    }
+                }""", "org/web2/WebClient.java", """
+                package org.web2;
+                public interface WebClient {
+                    static Builder builder() { return null; }
+                    interface Builder {
+                        Builder baseUrl(String url);
+                        WebClient build();
+                    }
+                }""", "org/x1/Gadget.java", "package org.x1; public class Gadget {}",
+                "org/x2/impl/Gadget.java", "package org.x2.impl; public class Gadget { public Gadget(int size) {} public void spin(int n) {} }",
+                "org/json/Mapper.java", """
+                package org.json;
+                public class Mapper {
+                    public <T> T readValue(String content, Class<T> type) { return null; }
+                    public <T> T readValue(java.io.File src, Class<T> type) { return null; }
+                }"""));
+        // Many other classes named Builder, ranked before the libraries' nested ones (top-level, public API): a real
+        // classpath has hundreds; with these the right class is not among the first candidates on any JDK.
+        Map<String, String> fill = new HashMap<>();
+        for (int i = 0; i < 30; i++) fill.put("org/fill/p" + i + "/Builder.java", "package org.fill.p" + i + "; public class Builder {}");
+        Path filler = TestBuilds.jar(repo, "fill-1.0", fill);
+
         Path app = base.resolve("ws").resolve("app");
         Path own = Files.createDirectories(app.resolve("src/main/java/com/app"));
         Files.writeString(own.resolve("Own.java"), "package com.app; public class Own {}");
+        Files.writeString(own.resolve("UsesClient.java"), USES_CLIENT);
+        Files.writeString(own.resolve("NoImports.java"), """
+                package com.app;
+
+                public class NoImports {
+                    void call(Object b) {
+                        b.toString();
+                    }
+                }""");
+        Files.writeString(own.resolve("Dup.java"), "package com.app;\nimport org.web.RestClient;\npublic class Dup {}");
+        Path other = Files.createDirectories(app.resolve("src/main/java/com/app/other"));
+        Files.writeString(other.resolve("Dup.java"), "package com.app.other;\nimport org.web2.WebClient;\npublic class Dup {}");
+        Path outside = Files.createDirectories(base.resolve("outside"));
+        Files.writeString(outside.resolve("Outside.java"), USES_CLIENT.replace("UsesClient", "Outside"));
+        Path spaced = Files.createDirectories(app.resolve("extra dir"));
+        Files.writeString(spaced.resolve("Spaced.java"), USES_CLIENT.replace("UsesClient", "Spaced"));
         TestBuilds.build(app,
                 TestBuilds.mainDep("org.lib:lib:1.0", lib),
                 TestBuilds.mainDep("org.clients:clients:1.0", clients),
+                TestBuilds.mainDep("org.web:web:1.0", web),
+                TestBuilds.mainDep("org.fill:fill:1.0", filler),
                 TestBuilds.testDep("org.testonly:testlib:1.0", testlib));
         TestBuilds.build(base.resolve("ws").resolve("other"));
 
@@ -494,5 +558,286 @@ class ExplainErrorTest {
     void outputWithoutSupportedErrorsListsWhatIsSupported() {
         assertTrue(explain("").startsWith("No supported compile errors found."), explain(""));
         assertTrue(explain("BUILD FAILED in 2s").startsWith("No supported compile errors found."));
+    }
+
+    // ---- class names as plain javac and Gradle print them: simple names, generic methods ----
+
+    private static Path appFile(String relative) {
+        return base.resolve("ws").resolve("app").resolve(relative);
+    }
+
+    @Test
+    void genericMethodNamesInNotApplicableLinesAreParsed() {
+        List<ExplainError.Problem> ps = ExplainError.parse("""
+                Bad.java:14: error: no suitable method found for readValue(int,Class<String>)
+                        om.readValue(42, String.class);
+                          ^
+                    method Mapper.<T#1>readValue(String,Class<T#1>) is not applicable
+                      (cannot infer type-variable(s) T#1
+                Bad.java:15: error: no suitable method found for readValue(int)
+                    method org.json.Mapper.<T>readValue(java.lang.String,java.lang.Class<T>) is not applicable
+                Bad.java:16: error: no suitable method found for baseUrl(int)
+                    method Builder.baseUrl(String) is not applicable
+                """);
+        assertEquals(3, ps.size(), ps.toString());
+        assertEquals("Mapper", ps.get(0).type());
+        assertEquals("readValue", ps.get(0).name());
+        assertEquals(2, ps.get(0).argCount());
+        assertEquals("org.json.Mapper", ps.get(1).type());
+        assertEquals("Builder", ps.get(2).type());
+    }
+
+    @Test
+    void aPathWithSpacesAtTheStartOfTheLineIsTheWholePath() {
+        List<ExplainError.Problem> ps = ExplainError.parse("""
+                C:\\Users\\John Smith\\w\\App.java:12: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertEquals("C:\\Users\\John Smith\\w\\App.java", ps.get(0).file());
+        assertEquals("App.java:12", ps.get(0).where());
+    }
+
+    @Test
+    void aPrefixBeforeThePathIsNotPartOfIt() {
+        List<ExplainError.Problem> ps = ExplainError.parse(
+                "2024-01-01T12:00:00.123Z [ERROR] /home/u/app/src/Foo.java:[3,8] package com.x does not exist");
+        assertEquals("/home/u/app/src/Foo.java", ps.get(0).file());
+    }
+
+    @Test
+    void compilerPathsBecomePathsOfThisSystem() {
+        assertEquals("C:/x/A.java", ExplainError.osPath("/C:/x/A.java"));
+        assertEquals("C:/x/A.java", ExplainError.osPath("file:/C:/x/A.java"));
+        assertEquals("C:\\x\\A.java", ExplainError.osPath("C:\\x\\A.java"));
+        assertEquals("/home/x/A.java", ExplainError.osPath("/home/x/A.java"));
+        assertEquals("/home/x/A.java", ExplainError.osPath("file:///home/x/A.java"));
+        assertEquals("src/main/java/A.java", ExplainError.osPath("src/main/java/A.java"));
+    }
+
+    @Test
+    void wrongArgumentsToAMethodOfASimplyNamedTypeUseTheClassThatHasTheMethod() {
+        String out = explain("""
+                Bad.java:16: error: method defaultHeaders in interface Builder cannot be applied to given types;
+                        b.defaultHeaders("a", "b");
+                         ^
+                  required: Consumer<String>
+                  found:    String,String
+                """);
+        assertTrue(out.contains("Overloads of org.web.RestClient.Builder.defaultHeaders"), out);
+        assertFalse(out.contains("Thread.Builder"), out);
+    }
+
+    @Test
+    void theOverloadsJavacTriedChooseBetweenClassesWithTheMethod() {
+        // both Builders have baseUrl(String); only RestClient.Builder also has baseUrl(URI)
+        String out = explain("""
+                Bad.java:17: error: no suitable method found for baseUrl(int)
+                        b.baseUrl(42);
+                         ^
+                    method Builder.baseUrl(String) is not applicable
+                      (argument mismatch; int cannot be converted to String)
+                    method Builder.baseUrl(URI) is not applicable
+                      (argument mismatch; int cannot be converted to URI)
+                """);
+        assertTrue(out.contains("Overloads of org.web.RestClient.Builder.baseUrl"), out);
+    }
+
+    @Test
+    void theCodeJavacShowsChoosesBetweenClassesWithTheMethod() {
+        String out = explain("""
+                Bad.java:7: error: no suitable method found for baseUrl(int)
+                        WebClient.builder().baseUrl(42);
+                                           ^
+                    method Builder.baseUrl(String) is not applicable
+                      (argument mismatch; int cannot be converted to String)
+                """);
+        assertTrue(out.contains("Overloads of org.web2.WebClient.Builder.baseUrl"), out);
+    }
+
+    @Test
+    void noSuitableGenericMethodShowsItsOverloads() {
+        String out = explain("""
+                Bad.java:14: error: no suitable method found for readValue(int,Class<String>)
+                        om.readValue(42, String.class);
+                          ^
+                    method Mapper.<T#1>readValue(String,Class<T#1>) is not applicable
+                      (cannot infer type-variable(s) T#1
+                        (argument mismatch; int cannot be converted to String))
+                    method Mapper.<T#2>readValue(File,Class<T#2>) is not applicable
+                """);
+        assertTrue(out.contains("Overloads of org.json.Mapper.readValue"), out);
+        assertFalse(out.contains("does not name the class"), out);
+    }
+
+    @Test
+    void aMissingMemberOfASimplyNamedTypeIsNotReportedAgainstAnArbitraryClass() {
+        // no file, no code naming the outer class: RestClient.Builder and WebClient.Builder both have baseUrl
+        String out = explain("""
+                Bad.java:10: error: cannot find symbol
+                                .baseUri("http://x")
+                                ^
+                  symbol:   method baseUri(String)
+                  location: interface Builder
+                """);
+        assertFalse(out.contains("has no member"), out);
+        assertTrue(out.contains("'Builder' matches"), out);
+        assertTrue(out.contains("org.web.RestClient.Builder"), out);
+        assertTrue(out.contains("org.web2.WebClient.Builder"), out);
+        assertFalse(out.contains("java.lang.Thread.Builder"), out);
+        assertFalse(out.contains("HttpRequest.Builder"), out); // has uri(): a substring of baseUri, not a similar name
+    }
+
+    @Test
+    void withoutAnyEvidenceTheAnswerSaysTheNameIsAmbiguous() {
+        for (String member : new String[] {"zzz", "buildClient"}) {
+            String out = explain("""
+                    Bad.java:10: error: cannot find symbol
+                            b.%s();
+                             ^
+                      symbol:   method %s()
+                      location: interface Builder
+                    """.formatted(member, member));
+            assertTrue(out.contains("'Builder' matches"), out);
+            assertTrue(out.contains("the error does not say which"), out);
+            assertFalse(out.contains("has no member"), out);
+            assertFalse(out.contains("Assumed"), out);
+            assertFalse(out.contains("; has build"), out); // "build" is in "buildClient": not a similar name
+        }
+    }
+
+    @Test
+    void aMemberWithASimilarNameChoosesTheClass() {
+        // only RestClient.Builder has defaultHeaders
+        String out = explain("""
+                Bad.java:10: error: cannot find symbol
+                  symbol:   method defaultHeader(Consumer<String>)
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("Assumed org.web.RestClient.Builder: it has a member similar to 'defaultHeader'"), out);
+        assertTrue(out.contains("Similar members:"), out);
+        assertTrue(out.contains("defaultHeaders("), out);
+    }
+
+    @Test
+    void aMethodJavacFoundInAnInternalClassIsNotDenied() {
+        String out = explain("""
+                Bad.java:16: error: method spin in class Gadget cannot be applied to given types;
+                  required: int
+                  found:    String
+                """);
+        assertTrue(out.contains("Overloads of org.x2.impl.Gadget.spin"), out);
+        assertFalse(out.contains("has no member"), out);
+    }
+
+    @Test
+    void wrongConstructorArgumentsUseTheConstructorsJavacTried() {
+        String out = explain("""
+                Bad.java:16: error: constructor Gadget in class Gadget cannot be applied to given types;
+                  required: no arguments
+                  found:    int
+                """);
+        assertTrue(out.contains("Constructors of org.x1.Gadget"), out);
+        assertFalse(out.contains("<init>"), out);
+    }
+
+    @Test
+    void aFileOutsideTheWorkspaceIsNotRead() {
+        for (Path file : new Path[] {base.resolve("outside/Outside.java"), base.resolve("ws/app/src/main/java/com/app/Missing.java")}) {
+            String out = explain(file + """
+                    :7: error: cannot find symbol
+                      symbol:   method zzz()
+                      location: interface Builder
+                    """);
+            assertTrue(out.contains("'Builder' matches"), file + "\n" + out);
+        }
+    }
+
+    @Test
+    void theFailingFileFoundByItsAbsolutePathDecides() {
+        String out = explain(appFile("src/main/java/com/app/UsesClient.java") + """
+                :7: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), out);
+        assertTrue(out.contains("Assumed org.web.RestClient.Builder"), out);
+    }
+
+    @Test
+    void theFailingFileFoundByARelativePathOrItsNameDecides() {
+        for (String path : new String[] {"src/main/java/com/app/UsesClient.java", "UsesClient.java"}) {
+            String out = explain(path + """
+                    :7: error: cannot find symbol
+                      symbol:   method zzz()
+                      location: interface Builder
+                    """);
+            assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), path + "\n" + out);
+        }
+    }
+
+    @Test
+    void theFailingFileInMavenFormatDecides() {
+        String out = explain(mavenError(appFile("src/main/java/com/app/UsesClient.java"), "cannot find symbol") + """
+
+                [ERROR]   symbol:   method zzz()
+                [ERROR]   location: interface Builder
+                """);
+        assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), out);
+    }
+
+    @Test
+    void theFailingFileInADirectoryWithASpaceDecides() {
+        String out = explain(appFile("extra dir/Spaced.java") + """
+                :7: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), out);
+    }
+
+    @Test
+    void aNestedJdkTypeIsNotChosenBecauseItsOuterClassIsInJavaLang() {
+        // java.lang makes Thread visible, not Thread.Builder: a file that never names Thread gives no evidence for it
+        String out = explain(appFile("src/main/java/com/app/NoImports.java") + """
+                :5: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("'Builder' matches"), out);
+        assertFalse(out.contains("has no member"), out);
+    }
+
+    @Test
+    void aFileNameOfTwoProjectFilesIsNoEvidence() {
+        String out = explain("""
+                Dup.java:3: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("'Builder' matches"), out);
+        assertFalse(out.contains("has no member"), out);
+    }
+
+    @Test
+    void aFileNameMatchesOnlyAWholeFileName() {
+        // "Client.java" is not "UsesClient.java"
+        String out = explain("""
+                Client.java:7: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface Builder
+                """);
+        assertTrue(out.contains("'Builder' matches"), out);
+    }
+
+    @Test
+    void aFullyQualifiedLocationIsUsedAsItIs() {
+        String out = explain("""
+                Bad.java:10: error: cannot find symbol
+                  symbol:   method zzz()
+                  location: interface org.web.RestClient.Builder
+                """);
+        assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), out);
+        assertFalse(out.contains("Assumed"), out);
     }
 }

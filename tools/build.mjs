@@ -30,7 +30,7 @@ for (const f of ['README.md', 'README.ru.md']) {
 }
 
 const skipTests = process.argv.includes('--skip-tests') ? ' -DskipTests' : '';
-if (!skipTests) run('node --test tools/init.test.mjs', root); // the launcher's `jnav init`
+if (!skipTests) run('node --test tools/init.test.mjs tools/launcher.test.mjs', root); // the launcher: `jnav init`, JVM flags
 run(`mvn -B -q package${skipTests}`, path.join(root, 'core'));
 
 // Documents shipped in the package live at the repository root.

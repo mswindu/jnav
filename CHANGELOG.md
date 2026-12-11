@@ -37,11 +37,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.mvn/maven.config`, `MAVEN_ARGS`) have `-U`, `-o` or `-nsu`, not for uninstalled sibling modules, and at most once a
   day for the same failures and Maven setup (the hint then says how to retry now). Offline mode with missing artifacts
   gets its own hint.
+- The MCP server needs about half the memory (on a 260-jar project ~300 MB instead of ~600 MB) and answers faster:
+  the JVM starts with a small heap and compiles with C1 only, as one-shot commands already did.
 
 ### Fixed
 
 - `jnav mcp-config --project`: the `claude mcp add` line now pins the directory too.
 - A git worktree kept inside a build (for example `.claude/worktrees/x`) no longer changes that build's cache key.
+- `java_explain_error` with javac or Gradle output, which names types by their simple names (`location: interface
+  Builder`): it no longer explains the error against an unrelated class with that name (`java.lang.Thread.Builder`
+  instead of `RestClient.Builder`, with "has no member 'baseUrl'"). It chooses by the kind of type javac names, the
+  method the code calls, the overloads javac tried, the classes the failing code and its imports name (the file is read
+  only inside the workspace), and members with a similar name, says which class it assumed and why, and says that the
+  name is ambiguous when nothing decides. "no suitable method" errors about
+  generic methods (`Mapper.<T#1>readValue`) and paths with spaces are read too.
+- A member inherited from one class no longer says "Declared in ..." twice.
+- `jnav explain-error --help` (and `lookup`, `source`, `status` and the other commands of the core) shows the usage
+  instead of taking `--help` as an argument.
 
 ## [0.2.2] - 2026-12-11
 
