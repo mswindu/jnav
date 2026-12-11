@@ -79,10 +79,10 @@ What each step does and what you should see:
 2. `jnav status` waits for Gradle/Maven to resolve the dependencies — minutes on the first run with a cold cache,
    seconds afterwards. Each build should be `ready` with `jars: N, with sources from the build: M`.
 3. `jnav lookup` prints the method's code with `From: <group>:<artifact>:<version>` — the version your build uses.
-4. `jnav init` finds the coding agents on this machine (Claude Code, Codex, Gemini CLI, Qwen Code, Cursor), shows what
-   it will change in their user settings and, after you confirm, registers the MCP server and adds the instructions
-   (see [Register the MCP server](#2-register-the-mcp-server-with-your-agent)). Restart the agents. For another client,
-   `jnav mcp-config` prints the entry to paste.
+4. `jnav init` finds the coding agents on this machine (Claude Code, Codex, Gemini CLI, Qwen Code, GigaCode, Cursor),
+   shows what it will change in their user settings and, after you confirm, registers the MCP server and adds the
+   instructions (see [Register the MCP server](#2-register-the-mcp-server-with-your-agent)). Restart the agents. For
+   another client, `jnav mcp-config` prints the entry to paste.
 
 If a step fails, see [Troubleshooting](#troubleshooting). Each step is explained in [Setup](#setup).
 
@@ -166,17 +166,19 @@ jnav init
 ```
 
 `jnav init` does steps 2 and 3 for the agents it finds: Claude Code (through `claude mcp add --scope user`, and
-`CLAUDE.md` in `~/.claude` or `CLAUDE_CONFIG_DIR`), Codex (`config.toml` and `AGENTS.md` in `~/.codex` or
-`CODEX_HOME`), Gemini CLI and Qwen Code (`settings.json` and `GEMINI.md`/`QWEN.md`), Cursor (`~/.cursor/mcp.json` only:
-Cursor has no user-level instruction file). It changes only user-level settings, never a project, shows the plan first
-and asks before writing (`--yes` to skip the question, needed without a terminal; `--dry-run` to only show it). Before
-its first change to a file it keeps a copy next to it (`*.jnav-backup`). A file it cannot edit safely (JSON with
-comments, jnav written in another TOML form) is left as it is, and the entry to add by hand is printed. Run it from an
-installed jnav, not through `npx` (its path would not last). Run it again after moving or upgrading jnav or Node;
-`jnav init --remove` takes jnav out; `--agent <name>` sets up an agent that was not found; `--project <dir>` pins one
-directory for every project of these agents (rarely needed, see below). A rerun keeps your own settings of the jnav
-entry (a timeout, extra environment variables), except for Claude Code, whose entry is registered again. Codex reads
-`~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists: add the block there yourself.
+`CLAUDE.md` in `~/.claude` or `CLAUDE_CONFIG_DIR`), Codex (`config.toml` and `AGENTS.md` in `~/.codex` or `CODEX_HOME`),
+Gemini CLI, Qwen Code and GigaCode (`settings.json` and `GEMINI.md`/`QWEN.md`/`GIGACODE.md` in `~/.gemini`, `~/.qwen`,
+`~/.gigacode`), Cursor (`~/.cursor/mcp.json` only: Cursor has no user-level instruction file). It changes only
+user-level settings, never a project, shows the plan first and asks before writing (`--yes` to skip the question, needed
+without a terminal; `--dry-run` to only show it). Before its first change to a file it keeps a copy next to it
+(`*.jnav-backup`). A file it cannot edit safely (JSON with comments, jnav written in another TOML form) is left as it
+is, and the entry to add by hand is printed. Run it from an installed jnav, not through `npx` (its path would not last).
+Run it again after moving or upgrading jnav or Node; `jnav init --remove` takes jnav out; `--agent <name>` sets up an
+agent that was not found; `--project <dir>` pins one directory for every project of these agents (rarely needed, see
+below). A rerun keeps your own settings of the jnav entry (a timeout, extra environment variables), except for Claude
+Code, whose entry is registered again. Codex reads `~/.codex/AGENTS.override.md` instead of `AGENTS.md` when it exists:
+add the block there yourself. GigaCode does not document its instruction file; if it does not read
+`~/.gigacode/GIGACODE.md`, add the block where it does.
 
 For other clients, or to do it by hand:
 
@@ -200,8 +202,8 @@ jnav mcp-config --project ~/work/my-workspace
 
 ### 3. Tell the agent when to use it
 
-`jnav init` adds this block for Claude Code, Codex, Gemini CLI and Qwen Code. For other agents add it to the instruction
-file (`AGENTS.md`, `CLAUDE.md` or similar) yourself; `jnav mcp-config` prints it too:
+`jnav init` adds this block for Claude Code, Codex, Gemini CLI, Qwen Code and GigaCode. For other agents add it to the
+instruction file (`AGENTS.md`, `CLAUDE.md` or similar) yourself; `jnav mcp-config` prints it too:
 
 ```markdown
 ## Java libraries

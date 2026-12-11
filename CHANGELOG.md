@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `jnav init`: registers the MCP server and adds the agent instructions for the coding agents found on the machine
-  (Claude Code, Codex, Gemini CLI, Qwen Code; Cursor gets only the server entry), at user level (`CLAUDE_CONFIG_DIR` and
-  `CODEX_HOME` are honoured). Shows the plan and asks first (`--yes`, `--dry-run`), keeps a `*.jnav-backup` of each file
-  before its first change, leaves alone what it cannot edit safely (JSON with comments, jnav written in another TOML
-  form) and prints the entry instead. `--agent` sets up an agent that was not found, `--project` pins a directory, and
-  `jnav init --remove` takes it out again. It refuses to run from the npx cache, whose path would not last.
+  (Claude Code, Codex, Gemini CLI, Qwen Code, GigaCode; Cursor gets only the server entry), at user level
+  (`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured). Shows the plan and asks first (`--yes`, `--dry-run`), keeps a
+  `*.jnav-backup` of each file before its first change, leaves alone what it cannot edit safely (JSON with comments,
+  jnav written in another TOML form) and prints the entry instead. `--agent` sets up an agent that was not found,
+  `--project` pins a directory, and `jnav init --remove` takes it out again. It refuses to run from the npx cache, whose
+  path would not last.
 
 ### Changed
 

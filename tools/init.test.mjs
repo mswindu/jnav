@@ -215,6 +215,7 @@ test('no agent found: says which are supported and points to mcp-config', () => 
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Claude Code/);
   assert.match(r.out, /Codex/);
+  assert.match(r.out, /GigaCode/);
   assert.match(r.out, /mcp-config/);
 });
 
@@ -462,4 +463,26 @@ test('the pinned directory follows --project on a rerun, next to the user\'s own
   toml = read(sb.file('.codex', 'config.toml'));
   assert.match(toml, /\[mcp_servers\.jnav\.env\]\nJNAV_PROJECT_DIR = [^\n]+\nJAVA_HOME = "\/jdk"/);
   assert.ok(!/^env =/m.test(toml), toml);
+});
+
+test('GigaCode: settings.json and GIGACODE.md in ~/.gigacode, like the other Gemini CLI family agents', () => {
+  const sb = sandbox();
+  write(sb.file('.gigacode', 'settings.json'), JSON.stringify({ mcpServers: { other: { command: 'z' } } }, null, 2));
+  const r = init(sb, ['--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /GigaCode/);
+  assert.match(r.out, /GIGACODE\.md is assumed/);
+  const json = JSON.parse(read(sb.file('.gigacode', 'settings.json')));
+  assert.deepEqual(json.mcpServers.other, { command: 'z' });
+  assert.deepEqual(json.mcpServers.jnav, { command: process.execPath, args: [launcher, 'mcp'] });
+  assert.match(read(sb.file('.gigacode', 'GIGACODE.md')), /java_lookup/);
+
+  assert.equal(init(sb, ['--remove', '--yes']).code, 0);
+  assert.deepEqual(JSON.parse(read(sb.file('.gigacode', 'settings.json'))), { mcpServers: { other: { command: 'z' } } });
+});
+
+test('--agent gigacode sets it up when it was not found', () => {
+  const sb = sandbox();
+  assert.equal(init(sb, ['--yes', '--agent', 'gigacode']).code, 0);
+  assert.equal(JSON.parse(read(sb.file('.gigacode', 'settings.json'))).mcpServers.jnav.command, process.execPath);
 });

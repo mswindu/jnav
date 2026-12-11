@@ -12,7 +12,7 @@ const IS_WIN = process.platform === 'win32';
 const BEGIN = '<!-- jnav:begin (added by `jnav init`; `jnav init --remove` takes it out) -->';
 const END = '<!-- jnav:end -->';
 const BLOCK = /(?:\r?\n)*<!-- jnav:begin[^\n]*-->[\s\S]*?<!-- jnav:end -->[^\S\r\n]*(?:\r?\n)?/;
-const AGENT_IDS = ['claude', 'codex', 'gemini', 'qwen', 'cursor'];
+const AGENT_IDS = ['claude', 'codex', 'gemini', 'qwen', 'gigacode', 'cursor'];
 
 function usage(msg) {
   process.stderr.write(`jnav: ${msg}\nUsage: jnav init [--yes] [--dry-run] [--remove] [--project <dir>] [--agent ${AGENT_IDS.join('|')}]...\n`);
@@ -98,6 +98,9 @@ function agents(home) {
     { id: 'codex', name: 'Codex', dir: codex, instructions: path.join(codex, 'AGENTS.md'), mcp: { kind: 'toml', file: path.join(codex, 'config.toml') } },
     { id: 'gemini', name: 'Gemini CLI', dir: dir('.gemini'), instructions: path.join(dir('.gemini'), 'GEMINI.md'), mcp: { kind: 'json', file: path.join(dir('.gemini'), 'settings.json') } },
     { id: 'qwen', name: 'Qwen Code', dir: dir('.qwen'), instructions: path.join(dir('.qwen'), 'QWEN.md'), mcp: { kind: 'json', file: path.join(dir('.qwen'), 'settings.json') } },
+    // GigaCode CLI (Sber): ~/.gigacode/settings.json with mcpServers is documented (gitverse.ru, GigaCode CLI, MCP);
+    // the instruction file name is not, GIGACODE.md follows its Gemini CLI family (GEMINI.md, QWEN.md)
+    { id: 'gigacode', name: 'GigaCode', dir: dir('.gigacode'), instructions: path.join(dir('.gigacode'), 'GIGACODE.md'), mcp: { kind: 'json', file: path.join(dir('.gigacode'), 'settings.json') } },
     { id: 'cursor', name: 'Cursor', dir: dir('.cursor'), instructions: null, mcp: { kind: 'json', file: path.join(dir('.cursor'), 'mcp.json') } },
   ];
 }
@@ -341,6 +344,10 @@ function plan(o, ctx) {
     }
     if (a.instructions) {
       steps.push(fileStep(a, a.instructions, (t) => instructionsEdit(t, ctx.instructions, o.remove), 'jnav instruction block', o.remove, null));
+      if (a.id === 'gigacode' && !o.remove) {
+        steps.push({ agent: a, kind: 'print', text: 'GigaCode does not document its instruction file: GIGACODE.md is assumed; '
+          + 'if the agent does not call jnav, add the block where it reads instructions' });
+      }
     } else if (!o.remove) {
       steps.push({ agent: a, kind: 'print', text: 'has no user-level instruction file: if the agent does not call jnav, add the block from `jnav mcp-config` to its rules' });
     }
@@ -422,8 +429,8 @@ async function init(args, ctx) {
   const { found, steps, server } = plan(o, ctx);
   if (found.length === 0) {
     say('No supported agent found: Claude Code (~/.claude or `claude` on PATH), Codex (~/.codex), Gemini CLI (~/.gemini), '
-      + 'Qwen Code (~/.qwen), Cursor (~/.cursor).');
-    say('Set one up anyway with `jnav init --agent <claude|codex|gemini|qwen|cursor>`, or use `jnav mcp-config` for other clients.');
+      + 'Qwen Code (~/.qwen), GigaCode (~/.gigacode), Cursor (~/.cursor).');
+    say(`Set one up anyway with \`jnav init --agent <${AGENT_IDS.join('|')}>\`, or use \`jnav mcp-config\` for other clients.`);
     return;
   }
   say(o.remove ? 'jnav init --remove: take jnav out of these agents:' : 'jnav init: register the jnav MCP server and its instructions for these agents:');
