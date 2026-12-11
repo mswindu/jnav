@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,6 +37,20 @@ class ResolverLookupTest {
         assertTrue(owners.contains("BufferedWriter[String, int, int]"), owners.toString());
         // overridden methods appear once, in the subclass
         assertEquals(1, owners.stream().filter(o -> o.endsWith("[String, int, int]")).count());
+    }
+
+    @Test
+    void aMemberInheritedFromOneClassNamesThatClassOnce() {
+        String out = lookup("ArrayList.stream");
+        String declared = "Declared in java.util.Collection (inherited by java.util.ArrayList)";
+        assertEquals(1, out.split(Pattern.quote(declared), -1).length - 1, out);
+    }
+
+    @Test
+    void overloadsInheritedFromSeveralClassesNameEachClass() {
+        // BufferedWriter.write: 5 overloads from BufferedWriter and Writer (more than 5 would be listed without code)
+        String out = lookup("BufferedWriter.write");
+        assertTrue(out.contains("Declared in java.io.Writer (inherited by java.io.BufferedWriter)"), out);
     }
 
     @Test

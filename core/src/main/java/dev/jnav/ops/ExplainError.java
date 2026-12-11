@@ -12,6 +12,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,13 +33,27 @@ import java.util.regex.Pattern;
  */
 public final class ExplainError {
     private static final int MAX_PROBLEMS = 8;
+    private static final long MAX_SOURCE_BYTES = 1 << 20;
     private static final Pattern FILE_LINE = Pattern.compile("([^\\s\\[\\]]+\\.java)(?::(\\d+)|:\\[(\\d+),\\d+\\])");
+    /**
+     * A path at the start of the line may contain spaces ({@code C:\Users\John Smith\...}); javac and Maven put it there.
+     * It must start like a path: a timestamp or a log prefix before it is not part of it.
+     */
+    private static final Pattern FILE_LINE_START = Pattern.compile(
+            "^((?:[A-Za-z]:[\\\\/]|/|\\.{1,2}[\\\\/]|[\\w.$-]+[\\\\/]|[\\w$-]+\\.java)(?:.*?\\.java)?)(?::(\\d+)|:\\[(\\d+),\\d+\\])");
+    /** The caret javac prints under the echoed source line. */
+    private static final Pattern CARET = Pattern.compile("\\s*\\^\\s*");
     private static final Pattern SYMBOL = Pattern.compile("symbol\\s*:\\s*(class|interface|enum|record|method|variable|constructor|static|package)\\s+(.+)");
     private static final Pattern LOCATION = Pattern.compile(
             "location\\s*:\\s*(?:(?:variable|field)\\s+\\S+\\s+of\\s+type\\s+(.+)|(class|interface|enum|record|package|@interface)\\s+(.+))");
-    private static final Pattern CANNOT_APPLY = Pattern.compile("(method|constructor) (\\S+?) in (?:class|interface|enum|record) (\\S+?) cannot be applied");
+    private static final Pattern CANNOT_APPLY = Pattern.compile("(method|constructor) (\\S+?) in (class|interface|enum|record) (\\S+?) cannot be applied");
     private static final Pattern NO_SUITABLE = Pattern.compile("no suitable (method|constructor) found for (\\S+?)\\(");
-    private static final Pattern NOT_APPLICABLE = Pattern.compile("(?:method|constructor) ([\\w.$]+(?:<[^(]*>)?)\\.(\\w+)\\(.*is not applicable");
+    /** {@code method Builder.baseUrl(String) is not applicable}; generic methods: {@code Mapper.<T#1>readValue(...)}. */
+    private static final Pattern NOT_APPLICABLE = Pattern.compile(
+            "(?:method|constructor) ([\\w.$]+(?:<[^(]*>)?)\\.(?:<[^>]*>)?(\\w+)\\((.*)\\)\\s*is not applicable");
+    private static final Pattern REQUIRED = Pattern.compile("required\\s*:\\s*(.*)");
+    /** Lines after "no suitable method" searched for the overloads javac tried. */
+    private static final int TRIED_LINES = 40;
     private static final Pattern PKG_MISSING = Pattern.compile("package (\\S+) does not exist");
     private static final Pattern NOT_ABSTRACT = Pattern.compile("does not override abstract method (\\w+)\\((.*?)\\) in (\\S+)");
     private static final Pattern CANNOT_ACCESS = Pattern.compile("(?:cannot access|class file for) ([\\w.$]+)");
@@ -51,18 +67,40 @@ public final class ExplainError {
     private static final int PS_WRAPPED_LINES = 5;
 
     /**
+     * @param typeKind what javac calls the type: class, interface, enum, record, @interface; or null
      * @param argCount number of arguments at the call site, or -1 if unknown
-     * @param file     path of the failing source file as the compiler printed it, or null
+     * @param site     where the error is, or null
+     * @param tried    simple parameter types of the overloads javac says it tried (empty if none)
      */
-    record Problem(String kind, String type, String name, String where, String message, int argCount, String file) {
+    record Problem(String kind, String type, String typeKind, String name, String where, String message, int argCount,
+                   Site site, List<List<String>> tried) {
         Problem(String kind, String type, String name, String where, String message) {
-            this(kind, type, name, where, message, -1, null);
+            this(kind, type, null, name, where, message, -1, null, List.of());
         }
 
-        Problem withFile(String f) {
-            return new Problem(kind, type, name, where, message, argCount, f);
+        Problem at(Site s) {
+            return new Problem(kind, type, typeKind, name, where, message, argCount, s, tried);
+        }
+
+        String file() {
+            return site == null ? null : site.file();
+        }
+
+        int line() {
+            return site == null ? -1 : site.line();
+        }
+
+        String code() {
+            return site == null ? null : site.code();
         }
     }
+
+    /**
+     * @param file path of the failing source file as the compiler printed it
+     * @param line its line number, or -1
+     * @param code the source line javac printed under the error (Maven does not), or null
+     */
+    record Site(String file, int line, String code) {}
 
     private static final Pattern FOUND = Pattern.compile("found\s*:\s*(.*)");
 
@@ -84,13 +122,14 @@ public final class ExplainError {
                     + "'symbol:' and 'location:' lines.";
         }
         Resolver rs = new Resolver(ix, ws.javaReleases());
+        TypeChoice types = new TypeChoice(rs, ws);
         StringBuilder sb = new StringBuilder();
         int n = 0;
         for (Problem p : problems) {
             n++;
             sb.append('[').append(n).append("] ").append(p.where() == null ? "" : p.where() + "  ").append(p.message()).append('\n');
             try {
-                sb.append(indent(explain(rs, ws, p, st)));
+                sb.append(indent(explain(rs, ws, types, p, st)));
             } catch (IOException e) {
                 sb.append("    cannot read the class: ").append(e.getMessage()).append('\n');
             }
@@ -103,15 +142,24 @@ public final class ExplainError {
         String[] lines = Text.lines(withoutPowerShellErrors(output));
         Map<String, Problem> out = new LinkedHashMap<>();
         String where = null;
-        String path = null;
+        Site site = null;
         for (int i = 0; i < lines.length && out.size() < MAX_PROBLEMS; i++) {
             String l = clean(lines[i]);
-            Matcher fl = FILE_LINE.matcher(l);
-            if (fl.find()) {
-                path = fl.group(1);
+            Matcher fl = FILE_LINE_START.matcher(l);
+            boolean fileLine = fl.find();
+            if (!fileLine) {
+                fl = FILE_LINE.matcher(l);
+                fileLine = fl.find();
+            }
+            if (fileLine) {
+                String path = fl.group(1);
                 String file = path.replace('\\', '/');
                 file = file.substring(file.lastIndexOf('/') + 1);
-                where = file + ":" + (fl.group(2) != null ? fl.group(2) : fl.group(3));
+                String number = fl.group(2) != null ? fl.group(2) : fl.group(3);
+                where = file + ":" + number;
+                site = new Site(path, Integer.parseInt(number), echoedCode(lines, i));
+            } else if (site != null && site.code() != null) {
+                site = new Site(site.file(), site.line(), null); // the echoed line belongs to the error line only
             }
             int before = out.size();
             Matcher m;
@@ -120,27 +168,33 @@ public final class ExplainError {
                 if (p != null) add(out, p);
             } else if ((m = CANNOT_APPLY.matcher(l)).find()) {
                 boolean ctor = m.group(1).equals("constructor");
-                String type = Text.stripGenerics(m.group(3));
+                String type = Text.stripGenerics(m.group(4));
                 int args = -1;
-                for (int j = i + 1; j < Math.min(lines.length, i + 5) && args < 0; j++) {
+                List<List<String>> tried = new ArrayList<>();
+                for (int j = i + 1; j < Math.min(lines.length, i + 5) && !startsAnotherError(lines[j]); j++) {
                     Matcher fm = FOUND.matcher(clean(lines[j]));
-                    if (fm.find()) args = countArgs(fm.group(1));
+                    if (fm.find() && args < 0) args = countArgs(fm.group(1));
+                    Matcher rm = REQUIRED.matcher(clean(lines[j]));
+                    if (rm.find()) tried.add(paramTypes(rm.group(1)));
                 }
-                add(out, new Problem("apply", type, ctor ? "<init>" : m.group(2), where,
-                        m.group(1) + " " + m.group(2) + " in " + type + " cannot be applied to the given arguments", args, null));
+                add(out, new Problem("apply", type, m.group(3), ctor ? "<init>" : m.group(2), where,
+                        m.group(1) + " " + m.group(2) + " in " + type + " cannot be applied to the given arguments", args, null, tried));
             } else if ((m = NO_SUITABLE.matcher(l)).find()) {
                 boolean ctor = m.group(1).equals("constructor");
                 String name = m.group(2);
                 String type = ctor ? name : null;
-                for (int j = i + 1; j < Math.min(lines.length, i + 12) && type == null; j++) {
+                List<List<String>> tried = new ArrayList<>();
+                for (int j = i + 1; j < Math.min(lines.length, i + TRIED_LINES) && !startsAnotherError(lines[j]); j++) {
                     Matcher na = NOT_APPLICABLE.matcher(clean(lines[j]));
-                    if (na.find()) type = Text.stripGenerics(na.group(1));
+                    if (!na.find()) continue;
+                    if (type == null) type = Text.stripGenerics(na.group(1));
+                    tried.add(paramTypes(na.group(3)));
                 }
                 int open = l.indexOf('(', m.start(2));
                 int close = l.lastIndexOf(')');
                 int args = open >= 0 && close > open ? countArgs(l.substring(open + 1, close)) : -1;
-                add(out, new Problem("apply", type, ctor ? "<init>" : name, where,
-                        "no suitable " + m.group(1) + " found for " + name + (type == null || ctor ? "" : " in " + type), args, null));
+                add(out, new Problem("apply", type, null, ctor ? "<init>" : name, where,
+                        "no suitable " + m.group(1) + " found for " + name + (type == null || ctor ? "" : " in " + type), args, null, tried));
             } else if ((m = PKG_MISSING.matcher(l)).find()) {
                 add(out, new Problem("package", m.group(1), null, where, "package " + m.group(1) + " does not exist"));
             } else if ((m = NOT_ABSTRACT.matcher(l)).find()) {
@@ -150,13 +204,36 @@ public final class ExplainError {
             } else if ((m = CANNOT_ACCESS.matcher(l)).find()) {
                 add(out, new Problem("access", m.group(1), null, where, "cannot access " + m.group(1)));
             }
-            if (out.size() > before && path != null) {
+            if (out.size() > before && site != null) {
                 String last = null;
                 for (String k : out.keySet()) last = k;
-                out.put(last, out.get(last).withFile(path));
+                out.put(last, out.get(last).at(site));
             }
         }
         return new ArrayList<>(out.values());
+    }
+
+    /** The source line javac printed under the error on line i (with a caret below it), or null. */
+    private static String echoedCode(String[] lines, int i) {
+        if (i + 2 >= lines.length || !CARET.matcher(lines[i + 2]).matches()) return null;
+        return lines[i + 1].strip();
+    }
+
+    /** A line that names a source file and line starts the next error: the lines of this one end before it. */
+    private static boolean startsAnotherError(String line) {
+        return FILE_LINE.matcher(clean(line)).find();
+    }
+
+    /** {@code String,Class<T#1>} or {@code java.lang.String, java.lang.Class<T>} as simple erased names: String, Class. */
+    private static List<String> paramTypes(String params) {
+        String t = params.trim();
+        if (t.isEmpty() || t.startsWith("no arguments")) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String p : Text.splitTopLevel(t, ',')) {
+            String simple = Text.lastSegment(Text.stripGenerics(p).replaceAll("#\\d+", "").replace("...", "[]").trim());
+            out.add(simple);
+        }
+        return out;
     }
 
     /** The problem named by the {@code symbol:} and {@code location:} lines after line i, or null if they are not there. */
@@ -164,6 +241,7 @@ public final class ExplainError {
         String symKind = null;
         String symName = null;
         String locType = null;
+        String locKind = null;
         for (int j = i + 1; j < Math.min(lines.length, i + SYMBOL_LINES); j++) {
             String lj = clean(lines[j]);
             if (lj.contains("cannot find symbol") || (lj.contains("error") && FILE_LINE.matcher(lj).find())) break;
@@ -175,25 +253,84 @@ public final class ExplainError {
             Matcher lm = LOCATION.matcher(lj);
             if (lm.find()) {
                 if (lm.group(1) != null) locType = lm.group(1).trim();
-                else if (!"package".equals(lm.group(2))) locType = lm.group(3).trim();
+                else if (!"package".equals(lm.group(2))) {
+                    locType = lm.group(3).trim();
+                    locKind = lm.group(2);
+                }
             }
         }
         if (symName == null) return null;
         String name = symName.contains("(") ? symName.substring(0, symName.indexOf('(')).trim() : symName;
         String type = locType == null ? null : Text.stripGenerics(locType).trim();
         String msg = "cannot find symbol: " + symKind + " " + symName + (type == null ? "" : " in " + type);
-        return new Problem("symbol:" + symKind, type, name, where, msg);
+        return new Problem("symbol:" + symKind, type, locKind, name, where, msg, -1, null, List.of());
     }
 
     private static Workspace.BuildState buildOf(Workspace ws, String file) {
         if (file == null) return null;
-        String f = file.startsWith("file:") ? file.replaceFirst("^file:/*", "/") : file;
-        if (f.matches("^/[A-Za-z]:[\\\\/].*")) f = f.substring(1); // Maven on Windows: /C:/x/Foo.java
         try {
-            return ws.buildOf(Path.of(f));
+            return ws.buildOf(Path.of(osPath(file)));
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** A source file path as a compiler printed it, in the form of this system: Maven on Windows prints /C:/x/Foo.java. */
+    static String osPath(String printed) {
+        String f = printed.startsWith("file:") ? printed.replaceFirst("^file:/*", "/") : printed;
+        if (f.matches("^/[A-Za-z]:[\\\\/].*")) f = f.substring(1);
+        return f;
+    }
+
+    /**
+     * The failing source file, if it can be read: an absolute path, a path relative to the workspace or one of its
+     * builds (javac run in a module), or a bare file name that only one project source file has. Only files inside the
+     * workspace or its builds, checked by the path before the file system is touched: the path comes from text the
+     * agent passed (on Windows a \\\\host\\share path would make the JVM contact that host).
+     */
+    static Path sourceFile(Workspace ws, String printed) {
+        if (printed == null) return null;
+        Path p;
+        try {
+            p = Path.of(osPath(printed));
+        } catch (InvalidPathException e) {
+            return null;
+        }
+        List<Path> roots = new ArrayList<>();
+        roots.add(ws.dir().toAbsolutePath().normalize());
+        for (Workspace.BuildState b : ws.builds()) roots.add(b.root.dir().toAbsolutePath().normalize());
+        Set<Path> found = new LinkedHashSet<>();
+        if (p.isAbsolute()) {
+            Path n = p.normalize();
+            if (roots.stream().anyMatch(n::startsWith)) found.add(n);
+        } else if (p.getNameCount() > 1) {
+            for (Path r : roots) {
+                Path f = r.resolve(p).normalize();
+                if (f.startsWith(r) && Files.isRegularFile(f)) found.add(f);
+            }
+        } else {
+            String name = p.getFileName().toString();
+            for (String bin : ws.projectClasses().find(name.replaceFirst("\\.java$", ""))) {
+                Path f = ws.projectClasses().file(bin);
+                if (f != null && f.getFileName().toString().equals(name)) found.add(f.toAbsolutePath().normalize());
+            }
+        }
+        if (found.size() != 1) return null; // two files with that name or path: which one failed is unknown
+        Path f = found.iterator().next();
+        try {
+            if (!f.toString().endsWith(".java") || !Files.isRegularFile(f) || Files.size(f) > MAX_SOURCE_BYTES) return null;
+            Path real = f.toRealPath();
+            for (Path r : roots) {
+                try {
+                    if (real.startsWith(r.toRealPath())) return real;
+                } catch (IOException e) {
+                    // a build directory that is gone: the other roots may still hold the file
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // unreadable: no evidence from this file
+        }
+        return null;
     }
 
     private static void add(Map<String, Problem> out, Problem p) {
@@ -259,7 +396,7 @@ public final class ExplainError {
         return sb.toString();
     }
 
-    static String explain(Resolver rs, Workspace ws, Problem p, Style st) throws IOException {
+    static String explain(Resolver rs, Workspace ws, TypeChoice types, Problem p, Style st) throws IOException {
         String kind = p.kind();
         if (kind.equals("package")) return explainPackage(rs, ws, p.type(), p.file());
         if (kind.equals("access")) return explainClass(rs, ws, p.type(), st);
@@ -280,27 +417,26 @@ public final class ExplainError {
             return s;
         }
         ClassRef ref = rs.ref(classes.get(0));
-        if (classes.size() > 1 && p.name() != null && !kind.equals("abstract")) {
-            // Several classes with this simple name: the one that has the member is the one the code uses.
-            for (String b : classes.subList(0, Math.min(25, classes.size()))) {
-                if (rs.findMember(rs.ref(b), p.name()) != null) {
-                    ref = rs.ref(b);
-                    break;
-                }
-            }
+        String assumed = "";
+        if (classes.size() > 1 && p.name() != null) {
+            TypeChoice.Choice choice = types.choose(p, classes);
+            if (choice.chosen() == null) return types.ambiguous(p, choice, st);
+            ref = choice.chosen();
+            assumed = "Assumed " + ref.javaName() + ": " + choice.reason() + "; other classes are named '"
+                    + Text.lastSegment(p.type()) + "' too.\n";
         }
         ClassModel cm = ClassModel.read(ref);
         String head = ref.javaName() + " (" + rs.where(ref) + ")";
 
-        if (kind.equals("abstract")) return abstractMethods(rs, cm, head);
+        if (kind.equals("abstract")) return assumed + abstractMethods(rs, cm, head);
 
         Resolver.MemberMatch mm = rs.findMember(ref, p.name());
-        if (mm != null && !mm.methods().isEmpty()) return overloads(rs, ref, head, mm, p, st);
+        if (mm != null && !mm.methods().isEmpty()) return assumed + overloads(rs, ref, head, mm, p, st);
         if (mm != null && mm.field() != null) {
-            return "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
+            return assumed + "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
                     + "). Check visibility and static/instance access.\n";
         }
-        return noSuchMember(rs, cm, head, p.name(), st);
+        return assumed + noSuchMember(rs, cm, head, p.name(), st);
     }
 
     private static String abstractMethods(Resolver rs, ClassModel cm, String head) {

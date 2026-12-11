@@ -56,7 +56,7 @@ stdout. CI runs the same steps on Linux, macOS and Windows.
 |---|---|
 | `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
 | `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
-| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`) |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher) |
 | `testprojects/` | fixture workspace for manual and CI checks |
 
 Packages of the core (`dev.jnav`):

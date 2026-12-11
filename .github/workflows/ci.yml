@@ -114,6 +114,7 @@ jobs:
           export JNAV_JAVA_HOME="$JAVA_HOME"
           {
             node "$JNAV_LAUNCHER" version
+            node "$JNAV_LAUNCHER" explain-error --help | grep -F "jnav explain-error"
             node "$JNAV_LAUNCHER" trust testprojects/workspace
             node "$JNAV_LAUNCHER" status --project testprojects/workspace
             node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \

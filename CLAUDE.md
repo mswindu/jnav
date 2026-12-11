@@ -12,7 +12,7 @@ Need JDK 21+ (25 recommended), Maven, Node.js 20+. Run from the repository root 
 node tools/build.mjs                    # unit + launcher tests, shaded jar (npm/lib/jnav-core.jar), dist/jnav-<ver>.tgz
 node tools/build.mjs --skip-tests       # same without tests
 cd core && mvn -q test                  # unit tests only
-node --test tools/init.test.mjs         # launcher tests (`jnav init`), fake HOME
+node --test tools/init.test.mjs tools/launcher.test.mjs  # launcher tests (`jnav init`: fake HOME; JVM flags)
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -59,15 +59,17 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `MemberExtractor`
     (member ranges via JavaParser).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
-    `Lookup`, `SourceOp`, `ExplainError`, `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
+    `Lookup`, `SourceOp`, `ExplainError` (`TypeChoice`: which class a simple name in javac output means),
+    `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
     `Text`, `Hashing`, `PathText` = a directory inside free text, `Deadline` = what is left of an MCP call's time).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
   `mcp-config`, `java` and `init` (`npm/bin/init.js`: agents' user-level settings) itself (no JVM). Its
   `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md` (and `jnav init` writes); both READMEs quote it
   verbatim and `build.mjs` fails if they drift apart.
-- `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs`. `testprojects/workspace/` — fixture: Gradle Kotlin DSL
-  (version catalog, toolchain 17, extra source set) and multi-module Maven with an uninstalled sibling module.
+- `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs`, `launcher.test.mjs` (JVM flags).
+  `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog, toolchain 17, extra source set) and
+  multi-module Maven with an uninstalled sibling module.
 
 ## Rules that are easy to break
 

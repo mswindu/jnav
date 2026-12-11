@@ -53,6 +53,10 @@ public final class Main {
         List<String> args = new ArrayList<>(Arrays.asList(argv).subList(1, argv.length));
         if (!cmd.equals("mcp")) out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         int code = 0;
+        if (!args.isEmpty() && (args.get(0).equals("--help") || args.get(0).equals("-h"))) {
+            usage(); // "jnav explain-error --help" must not read a file named --help
+            System.exit(0);
+        }
         try {
             switch (cmd) {
                 case "mcp" -> {

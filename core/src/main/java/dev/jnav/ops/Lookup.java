@@ -433,7 +433,8 @@ public final class Lookup {
             SourceText stx = found.text();
             sb.append('\n');
             if (newOwner) {
-                if (!oc.ref.binaryName().equals(requested.binaryName())) {
+                // with one owner for all overloads the header already said where they are declared
+                if (inherited && !oc.ref.binaryName().equals(requested.binaryName())) {
                     sb.append("Declared in ").append(oc.ref.javaName()).append(" (inherited by ").append(requested.javaName()).append(")");
                     if (oc.ref.container() != cm.ref.container()) sb.append(", from ").append(rs.where(oc.ref));
                     sb.append('\n');
