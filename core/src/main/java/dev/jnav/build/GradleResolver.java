@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -53,7 +54,7 @@ public final class GradleResolver {
             else res.failure("Gradle finished with errors: " + reason);
         }
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), res.artifacts(), res.failures, error, notes,
-                res.javaRelease, null);
+                res.javaRelease, null, null, leavesRoot(res, root.dir()));
     }
 
     private static Attempt attempt(BuildRoot root, Path init, Path workDir, Integer jvm) throws IOException {
@@ -96,7 +97,10 @@ public final class GradleResolver {
             for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
                 String[] t = line.split("\t");
                 switch (t[0]) {
-                    case "PROJECT" -> project = t.length > 1 ? t[1] : "?";
+                    case "PROJECT" -> {
+                        project = t.length > 1 ? t[1] : "?";
+                        if (t.length > 2) res.projectDirs.add(t[2]);
+                    }
                     case "CONF" -> {
                         conf = t.length > 1 ? t[1] : "?";
                         rank = configurationRank(conf);
@@ -117,6 +121,30 @@ public final class GradleResolver {
             }
         }
         return files.size();
+    }
+
+    /**
+     * Whether a project of the build lies outside its root ({@code project(':x').projectDir = file('../x')}): its build
+     * files are not in the cache key, so the list must not be shared with copies of the build. The key already ties
+     * itself to such paths when it sees them in the build files; this catches what that text scan misses.
+     */
+    static boolean leavesRoot(Resolution res, Path root) {
+        Path given = root.toAbsolutePath().normalize();
+        Path real;
+        try {
+            real = root.toRealPath();
+        } catch (IOException e) {
+            real = given;
+        }
+        for (String d : res.projectDirs) {
+            try {
+                Path p = Path.of(d).toAbsolutePath().normalize();
+                if (!p.startsWith(given) && !p.startsWith(real)) return true;
+            } catch (InvalidPathException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static int configurationRank(String conf) {

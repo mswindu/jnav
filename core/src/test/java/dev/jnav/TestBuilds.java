@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
@@ -139,7 +140,8 @@ public final class TestBuilds {
     /**
      * A complete build in {@code dir} with these jars, stored in the jnav cache as if Gradle or Maven had resolved
      * it, so a new {@code Workspace} serves it as READY without running a build tool. Maven if the test wrote a
-     * {@code pom.xml}, else Gradle with an empty {@code settings.gradle} (its cache key depends only on the build files).
+     * {@code pom.xml}, else Gradle with an otherwise empty {@code settings.gradle}. The build files carry the build's
+     * path (see {@link #settingsGradle}), so builds of different tests never share a cache key.
      */
     public static BuildRoot build(Path dir, Artifact... artifacts) throws IOException {
         return store(dir, List.of(artifacts), List.of(), null, null);
@@ -165,14 +167,31 @@ public final class TestBuilds {
         Files.createDirectories(dir);
         BuildRoot root;
         if (Files.isRegularFile(dir.resolve("pom.xml"))) {
+            Path pom = dir.resolve("pom.xml");
+            String marker = "<!-- " + dir.toAbsolutePath() + " -->";
+            if (!Files.readString(pom).contains(marker)) Files.writeString(pom, marker + "\n", StandardOpenOption.APPEND);
             root = new BuildRoot(dir, BuildRoot.Kind.MAVEN);
         } else {
-            if (!Files.exists(dir.resolve("settings.gradle"))) Files.writeString(dir.resolve("settings.gradle"), "");
+            Path settings = dir.resolve("settings.gradle");
+            // also when an older run left a settings.gradle without the marker in a fixed directory
+            if (!Files.exists(settings) || !Files.readString(settings).contains("// " + dir.toAbsolutePath())) {
+                settingsGradle(dir, Files.exists(settings) ? Files.readString(settings) : "");
+            }
             root = new BuildRoot(dir, BuildRoot.Kind.GRADLE);
         }
         ClasspathCache.store(root, new ResolvedBuild(dir.toString(), BuildInputs.key(root), System.currentTimeMillis(),
                 artifacts, failures, null, List.of(), javaRelease, hint));
         return root;
+    }
+
+    /**
+     * Writes {@code settings.gradle} with this content and a comment naming the directory. The cache key of a build
+     * depends only on its build files, not on its path, and the test cache is shared by the whole run (and kept
+     * between runs): equal build files in two tests would share one cache entry.
+     */
+    public static Path settingsGradle(Path dir, String content) throws IOException {
+        Files.createDirectories(dir);
+        return Files.writeString(dir.resolve("settings.gradle"), content + "\n// " + dir.toAbsolutePath() + "\n");
     }
 
     private static void compile(Path classes, List<String> sources) {

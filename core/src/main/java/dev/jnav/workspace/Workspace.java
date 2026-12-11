@@ -58,6 +58,8 @@ public final class Workspace {
         public volatile String message;
         public volatile boolean stale;
         public volatile long startedAt;
+        /** When the cache entry for the key last changed, as seen by the last resolution (0: there was none). */
+        volatile long seenEntry;
         /** Re-resolving because the build files changed: calls wait for it, as for the first resolution. */
         public volatile boolean refreshing;
         /**
@@ -242,8 +244,10 @@ public final class Workspace {
     private boolean settleWithoutTool(BuildState b) {
         String key = BuildInputs.key(b.root);
         b.key = key;
-        ResolvedBuild cached = ClasspathCache.load(key);
+        b.seenEntry = ClasspathCache.stamp(key);
+        ResolvedBuild cached = ClasspathCache.load(key, b.root);
         if (cached != null) {
+            ClasspathCache.remember(b.root, cached);
             ready(b, cached, false, null);
             return true;
         }
@@ -265,8 +269,11 @@ public final class Workspace {
                     + " (the first run can take several minutes)...");
         }
         ResolvedBuild res = ClasspathCache.withLock(key, () -> {
-            ResolvedBuild again = ClasspathCache.load(key);
-            if (again != null) return again;
+            ResolvedBuild again = ClasspathCache.load(key, b.root);
+            if (again != null) {
+                ClasspathCache.remember(b.root, again); // another copy of the build resolved it meanwhile
+                return again;
+            }
             Path work = ClasspathCache.workDir(key);
             ResolvedBuild r = tools.run(b.root, key, work);
             if (r.usable()) ClasspathCache.store(b.root, r);
@@ -420,13 +427,18 @@ public final class Workspace {
             boolean again;
             boolean wait = false;
             if (b.status == Status.UNTRUSTED) {
-                again = Trust.isTrusted(b.root.dir());
+                again = Trust.isTrusted(b.root.dir()) || newSharedList(b);
             } else if (b.status == Status.FAILED) {
                 again = now - b.startedAt > RETRY_FAILED_MS;
             } else if (!BuildInputs.key(b.root).equals(b.key)) {
                 again = wait = true;
             } else if (b.stale) {
-                again = wait = Trust.isTrusted(b.root.dir()) && now - b.startedAt > RETRY_FAILED_MS;
+                if (Trust.isTrusted(b.root.dir())) {
+                    again = wait = now - b.startedAt > RETRY_FAILED_MS;
+                } else {
+                    // calls go on with the outdated list meanwhile: the resolver may be busy with another build's tool
+                    again = newSharedList(b);
+                }
             } else {
                 again = b.result != null && b.result.partial() && now - b.result.timestamp() > ClasspathCache.PARTIAL_TTL_MS
                         && now - b.startedAt > ClasspathCache.PARTIAL_TTL_MS;
@@ -455,6 +467,18 @@ public final class Workspace {
             }
         }
         if (jarsChanged) rebuildIndex();
+    }
+
+    /**
+     * Whether another copy of this untrusted build (a git worktree, a clone with the same build files) stored a list
+     * since this build last looked: it can be served without running anything here.
+     */
+    private static boolean newSharedList(BuildState b) {
+        // b.key: the build files did not change since (a change is handled before), so no new key is computed
+        String key = b.key;
+        if (key == null) return false;
+        long stamp = ClasspathCache.stamp(key);
+        return stamp != 0 && stamp != b.seenEntry;
     }
 
     /** Java release of each build whose release is known, by build name. */

@@ -15,6 +15,8 @@ final class Resolution {
     final List<String> failures = new ArrayList<>();
     /** Files below this directory are jnav's own stand-ins, not dependencies. */
     Path ignoreUnder;
+    /** Directories of the build's projects as Gradle reports them. */
+    final List<String> projectDirs = new ArrayList<>();
     /** Lowest Java release the build's modules compile for, or null if unknown. */
     Integer javaRelease;
 

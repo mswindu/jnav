@@ -74,7 +74,7 @@ class StatusOpTest {
     void outdatedListIsMarked() throws IOException {
         Path build = dir.resolve("build");
         TestBuilds.build(build, artifact());
-        Files.writeString(build.resolve("settings.gradle"), "rootProject.name = 'changed'\n");
+        TestBuilds.settingsGradle(build, "rootProject.name = 'changed'\n");
         String out = status(build);
         assertTrue(out.contains("): ready, outdated list\n"), out);
         assertTrue(out.contains("results may be incomplete"), out);
@@ -82,7 +82,7 @@ class StatusOpTest {
 
     @Test
     void untrustedBuildSaysHowToTrustIt() throws IOException {
-        Files.writeString(dir.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(dir, "");
         String out = status(dir);
         assertTrue(out.contains("): untrusted\n"), out);
         assertTrue(out.contains("not trusted: run `jnav trust \"" + dir.toAbsolutePath() + "\"` to allow running Gradle"), out);

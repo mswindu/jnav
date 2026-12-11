@@ -379,7 +379,7 @@ class LookupDepsTest {
 
     @Test
     void unknownClassInAnUntrustedBuildMayBeMissing() throws IOException {
-        Files.writeString(dir.resolve("settings.gradle"), "");
+        TestBuilds.settingsGradle(dir, "");
 
         String out = lookup(dir, "org.nowhere.Missing");
         assertTrue(out.contains(INCOMPLETE), out);
@@ -401,7 +401,7 @@ class LookupDepsTest {
     @Test
     void unknownClassWithAnOutdatedListMayBeMissing() throws IOException {
         TestBuilds.build(dir);
-        Files.writeString(dir.resolve("settings.gradle"), "rootProject.name = 'changed'\n");
+        TestBuilds.settingsGradle(dir, "rootProject.name = 'changed'\n");
 
         String out = lookup(dir, "org.nowhere.Missing");
         assertTrue(out.contains(INCOMPLETE), out);
