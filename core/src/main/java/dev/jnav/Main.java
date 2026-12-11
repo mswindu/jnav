@@ -320,6 +320,7 @@ public final class Main {
                                                             --arg <arg>, --env NAME=value, --plugin-version <v>,
                                                             --compile, --reset
                   jnav cache clean                          delete cached dependency lists and decompiled code
+                  jnav init [--yes] [--dry-run] [--remove]  set up the coding agents found on this machine
                   jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
                   jnav java                                 show which JDK runs jnav
                   jnav version
