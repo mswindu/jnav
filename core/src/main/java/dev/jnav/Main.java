@@ -56,7 +56,9 @@ public final class Main {
         try {
             switch (cmd) {
                 case "mcp" -> {
-                    McpServer.runStdio(projectDir(args));
+                    boolean pinned = args.contains("--project") || args.contains("-p")
+                            || System.getenv("JNAV_PROJECT_DIR") != null && !System.getenv("JNAV_PROJECT_DIR").isBlank();
+                    McpServer.runStdio(projectDir(args), pinned);
                     System.exit(0);
                 }
                 case "lookup" -> {

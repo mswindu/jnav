@@ -224,8 +224,8 @@ function printMcpConfig(args) {
       `claude mcp add --scope user jnav -- ${JSON.stringify(process.execPath)} ${JSON.stringify(__filename)} mcp\n` +
       (project
         ? ''
-        : '\nThe server searches the directory the agent starts it in. If your agent starts it elsewhere,\n' +
-          'run `jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
+        : "\nThe server searches the agent's project folder (MCP roots) or the directory the agent starts it in.\n" +
+          'If your agent supports neither, run `jnav mcp-config --project <workspace dir>` to pin the directory.\n') +
       "\nAgent instructions: add this to AGENTS.md, CLAUDE.md or your agent's instruction file,\n" +
       'so the model calls jnav instead of guessing library APIs:\n\n' +
       AGENT_INSTRUCTIONS +

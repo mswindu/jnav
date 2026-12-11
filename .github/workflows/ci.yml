@@ -118,6 +118,8 @@ jobs:
             node "$JNAV_LAUNCHER" status --project testprojects/workspace
             node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed"
+            node tools/mcp-smoke.mjs --strict --roots --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
+              "RestClient.Builder.baseUrl"
           } 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
       - name: Upload package

@@ -164,8 +164,10 @@ jnav mcp-config
 `jnav mcp-config` prints ready-to-paste entries with absolute paths (they work on Windows too): JSON `mcpServers` for
 most clients, TOML for Codex, and a `claude mcp add` command for Claude Code.
 
-The server looks for builds in the directory the agent starts it in. Started inside a build, it uses that build.
-Started in a workspace folder, it uses every build below it. If your agent starts servers elsewhere, pin the directory:
+The server looks for builds in the agent's project folder: the folder the agent reports through MCP roots (Claude Code,
+VS Code and other clients that support them), else the directory the agent starts the server in. In a build it uses
+that build; in a workspace folder, every build below it. If your agent supports neither, pin the directory (a pinned
+directory wins over the agent's folder):
 
 ```
 jnav mcp-config --project ~/work/my-workspace

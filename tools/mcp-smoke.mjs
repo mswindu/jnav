@@ -1,13 +1,17 @@
 // Smoke test of the MCP server over stdio, as an agent would use it.
-// Usage: node tools/mcp-smoke.mjs [--strict] [--launcher <jnav.js>] [--timeout <seconds>] <project dir> ["query" ...]
+// Usage: node tools/mcp-smoke.mjs [--strict] [--roots] [--launcher <jnav.js>] [--timeout <seconds>] <project dir> ["query" ...]
 // Checks that stdout carries only JSON-RPC and prints each tool answer with its time.
 // --strict: also fail if an answer is an error or says that results may be incomplete
 // (resolve dependencies first, e.g. with `jnav status`).
 // --launcher: the jnav.js to run (default: npm/bin/jnav.js of this tree; CI passes the one of the installed package).
+// --roots: start the server in an empty temporary directory and tell it the project through MCP roots (roots/list),
+// as clients such as Claude Code and VS Code do; fails if the server does not ask.
 // --timeout: fail if the whole check takes longer (default 300 s), instead of hanging until the CI job times out.
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -36,12 +40,16 @@ const wrapper = path.resolve(option('--launcher', path.join(here, '..', 'npm', '
 const timeoutSeconds = Number(option('--timeout', '300'));
 if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) usage('--timeout needs a number of seconds > 0');
 const strict = argv.includes('--strict');
-const positional = argv.filter((a) => a !== '--strict');
+const roots = argv.includes('--roots');
+const positional = argv.filter((a) => a !== '--strict' && a !== '--roots');
 const projectDir = path.resolve(positional[0] || '.');
 const queries = positional.slice(1);
 if (queries.length === 0) queries.push('RestClient.Builder.baseUrl', 'NoSuchClassAnywhere');
 
-const child = spawn(process.execPath, [wrapper, 'mcp'], { cwd: projectDir, stdio: ['pipe', 'pipe', 'inherit'] });
+// with --roots the server's own directory has no build: only the roots can lead it to the project
+const cwd = roots ? fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-smoke-')) : projectDir;
+const child = spawn(process.execPath, [wrapper, 'mcp'], { cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+let rootsAsked = 0;
 let buf = '';
 const waiting = new Map();
 let failures = 0;
@@ -85,6 +93,18 @@ child.stdout.on('data', (chunk) => {
       failures++;
       continue;
     }
+    if (msg.method !== undefined && msg.id !== undefined) {
+      // a request of the server to the client
+      if (msg.method === 'roots/list' && roots) {
+        rootsAsked++;
+        const result = { roots: [{ uri: pathToFileURL(projectDir).href, name: path.basename(projectDir) }] };
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n');
+        console.log(`roots/list: answered ${result.roots[0].uri}`);
+      } else {
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }) + '\n');
+      }
+      continue;
+    }
     const w = waiting.get(msg.id);
     if (w) {
       waiting.delete(msg.id);
@@ -103,7 +123,7 @@ function request(method, params) {
 const t0 = Date.now();
 const init = await request('initialize', {
   protocolVersion: '2025-06-18',
-  capabilities: {},
+  capabilities: roots ? { roots: { listChanged: true } } : {},
   clientInfo: { name: 'smoke', version: '1' },
 });
 console.log(`initialize: ${init.result?.serverInfo?.name} ${init.result?.serverInfo?.version}, protocol ${init.result?.protocolVersion} (${Date.now() - t0} ms)`);
@@ -124,6 +144,11 @@ for (const q of queries) {
     console.error(`STRICT: unexpected answer for "${q}"`);
     failures++;
   }
+}
+
+if (roots && rootsAsked === 0) {
+  console.error('ROOTS: the server did not ask for roots/list');
+  failures++;
 }
 
 const ping = await request('ping', {});
