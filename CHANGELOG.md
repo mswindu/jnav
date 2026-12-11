@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   untrusted build shows its old list as outdated until `jnav trust`).
 - The cache key of a Gradle build also covers `local.properties` and `gradle.properties` in `GRADLE_USER_HOME`
   (before, always `~/.gradle`).
+- MCP: the server asks the agent for its project folder (MCP roots) and searches there, so clients that support roots
+  and start servers in another directory no longer need `jnav mcp-config --project`. A directory pinned with `--project` or
+  `JNAV_PROJECT_DIR` still wins; a server started inside one of the agent's folders keeps its directory. A relative
+  `project_dir` (for example `.`) now means a folder inside the project, not inside the server's start directory.
 
 ## [0.2.2] - 2026-12-11
 
