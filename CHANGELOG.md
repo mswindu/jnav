@@ -6,8 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-11
+
 ### Changed
 
+- README (English and Russian): a quick start with what each step should print, how jnav works, troubleshooting by
+  symptom, update steps, and commands for macOS/Linux, PowerShell and cmd where shells differ.
 - MCP: tool calls run in parallel (a quick call no longer waits behind a slow one), and every call is answered
   within about 50 s of its arrival: time waiting in the queue counts against the wait for dependency resolution, and
   decompilations get what is left of the call. A decompilation that takes longer goes on in the background and is
@@ -122,7 +126,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/mswindu/jnav/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mswindu/jnav/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mswindu/jnav/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/mswindu/jnav/compare/v0.1.0...v0.1.1
