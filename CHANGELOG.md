@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `java_lookup` of a library (`com.acme:billing-client`, with or without a version, also as `com.acme.billing-client` or just
   `billing-client`) or of a package lists its classes by package, and for a library its configuration files. Large libraries
-  are listed by packages with the number of classes.
+  are listed by packages with the number of classes. `java_source` answers such names the same way.
 
 ### Changed
 
