@@ -36,6 +36,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -63,6 +66,8 @@ public final class McpServer {
     static final Duration REQUEST_BUDGET = FIRST_WAIT.plusSeconds(dev.jnav.source.Decompiler.TIMEOUT_SECONDS);
     /** Tool calls run at the same time: clients call read-only tools in parallel, and most of a call is waiting. */
     static final int POOL_SIZE = 4;
+
+    private static final Set<String> OTHER_PARAMETERS = Set.of("project_dir", "all_members", "artifact", "from_line", "to_line");
 
     static final String INSTRUCTIONS = "jnav shows the real code of the Java libraries (jar dependencies, including internal "
             + "company libraries) and JDK classes used by this project, in the exact versions on the project's classpath. "
@@ -477,7 +482,8 @@ public final class McpServer {
     /** @param arrived {@link System#nanoTime} when the call arrived: the time it waited in the queue counts */
     JsonObject callTool(JsonObject params, long arrived) {
         String name = str(params, "name");
-        JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject() ? params.getAsJsonObject("arguments") : new JsonObject();
+        JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
+                ? snakeCaseNames(params.getAsJsonObject("arguments")) : new JsonObject();
         String text;
         boolean isError = false;
         long t0 = System.currentTimeMillis();
@@ -514,17 +520,21 @@ public final class McpServer {
         if (firstWait.isNegative()) firstWait = Duration.ZERO;
         return switch (name == null ? "" : name) {
             case "java_lookup" -> {
-                String q = first(args, "query", "name", "class", "symbol");
+                String q = mainArgument(args, "query", "name", "class", "symbol");
                 if (q == null) throw new BadRequest("Missing 'query'. Example: {\"query\": \"RestClient.Builder.baseUrl\"}");
                 yield Lookup.run(ws.index(firstWait), ws, q, bool(args, "all_members"), Style.MCP);
             }
             case "java_source" -> {
-                String n = first(args, "name", "class", "query", "path");
+                String n = mainArgument(args, "name", "class", "query", "path");
                 yield SourceOp.run(ws.index(firstWait), ws, n, integer(args, "from_line"), integer(args, "to_line"),
                         str(args, "artifact"), Style.MCP);
             }
             case "java_explain_error" -> {
-                String o = first(args, "compiler_output", "output", "error", "text");
+                String o = mainArgument(args, "compiler_output", "output", "error", "text");
+                if (o == null) {
+                    throw new BadRequest("Missing 'compiler_output'. Pass the error output of the build, including the "
+                            + "'symbol:' and 'location:' lines: {\"compiler_output\": \"App.java:3: error: cannot find symbol ...\"}");
+                }
                 yield ExplainError.run(ws.index(firstWait), ws, o, Style.MCP);
             }
             default -> throw new BadRequest("Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.");
@@ -565,6 +575,28 @@ public final class McpServer {
         if (e == null || e.isJsonNull()) return null;
         String s = e.isJsonPrimitive() ? e.getAsString() : e.toString();
         return s.isBlank() ? null : s;
+    }
+
+    /** {@code projectDir} and {@code project-dir} as {@code project_dir}; a name already spelled that way wins. */
+    private static JsonObject snakeCaseNames(JsonObject args) {
+        JsonObject out = new JsonObject();
+        for (Map.Entry<String, JsonElement> e : args.entrySet()) {
+            String name = e.getKey().replaceAll("([a-z0-9])([A-Z])", "$1_$2").replace('-', '_').toLowerCase(Locale.ROOT);
+            if (name.equals(e.getKey()) || !args.has(name)) out.add(name, e.getValue());
+        }
+        return out;
+    }
+
+    /**
+     * The argument a tool cannot do without: under one of these names or, if there is none, the only text under a name no
+     * tool has. Clients may give the model just the names of the tools and load their parameters on request; a model that
+     * skips this guesses, and an ignored argument would get a wrong answer instead of an error.
+     */
+    private static String mainArgument(JsonObject args, String... names) {
+        String known = first(args, names);
+        if (known != null) return known;
+        List<String> others = args.keySet().stream().filter(k -> !OTHER_PARAMETERS.contains(k) && str(args, k) != null).toList();
+        return others.size() == 1 ? str(args, others.get(0)) : null;
     }
 
     private static String first(JsonObject o, String... keys) {

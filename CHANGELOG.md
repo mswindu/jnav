@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
   nothing to call. "No such member" answers for such classes name the inherited methods too.
 
+### Fixed
+
+- MCP tools accept their main argument under a guessed name (`compilerOutput` or `query` instead of `compiler_output`) and
+  other names in camelCase. Claude Code can give the model only the names of the tools; `java_explain_error` then ignored
+  the argument and answered that there were no compile errors. Without any usable argument it now says which one is missing.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

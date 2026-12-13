@@ -347,10 +347,32 @@ class McpServerTest {
     }
 
     @Test
-    void explainErrorWithoutOutputListsWhatIsSupportedAndIsNotAnError() {
+    void explainErrorWithoutOutputIsAnErrorThatNamesTheParameter() {
         JsonObject r = call("java_explain_error", "{}");
-        assertFalse(isError(r));
-        assertTrue(text(r).startsWith("No supported compile errors found."), text(r));
+        assertTrue(isError(r));
+        assertTrue(text(r).startsWith("Missing 'compiler_output'."), text(r));
+    }
+
+    /** Seen with a real agent: the client had loaded only the names of the tools, and the model guessed the parameter. */
+    @Test
+    void theMainParameterIsFoundUnderAGuessedName() {
+        String output = "\"App.java:3: error: cannot find symbol\\n  symbol:   method helo(String)\\n  location: class org.lib.Greeter\"";
+        for (String guessed : List.of("query", "compilerOutput", "compiler-output", "log")) {
+            JsonObject r = call("java_explain_error", "{\"" + guessed + "\": " + output + ", \"projectDir\": " + json(project) + "}");
+            assertFalse(isError(r), text(r));
+            assertTrue(text(r).contains("has no member 'helo'"), guessed + ": " + text(r));
+        }
+        JsonObject r = call("java_lookup", "{\"class_name\": \"Greeter\", \"projectDir\": " + json(project) + "}");
+        assertTrue(text(r).startsWith("public class Greeter"), text(r));
+        r = call("java_source", "{\"className\": \"org.lib.Greeter\", \"fromLine\": 1, \"toLine\": 5, \"project_dir\": " + json(project) + "}");
+        assertTrue(text(r).contains("Lines 1-5 of "), text(r));
+    }
+
+    @Test
+    void severalUnknownParametersAreNotGuessed() {
+        JsonObject r = call("java_explain_error", "{\"file\": \"App.java\", \"message\": \"cannot find symbol\"}");
+        assertTrue(isError(r));
+        assertTrue(text(r).startsWith("Missing 'compiler_output'."), text(r));
     }
 
     @Test
