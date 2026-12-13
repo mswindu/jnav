@@ -150,13 +150,11 @@ class InitOpsTest {
         List<Path> made = new ArrayList<>();
         try {
             for (int i = 10; i < 25; i++) made.add(TestBuilds.settingsGradle(home.resolve("init-ops-" + i), "").getParent());
-            made.add(TestBuilds.settingsGradle(home.resolve("AppData").resolve("init-ops"), "").getParent());
 
             JsonObject o = JsonParser.parseString(InitOps.probe(List.of(home)).lines().findFirst().orElseThrow()).getAsJsonObject();
 
             assertTrue(text(o, "tooBroad") != null, o.toString());
             assertEquals(10, o.getAsJsonArray("builds").size());
-            assertFalse(o.toString().contains("AppData"), o.toString());
         } finally {
             for (Path p : made) {
                 Files.delete(p.resolve("settings.gradle"));

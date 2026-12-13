@@ -57,6 +57,12 @@ public final class ExplainError {
     private static final Pattern PKG_MISSING = Pattern.compile("package (\\S+) does not exist");
     private static final Pattern NOT_ABSTRACT = Pattern.compile("does not override abstract method (\\w+)\\((.*?)\\) in (\\S+)");
     private static final Pattern CANNOT_ACCESS = Pattern.compile("(?:cannot access|class file for) ([\\w.$]+)");
+    /** A type name inside the argument types of a call: {@code org.x.Options} and {@code Class} in {@code org.x.Options,Class<T>}. */
+    private static final Pattern TYPE_NAME = Pattern.compile("(?:\\w+\\.)*[A-Z]\\w*");
+    private static final int MAX_ARGUMENT_TYPES = 4;
+    private static final int MAX_OFFERED_METHODS = 25;
+    /** Methods that say what a type holds, not what it can do. */
+    private static final Pattern PLAIN_METHOD = Pattern.compile("(?:get|set|is)[A-Z].*|equals|hashCode|toString");
     /** Lines after "cannot find symbol" searched for its symbol: and location: lines. */
     private static final int SYMBOL_LINES = 15;
     private static final Pattern PS_ERROR_ID = Pattern.compile("\\s*\\+\\s*FullyQualifiedErrorId\\s*:\\s*NativeCommandError\\s*");
@@ -71,15 +77,16 @@ public final class ExplainError {
      * @param argCount number of arguments at the call site, or -1 if unknown
      * @param site     where the error is, or null
      * @param tried    simple parameter types of the overloads javac says it tried (empty if none)
+     * @param arguments argument types of a call of a missing method as javac printed them; empty if unknown
      */
     record Problem(String kind, String type, String typeKind, String name, String where, String message, int argCount,
-                   Site site, List<List<String>> tried) {
+                   Site site, List<List<String>> tried, String arguments) {
         Problem(String kind, String type, String name, String where, String message) {
-            this(kind, type, null, name, where, message, -1, null, List.of());
+            this(kind, type, null, name, where, message, -1, null, List.of(), "");
         }
 
         Problem at(Site s) {
-            return new Problem(kind, type, typeKind, name, where, message, argCount, s, tried);
+            return new Problem(kind, type, typeKind, name, where, message, argCount, s, tried, arguments);
         }
 
         String file() {
@@ -178,7 +185,7 @@ public final class ExplainError {
                     if (rm.find()) tried.add(paramTypes(rm.group(1)));
                 }
                 add(out, new Problem("apply", type, m.group(3), ctor ? "<init>" : m.group(2), where,
-                        m.group(1) + " " + m.group(2) + " in " + type + " cannot be applied to the given arguments", args, null, tried));
+                        m.group(1) + " " + m.group(2) + " in " + type + " cannot be applied to the given arguments", args, null, tried, ""));
             } else if ((m = NO_SUITABLE.matcher(l)).find()) {
                 boolean ctor = m.group(1).equals("constructor");
                 String name = m.group(2);
@@ -194,7 +201,7 @@ public final class ExplainError {
                 int close = l.lastIndexOf(')');
                 int args = open >= 0 && close > open ? countArgs(l.substring(open + 1, close)) : -1;
                 add(out, new Problem("apply", type, null, ctor ? "<init>" : name, where,
-                        "no suitable " + m.group(1) + " found for " + name + (type == null || ctor ? "" : " in " + type), args, null, tried));
+                        "no suitable " + m.group(1) + " found for " + name + (type == null || ctor ? "" : " in " + type), args, null, tried, ""));
             } else if ((m = PKG_MISSING.matcher(l)).find()) {
                 add(out, new Problem("package", m.group(1), null, where, "package " + m.group(1) + " does not exist"));
             } else if ((m = NOT_ABSTRACT.matcher(l)).find()) {
@@ -260,10 +267,12 @@ public final class ExplainError {
             }
         }
         if (symName == null) return null;
-        String name = symName.contains("(") ? symName.substring(0, symName.indexOf('(')).trim() : symName;
+        int open = symName.indexOf('(');
+        String name = open < 0 ? symName : symName.substring(0, open).trim();
+        String arguments = open < 0 ? "" : symName.substring(open + 1);
         String type = locType == null ? null : Text.stripGenerics(locType).trim();
         String msg = "cannot find symbol: " + symKind + " " + symName + (type == null ? "" : " in " + type);
-        return new Problem("symbol:" + symKind, type, locKind, name, where, msg, -1, null, List.of());
+        return new Problem("symbol:" + symKind, type, locKind, name, where, msg, -1, null, List.of(), arguments);
     }
 
     private static Workspace.BuildState buildOf(Workspace ws, String file) {
@@ -436,7 +445,33 @@ public final class ExplainError {
             return assumed + "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
                     + "). Check visibility and static/instance access.\n";
         }
-        return assumed + noSuchMember(rs, cm, head, p.name(), st);
+        return assumed + noSuchMember(rs, cm, head, p.name(), st) + offeredByArguments(rs, ref, p.arguments(), st);
+    }
+
+    /**
+     * What the library types passed to a missing method can do. When a library drops a static helper, its work usually
+     * moves into these types: {@code ModelOptionsUtils.merge(options, ...)} of Spring AI 1 is {@code options.mutate()} in 2.
+     * Types that are unknown, ambiguous or only hold data are skipped; empty if none is left.
+     */
+    private static String offeredByArguments(Resolver rs, ClassRef failing, String arguments, Style st) throws IOException {
+        Map<String, List<String>> offered = new LinkedHashMap<>();
+        Matcher m = TYPE_NAME.matcher(arguments);
+        while (m.find() && offered.size() < MAX_ARGUMENT_TYPES) {
+            List<String> classes = rs.findClasses(m.group(), false);
+            if (classes.isEmpty() || classes.size() > 1 && !Lookup.clearlyBest(classes)) continue;
+            ClassRef ref = rs.ref(classes.get(0));
+            if (ref.container().isJdk() || ref.binaryName().equals(failing.binaryName())) continue;
+            List<String> names = new ArrayList<>(Lookup.methodNames(rs, ClassModel.read(ref)));
+            names.removeIf(n -> PLAIN_METHOD.matcher(n).matches());
+            if (!names.isEmpty()) offered.put(ref.javaName(), names);
+        }
+        if (offered.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("Methods of the types in the call (without getters and setters), in case one replaces it:\n");
+        offered.forEach((type, names) -> sb.append("  ").append(type).append(": ")
+                .append(String.join(", ", names.subList(0, Math.min(MAX_OFFERED_METHODS, names.size()))))
+                .append(names.size() > MAX_OFFERED_METHODS ? ", ..." : "").append('\n'));
+        sb.append("Details: ").append(st.lookup(offered.keySet().iterator().next())).append('\n');
+        return sb.toString();
     }
 
     private static String abstractMethods(Resolver rs, ClassModel cm, String head) {
@@ -492,8 +527,7 @@ public final class ExplainError {
             sb.append("Similar members:\n");
             for (String s : similar) sb.append("  ").append(s).append('\n');
         } else {
-            Set<String> names = new LinkedHashSet<>();
-            for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
+            Set<String> names = Lookup.methodNames(rs, cm);
             if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
         }
         sb.append("All members: ").append(st.lookup(cm.ref.javaName())).append('\n');

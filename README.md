@@ -239,7 +239,7 @@ call `java_lookup`. If it does not, run `jnav doctor`, and restart the agent onc
 |---|---|
 | `java_lookup` | Class → its methods and fields. Method or field → its code (from sources or decompiled). Accepts inexact names. |
 | `java_source` | Class source by line range; resource files inside jars (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
-| `java_explain_error` | Explains compile errors about library classes: what really exists, correct signatures and imports. |
+| `java_explain_error` | Explains compile errors about library classes: what really exists, correct signatures and imports, what may replace a removed method. |
 
 Each tool takes an optional `project_dir`: a path, relative to the project folder (`.` is the project) or absolute, or a
 `file:` URI. jnav needs only the `tools` part of MCP, so it works with simple clients; it also asks clients that support

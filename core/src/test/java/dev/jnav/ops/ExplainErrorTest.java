@@ -53,6 +53,20 @@ class ExplainErrorTest {
         Path clients = TestBuilds.jar(repo, "clients-1.0", Map.of(
                 "org/a/Client.java", "package org.a; public class Client { public void connect() {} }",
                 "org/b/Client.java", "package org.b; public class Client { public void send(String s) {} }",
+                // a static helper whose work moved into its arguments, as ModelOptionsUtils.merge in Spring AI 2
+                "org/opts/OptionsUtils.java", "package org.opts; public class OptionsUtils { public static int size(Options o) { return 0; } }",
+                "org/opts/Options.java", """
+                        package org.opts;
+                        public class Options {
+                            public String getModel() { return null; }
+                            public void setModel(String model) {}
+                            public boolean isStrict() { return false; }
+                            public Options issue() { return this; }
+                            public Options mutate() { return this; }
+                            public Options mutate(String model) { return this; }
+                            public int hashCode() { return 1; }
+                        }""",
+                "org/opts/Plain.java", "package org.opts; public class Plain { public int getX() { return 0; } }",
                 "jakarta/widgets/Widget.java", "package jakarta.widgets; public class Widget {}"));
         Path testlib = TestBuilds.jar(repo, "testlib-1.0", Map.of(
                 "org/testonly/Fixture.java", "package org.testonly; public class Fixture {}"));
@@ -187,6 +201,36 @@ class ExplainErrorTest {
         assertTrue(out.contains("org.lib.Greeter (org.lib:lib:1.0 (build: app)) has no member 'helo'"), out);
         assertTrue(out.contains("Similar members:"), out);
         assertTrue(out.contains("hello(String"), out);
+    }
+
+    /** Maven's output for a call of a removed static method. */
+    private static String removedMerge(String argumentTypes) {
+        return explain("""
+                [ERROR] /w/App.java:[20,13] cannot find symbol
+                [ERROR]   symbol:   method merge(%s)
+                [ERROR]   location: class org.opts.OptionsUtils
+                """.formatted(argumentTypes));
+    }
+
+    @Test
+    void missingMethodShowsWhatTheTypesOfItsArgumentsOffer() {
+        String out = removedMerge("org.opts.Options,java.lang.Class<org.lib.Greeter>,java.lang.String");
+        assertTrue(out.contains("has no member 'merge'"), out);
+        // names once, without getters, setters and Object's methods; "issue" is not a getter
+        assertTrue(out.contains("org.opts.Options: issue, mutate\n"), out);
+        // the type inside Class<...> counts too; JDK types do not
+        assertTrue(out.contains("org.lib.Greeter: hello"), out);
+        assertFalse(out.contains("java.lang.String:") || out.contains("java.lang.Class:"), out);
+        assertTrue(out.contains("Details: jnav lookup \"org.opts.Options\""), out);
+    }
+
+    @Test
+    void argumentTypesThatAddNothingAreNotMentioned() {
+        // nothing but getters, the class of the failing call itself, project code, an ambiguous simple name, a lambda
+        String out = removedMerge("org.opts.Plain,org.opts.OptionsUtils,com.app.Own,Client,(x)->x.foo()");
+        assertTrue(out.contains("has no member 'merge'"), out);
+        assertFalse(out.contains("types in the call"), out);
+        assertFalse(removedMerge("").contains("types in the call"), out);
     }
 
     @Test
