@@ -3,7 +3,10 @@ package dev.jnav.ops;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.jnav.build.BuildDiscovery;
+import dev.jnav.build.BuildInputs;
 import dev.jnav.build.BuildRoot;
+import dev.jnav.build.ClasspathCache;
+import dev.jnav.build.ResolvedBuild;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
@@ -43,7 +46,10 @@ public final class InitOps {
 
     private record Probe(String dir, boolean trusted, String tooBroad, List<Build> builds) {}
 
-    private record Build(String root, String tool, boolean trusted, String tooBroad) {}
+    /** {@code list}: the cached dependency list, {@code ready}, {@code gaps} or null (none for the present build files). */
+    private record Build(String root, String tool, boolean trusted, String tooBroad, String list) {}
+
+    private record BroadTrust(String path, String reason) {}
 
     private record Progress(String dir, String build, String root, String tool, String status, int jars, long sources, String message) {}
 
@@ -52,7 +58,10 @@ public final class InitOps {
 
     private InitOps() {}
 
-    /** One line per directory: the builds in it and whether they are trusted. Changes nothing. */
+    /**
+     * One line per directory: the builds in it, whether they are trusted and resolved; then one with the trusted
+     * directories that are too broad. Changes nothing and runs no build tool.
+     */
     public static String probe(List<Path> dirs) {
         StringBuilder sb = new StringBuilder();
         for (Path d : dirs) {
@@ -62,11 +71,22 @@ public final class InitOps {
                     : BuildDiscovery.sample(dir, SAMPLE_BUILDS, SAMPLE_LIMIT);
             List<Build> builds = new ArrayList<>();
             for (BuildRoot b : found) {
-                builds.add(new Build(b.dir().toString(), b.label(), Trust.isTrusted(b.dir()), Trust.tooBroad(b.dir())));
+                builds.add(new Build(b.dir().toString(), b.label(), Trust.isTrusted(b.dir()), Trust.tooBroad(b.dir()), cachedList(b)));
             }
             sb.append(GSON.toJson(new Probe(dir.toString(), Trust.isTrusted(dir), tooBroad, builds))).append('\n');
         }
-        return sb.toString();
+        List<BroadTrust> broad = new ArrayList<>();
+        for (Path p : Trust.list()) {
+            String reason = Trust.tooBroad(p);
+            if (reason != null) broad.add(new BroadTrust(p.toString(), reason));
+        }
+        return sb.append(GSON.toJson(Map.of("broadTrust", broad))).append('\n').toString();
+    }
+
+    private static String cachedList(BuildRoot b) {
+        ResolvedBuild list = ClasspathCache.load(BuildInputs.key(b), b);
+        if (list == null) return null;
+        return list.partial() ? "gaps" : "ready";
     }
 
     /**

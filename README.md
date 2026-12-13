@@ -68,6 +68,8 @@ cd <your project or workspace>
 jnav init
 ```
 
+or, without installing first (it asks, then installs jnav globally): `npx -y @mswindu/jnav@latest init`.
+
 `jnav init` does the whole setup and asks before it changes or runs anything:
 
 1. It finds the coding agents on this machine (Claude Code, Codex, Gemini CLI, Qwen Code, GigaCode, Cursor), shows what
@@ -83,7 +85,7 @@ jnav init
 Restart the agents, and that is all. In another project run `jnav init` again: the agents are set up already, it only
 asks about the builds of that project. To try it by hand: `jnav lookup "ObjectMapper.readValue(String, Class)"`.
 
-If a step fails, see [Troubleshooting](#troubleshooting). Each step is explained in [Setup](#setup).
+If something does not work, `jnav doctor` says what and how to fix it; see also [Troubleshooting](#troubleshooting). Each step is explained in [Setup](#setup).
 
 ## How it works
 
@@ -176,7 +178,8 @@ Gemini CLI, Qwen Code and GigaCode (`settings.json` and `GEMINI.md`/`QWEN.md`/`G
 `~/.gigacode`), Cursor (`~/.cursor/mcp.json` only: Cursor has no user-level instruction file). It changes only
 user-level settings, never a project, shows the plan first and asks before writing (`--dry-run` to only show it). Before its first change to a file it keeps a copy next to it
 (`*.jnav-backup`). A file it cannot edit safely (JSON with comments, jnav written in another TOML form) is left as it
-is, and the entry to add by hand is printed. Run it from an installed jnav, not through `npx` (its path would not last).
+is, and the entry to add by hand is printed. Through `npx` it installs jnav globally first, after asking: the path of the
+npx cache would not last.
 Run it again after moving or upgrading jnav or Node; `jnav init --remove` takes jnav out; `--agent <name>` sets up an
 agent that was not found; `--pin <dir>` pins one directory for every project of these agents (rarely needed, see
 below). If Java is known only from your shell (`JAVA_HOME`, `PATH`), the entries get `JNAV_JAVA_HOME`: an agent started
@@ -228,7 +231,7 @@ Use the jnav MCP tools for the code of Java libraries (jar dependencies, includi
 ### 4. Check the agent
 
 Run `jnav status` in the project first: every build should be `ready`. Then restart the agent and ask it about a library class, for example "Which overloads does ObjectMapper.readValue have?". It should
-call `java_lookup`. If it does not, check the MCP entry (step 2) and the instruction text (step 3).
+call `java_lookup`. If it does not, run `jnav doctor`, and restart the agent once more.
 
 ## MCP tools
 
@@ -258,6 +261,7 @@ jnav maven [dir] [options]                            how Maven runs for the bui
 jnav cache clean                                      delete cached dependency lists and decompiled code
 jnav init [dir...] [--yes] [--trust <dir>] [--trust-folder] [--dry-run] [--remove] [--agent <name>] [--pin <dir>]
                                                       set up the agents, allow and resolve the builds in dir
+jnav doctor [dir]                                     check Java, the agents, the builds in dir and the MCP server
 jnav mcp-config [--project <dir>]                     print the MCP server entry
 jnav java | jnav version
 ```
@@ -301,7 +305,9 @@ become `?`; this does not stop jnav from finding the errors.
 
 ## Troubleshooting
 
-Start with `jnav status` in the project directory: it shows every build, whether it is resolved, and why not.
+Start with `jnav doctor` in the project directory: it checks Java, the agents' entries, the builds and the MCP server, and
+names the command that fixes each problem. It changes nothing and runs no build. `jnav status` shows every build in detail,
+whether it is resolved, and why not.
 The notes in jnav's answers name the build and the command that fixes it.
 
 - **The first answer says the dependencies are still being resolved** (`still being resolved`). The first run in a

@@ -301,13 +301,14 @@ function coreCommand(java, args) {
 function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'mcp-config') return printMcpConfig(args.slice(1));
-  if (args[0] === 'init') {
+  if (args[0] === 'init' || args[0] === 'doctor') {
     const ctx = {
       launcher: __filename, instructions: AGENT_INSTRUCTIONS, userPath, findJava, suitableJavaHome, coreCommand,
       check: require('./check.js').check,
       terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     };
-    return require('./init.js').init(args.slice(1), ctx).catch((e) => fail(`init failed: ${e.message}`));
+    const run = args[0] === 'init' ? require('./init.js').init : require('./doctor.js').doctor;
+    return run(args.slice(1), ctx).catch((e) => fail(`${args[0]} failed: ${e.message}`));
   }
   if (args[0] === 'trust' && args.includes('--force') && !process.stdin.isTTY) {
     fail('trust --force works only in a terminal: the user has to run it');

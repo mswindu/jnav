@@ -328,6 +328,8 @@ public final class Main {
                                                             builds in dir (default: current) and resolve them;
                                                             [--yes] [--trust <dir>] [--trust-folder] [--dry-run]
                                                             [--remove] [--agent <name>] [--pin <dir>]
+                  jnav doctor [dir]                         check Java, the agents, the builds in dir and the MCP server;
+                                                            changes nothing
                   jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
                   jnav java                                 show which JDK runs jnav
                   jnav version

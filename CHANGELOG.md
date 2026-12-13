@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jnav init` checks Java before it registers anything. If Java is known only from the shell (`JAVA_HOME`, `PATH`), the
   entries get `JNAV_JAVA_HOME`, so that an agent started from the GUI finds it too. When it updates an entry it says what was
   wrong with the old one (a missing Node or jnav, a pinned directory).
+- `jnav doctor`: checks Java, the agents' entries, the builds of a directory and the MCP server, and names the command that
+  fixes each problem. Changes nothing and runs no build.
+- `npx -y @mswindu/jnav@latest init` works: it asks, installs jnav globally (or uses the installed one) and goes on from
+  there.
 - The Java runtime bundled with IntelliJ IDEA is used when no other Java 21+ is installed.
 - Hints for Gradle failures, as there were for Maven: the wrapper or a repository cannot be reached, a proxy or a
   certificate is refused, the toolchain's JDK is missing.
@@ -26,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jnav trust <dir>` trusts the builds it finds there, not the directory: a project cloned into it later is not trusted.
   `--folder` trusts the directory itself, as before. It refuses the home directory, a whole drive, `Downloads` and the like
   (`--force` overrides this in a terminal). Directories trusted before stay trusted.
-- `jnav untrust <dir>` takes back what `jnav trust <dir>` added: for a folder of projects the entries below it, in a module the
-  build it belongs to. It says what is still trusted above or below the directory.
+- `jnav untrust <dir>` takes back what `jnav trust <dir>` added: for a folder of projects the entries below it, in a module
+  the build it belongs to. It says what is still trusted above or below the directory.
 - `jnav init` leaves the Claude Code entry alone when it is right already.
 - `jnav init --project` is now `--pin` (the old name still works).
 - Answers about a build that is not trusted tell the user to run `jnav init "<dir>"`.

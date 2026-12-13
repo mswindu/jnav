@@ -1,10 +1,11 @@
-// Runs `jnav init` for tools/init.test.mjs with what it needs from the machine replaced, so that no JVM, build tool or
-// network is involved. JNAV_TEST_FAKES is a JSON file:
+// Runs `jnav init` or `jnav doctor` for tools/sandbox.mjs with what it needs from the machine replaced, so that no JVM,
+// build tool or network is involved. JNAV_TEST_FAKES is a JSON file:
 //   java      what findJava gives (default: a suitable JDK in a standard place)
 //   probe     the core's answer to init-probe (array of objects)
 //   warm      the core's answer to warm (array of objects); warmExit: its exit code
 //   terminal  stdin and stdout count as a terminal
 //   problem   what the check of the MCP server finds (default: nothing)
+//   launcher  the path jnav runs from (default: npm/bin/jnav.js of this tree)
 //   log       a file that gets each call as a JSON line: {core: [args]} or {check: {server, want}}
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,8 +26,9 @@ if (process.argv[2] === 'core') {
   const bin = path.join(__dirname, '..', 'npm', 'bin');
   const launcher = path.join(bin, 'jnav.js');
   const { AGENT_INSTRUCTIONS, suitableJavaHome, userPath } = require(launcher);
-  require(path.join(bin, 'init.js')).init(process.argv.slice(2), {
-    launcher,
+  const command = process.argv[2];
+  require(path.join(bin, `${command}.js`))[command](process.argv.slice(3), {
+    launcher: fakes.launcher || launcher,
     instructions: AGENT_INSTRUCTIONS,
     userPath,
     suitableJavaHome,

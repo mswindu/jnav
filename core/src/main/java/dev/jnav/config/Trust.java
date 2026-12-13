@@ -84,6 +84,12 @@ public final class Trust {
         return all;
     }
 
+    /** The directory as an argument of a command to copy: in cmd the backslash of {@code "C:\"} would escape the quote. */
+    public static String quoted(Path dir) {
+        String s = dir.toString();
+        return '"' + (s.endsWith("\\") ? s.substring(0, s.length() - 1) + '/' : s) + '"';
+    }
+
     /** Trusts the directory and everything below it; refuses a {@link #tooBroad} one. */
     public static Path add(Path dir) throws IOException {
         String reason = tooBroad(dir);

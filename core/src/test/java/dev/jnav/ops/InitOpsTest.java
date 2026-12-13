@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -100,7 +101,7 @@ class InitOpsTest {
         List<String> lines = InitOps.probe(List.of(dir.resolve("работа"), Files.createDirectories(dir.resolve("empty"))))
                 .lines().toList();
 
-        assertEquals(2, lines.size());
+        assertEquals(3, lines.size()); // one per directory, then the trusted directories that are too broad
         JsonObject work = JsonParser.parseString(lines.get(0)).getAsJsonObject();
         assertEquals(null, text(work, "tooBroad"));
         List<JsonObject> builds = new ArrayList<>();
@@ -114,6 +115,36 @@ class InitOpsTest {
     }
 
     @Test
+    void probeTellsWhichBuildsAreResolvedWithoutRunningThem() throws IOException {
+        Path work = dir.resolve("work");
+        TestBuilds.build(work.resolve("a-ready"));
+        TestBuilds.partialBuild(work.resolve("b-gaps"), "configuration x: no network");
+        build("work/c-new");
+        TestBuilds.build(work.resolve("d-changed"));
+        TestBuilds.settingsGradle(work.resolve("d-changed"), "rootProject.name = 'changed'");
+
+        JsonObject o = JsonParser.parseString(InitOps.probe(List.of(work)).lines().findFirst().orElseThrow()).getAsJsonObject();
+
+        List<String> lists = new ArrayList<>();
+        o.getAsJsonArray("builds").forEach(b -> lists.add(text(b.getAsJsonObject(), "list")));
+        assertEquals(Arrays.asList("ready", "gaps", null, null), lists);
+    }
+
+    @Test
+    void probeNamesTrustedDirectoriesThatAreTooBroad() throws IOException {
+        Path home = Files.createDirectories(Dirs.home()); // under target/, see core/pom.xml
+        Trust.addEvenIfTooBroad(home);
+        try {
+            String last = InitOps.probe(List.of(dir)).lines().reduce((a, b) -> b).orElseThrow();
+            JsonObject broad = JsonParser.parseString(last).getAsJsonObject().getAsJsonArray("broadTrust").get(0).getAsJsonObject();
+            assertEquals(home.toRealPath().toString(), text(broad, "path"));
+            assertEquals("it is your home directory", text(broad, "reason"));
+        } finally {
+            Trust.remove(home);
+        }
+    }
+
+    @Test
     void probeOfATooBroadFolderLooksOnlyForAFewProjects() throws IOException {
         Path home = Files.createDirectories(Dirs.home()); // under target/, see core/pom.xml
         List<Path> made = new ArrayList<>();
@@ -121,7 +152,7 @@ class InitOpsTest {
             for (int i = 10; i < 25; i++) made.add(TestBuilds.settingsGradle(home.resolve("init-ops-" + i), "").getParent());
             made.add(TestBuilds.settingsGradle(home.resolve("AppData").resolve("init-ops"), "").getParent());
 
-            JsonObject o = JsonParser.parseString(InitOps.probe(List.of(home)).strip()).getAsJsonObject();
+            JsonObject o = JsonParser.parseString(InitOps.probe(List.of(home)).lines().findFirst().orElseThrow()).getAsJsonObject();
 
             assertTrue(text(o, "tooBroad") != null, o.toString());
             assertEquals(10, o.getAsJsonArray("builds").size());

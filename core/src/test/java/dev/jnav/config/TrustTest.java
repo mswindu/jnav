@@ -72,6 +72,12 @@ class TrustTest {
     }
 
     @Test
+    void aDriveIsQuotedWithoutABackslashBeforeTheQuote() {
+        assertFalse(Trust.quoted(dir.getRoot()).contains("\\"), Trust.quoted(dir.getRoot()));
+        assertEquals("\"" + dir + "\"", Trust.quoted(dir));
+    }
+
+    @Test
     void aProjectOrAFolderOfProjectsIsNotTooBroad() {
         Path home = dir.resolve("users").resolve("me");
         for (Path d : List.of(home.resolve("work"), home.resolve("shop"), home.resolve("Desktop").resolve("shop"),

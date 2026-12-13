@@ -8,7 +8,7 @@ Open an [issue](https://github.com/mswindu/jnav/issues) with:
 
 - `jnav version` and `jnav java`;
 - your OS, build tool (Gradle/Maven and version) and agent/MCP client;
-- the output of `jnav status` in the project directory;
+- the output of `jnav doctor` and `jnav status` in the project directory;
 - the query and the answer you got, and what you expected;
 - relevant lines from the log (its path is shown by `jnav status`).
 

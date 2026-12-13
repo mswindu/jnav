@@ -1,5 +1,4 @@
-// Tests of `jnav init` (npm/bin/init.js, init-project.js) with a fake home directory and a fake `claude`. Java, the core
-// and the check of the MCP server are replaced by tools/init-harness.cjs.
+// Tests of `jnav init` (npm/bin/init.js, init-project.js, install.js), see tools/sandbox.mjs.
 // Run: node --test tools/init.test.mjs (tools/build.mjs runs it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,86 +6,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { JAVA, WIN, cleanEnv, fakeClaude, launcher, npx, read, root, run, sandbox, write } from './sandbox.mjs';
 
 const require = createRequire(import.meta.url);
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const launcher = path.join(root, 'npm', 'bin', 'jnav.js');
-const WIN = process.platform === 'win32';
-
-function sandbox() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-init-'));
-  const bin = path.join(home, 'fake-bin');
-  fs.mkdirSync(bin);
-  // the directory jnav init runs in; real: on macOS the temporary directory is a link
-  const project = path.join(fs.realpathSync(home), 'project');
-  fs.mkdirSync(project);
-  return { home, bin, project, file: (...p) => path.join(home, ...p) };
-}
-
-function write(f, text) {
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, text);
-}
-
-const read = (f) => fs.readFileSync(f, 'utf8');
-
-const JAVA = { exe: '/jdk/bin/java', home: '/jdk', from: 'installed JDK', major: 25, full: true, standard: true };
-
-/** This process's environment without the user's agents, jnav settings and signs of an agent that runs the tests. */
-function cleanEnv(sb) {
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (!/^(path|home|userprofile|codex_|claude|jnav_|gemini_cli|qwen_code|cursor_agent)/i.test(k)) env[k] = v;
-  }
-  return { ...env, HOME: sb.home, USERPROFILE: sb.home, JNAV_HOME: sb.file('jnav-home'),
-    PATH: [sb.bin, path.dirname(process.execPath)].join(path.delimiter) };
-}
-
-/**
- * Runs `jnav init <args>` in the project directory, by default one without builds and without a terminal.
- * @param fakes see tools/init-harness.cjs; the calls it logs are in the result
- */
-function init(sb, args, { env = {}, fakes = {}, input = '' } = {}) {
-  const log = sb.file('calls.log');
-  fs.rmSync(log, { force: true });
-  write(sb.file('fakes.json'), JSON.stringify({
-    java: JAVA, probe: [{ dir: sb.project, trusted: false, builds: [] }], warm: [], warmExit: 0, terminal: false, problem: null, log, ...fakes,
-  }));
-  const r = spawnSync(process.execPath, [path.join(root, 'tools', 'init-harness.cjs'), ...args],
-    { cwd: sb.project, env: { ...cleanEnv(sb), JNAV_TEST_FAKES: sb.file('fakes.json'), ...env }, encoding: 'utf8', input });
-  const calls = fs.existsSync(log) ? read(log).trim().split('\n').map((l) => JSON.parse(l)) : [];
-  return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), calls };
-}
-
-/**
- * A fake `claude` CLI: a node script that logs its argv as JSON, one call per line; `mcp add` fails if {@code addFails}.
- * On Windows it is reached through a claude.cmd, as npm installs it.
- */
-function fakeClaude(sb, addFails = false, registered = false) {
-  const log = sb.file('claude.log');
-  const state = sb.file('claude-registered');
-  if (registered) write(state, '');
-  const script = sb.file('fake-claude.js');
-  // like the real CLI: add fails while an entry with the name exists
-  write(script, `const fs = require('fs'); const a = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
-const state = ${JSON.stringify(state)};
-if (a[1] === 'remove') { const had = fs.existsSync(state); fs.rmSync(state, { force: true }); process.exit(had ? 0 : 1); }
-if (a[1] === 'add') { if (${addFails} || fs.existsSync(state)) process.exit(1); fs.writeFileSync(state, ''); }
-process.exit(0);`);
-  if (WIN) {
-    write(path.join(sb.bin, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
-  } else {
-    const f = path.join(sb.bin, 'claude');
-    write(f, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
-    fs.chmodSync(f, 0o755);
-  }
-  return () => (fs.existsSync(log) ? read(log).split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l)) : []);
-}
-
+const init = (sb, args, options) => run('init', sb, args, options);
 const quotedNode = JSON.stringify(process.execPath);
 const quotedLauncher = JSON.stringify(launcher);
 
@@ -356,13 +280,14 @@ test('bad arguments exit with 2', () => {
   assert.equal(init(sb, ['--what']).code, 2);
 });
 
-test('a launcher in the npx cache refuses: its path would not last', () => {
+test('a launcher in the npx cache refuses without a terminal: its path would not last', () => {
   const sb = sandbox();
-  const npx = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
-  fs.cpSync(path.join(root, 'npm', 'bin'), path.join(npx, 'bin'), { recursive: true });
-  fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(npx, 'package.json'));
+  npx(sb, null); // an npm without a global jnav
+  const cache = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
+  fs.cpSync(path.join(root, 'npm', 'bin'), path.join(cache, 'bin'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(cache, 'package.json'));
   fs.mkdirSync(sb.file('.codex'));
-  const r = spawnSync(process.execPath, [path.join(npx, 'bin', 'jnav.js'), 'init', '--yes'], { env: cleanEnv(sb), encoding: 'utf8', input: '' });
+  const r = spawnSync(process.execPath, [path.join(cache, 'bin', 'jnav.js'), 'init', '--yes'], { env: cleanEnv(sb), encoding: 'utf8', input: '' });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stdout + r.stderr, /npm install -g/);
   assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
@@ -574,6 +499,10 @@ test('an entry the user has to add by hand is not reported as ready', () => {
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Ready except: Cursor not set up/);
   assert.match(r.out, /Restart the agents/); // Codex was set up
+
+  // the user adds what was printed
+  write(sb.file('.cursor', 'mcp.json'), `{ // mine\n "mcpServers": { "jnav": { "command": "node", "args": [${JSON.stringify(launcher)}, "mcp"] } } }`);
+  assert.match(init(sb, ['--yes']).out, /has an entry for this jnav that cannot be checked[\s\S]*\nReady\.\n/);
 });
 
 test('when the input ends (Ctrl+C, Ctrl+D) nothing more happens', () => {
@@ -870,4 +799,45 @@ test('quoted and dotted keys in the jnav table are left alone, but can be remove
     assert.equal(init(sb, ['--remove', '--yes']).code, 0);
     assert.equal(read(sb.file('.codex', 'config.toml')), '');
   }
+});
+
+// ---- through npx ----
+
+const { version } = require(path.join(root, 'npm', 'package.json'));
+
+test('npx: jnav is installed after a question, and the installed one goes on', () => {
+  for (const before of [null, '0.0.1']) {
+    const sb = sandbox();
+    fs.mkdirSync(sb.file('.codex'));
+    const n = npx(sb, before);
+    const r = init(sb, ['--agent', 'codex', sb.project], { fakes: n.fakes, input: 'y\n' });
+    assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
+    assert.ok(r.out.includes(`INSTALLED ${JSON.stringify(['init', '--agent', 'codex', sb.project])}`), r.out);
+    assert.equal(r.code, 7); // of the installed one
+    assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  }
+});
+
+test('npx: an installed jnav that is not older is used without a question', () => {
+  for (const v of [version, '99.0.0']) {
+    const sb = sandbox();
+    const n = npx(sb, v);
+    const r = init(sb, [], { fakes: { ...n.fakes, terminal: v === version } }); // also in a script
+    assert.deepEqual(n.installs(), []);
+    assert.match(r.out, /INSTALLED \["init"\]/);
+  }
+});
+
+test('npx: no, or an npm that fails, changes nothing', () => {
+  let sb = sandbox();
+  let n = npx(sb, null);
+  let r = init(sb, [], { fakes: n.fakes, input: 'n\n' });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(n.installs(), []);
+  sb = sandbox();
+  n = npx(sb, null, true);
+  r = init(sb, [], { fakes: n.fakes, input: 'y\n' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /npm could not install jnav/);
+  assert.doesNotMatch(r.out, /INSTALLED/);
 });

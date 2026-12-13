@@ -99,7 +99,7 @@ public final class TrustOp {
         }
         for (Path entry : Trust.list()) {
             if (start.startsWith(Trust.canonical(entry))) {
-                sb.append("It is still trusted through ").append(entry).append(": jnav untrust \"").append(entry).append("\"\n");
+                sb.append("It is still trusted through ").append(entry).append(": jnav untrust ").append(Trust.quoted(entry)).append('\n');
             }
         }
         return sb.toString();

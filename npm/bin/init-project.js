@@ -17,18 +17,27 @@ function showBuilds(builds, say) {
 }
 
 /**
- * Shows the builds of each directory.
- * @param folder the directories themselves are to be allowed (--trust-folder), not the builds found now
- * @returns { dirs: with builds to resolve, pending: [{dir, paths}] to be allowed, refused: directories that cannot be }
+ * Asks the core about the directories; runs no build.
+ * @returns { dirs: [{dir, trusted, tooBroad, builds}], broadTrust: [{path, reason}] }, see InitOps.probe
  */
-function look(core, dirs, folder, say) {
+function probe(core, dirs) {
   const c = core(['init-probe', ...dirs]);
   const r = spawnSync(c.command, c.args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   if (r.error || r.status !== 0) {
     throw new Error(`cannot look for builds: ${r.error ? r.error.message : String(r.stderr).trim() || `exit code ${r.status}`}`);
   }
+  const lines = parseLines(r.stdout);
+  return { dirs: lines.filter((l) => l.dir), broadTrust: lines.flatMap((l) => l.broadTrust || []) };
+}
+
+/**
+ * Shows the builds of each directory.
+ * @param folder the directories themselves are to be allowed (--trust-folder), not the builds found now
+ * @returns { dirs: with builds to resolve, pending: [{dir, paths}] to be allowed, refused: directories that cannot be }
+ */
+function look(core, dirs, folder, say) {
   const result = { dirs: [], pending: [], refused: [] };
-  for (const p of parseLines(r.stdout)) {
+  for (const p of probe(core, dirs).dirs) {
     if (p.tooBroad) {
       say(`Project: ${p.dir} cannot be allowed as a whole: ${p.tooBroad}.`);
       if (p.builds.length) say('  Projects in it, for example:');
@@ -137,4 +146,4 @@ function warm(core, dirs, trust, say) {
   });
 }
 
-module.exports = { look, question, warm };
+module.exports = { probe, look, question, warm };

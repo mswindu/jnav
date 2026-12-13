@@ -70,8 +70,8 @@ public final class StatusOp {
             sb.append("  ").append(p).append('\n');
             String reason = Trust.tooBroad(p);
             if (reason != null) {
-                sb.append("    warning: ").append(reason).append(", so every project in it may run its build code; to remove it: jnav untrust \"")
-                        .append(p).append("\"\n");
+                sb.append("    warning: ").append(reason).append(", so every project in it may run its build code; to remove it: jnav untrust ")
+                        .append(Trust.quoted(p)).append('\n');
             }
         }
         sb.append("Log: ").append(Log.file()).append('\n');

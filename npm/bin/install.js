@@ -1,0 +1,77 @@
+'use strict';
+// jnav started through npx: the agents need a path that lasts, so the commands about them run from a global install.
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { name, version } = require('../package.json');
+
+/** A launcher in the npx cache, which npm clears. */
+function inNpxCache(launcher) {
+  return launcher.split(/[\\/]/).includes('_npx');
+}
+
+/** Runs npm through the shell (npm is a .cmd on Windows): {@code args} must be fixed words, never user input. */
+function npm(args, stdio) {
+  return spawnSync(`npm ${args}`, { shell: true, encoding: 'utf8', windowsHide: true, stdio });
+}
+
+/** The globally installed jnav: { launcher, version }, or null. */
+function installed() {
+  const r = npm('root -g', ['ignore', 'pipe', 'ignore']);
+  if (r.status !== 0 || !r.stdout.trim()) return null;
+  const dir = path.join(r.stdout.trim(), ...name.split('/'));
+  try {
+    return { launcher: path.join(dir, 'bin', 'jnav.js'), version: JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version };
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Whether version {@code a} is older than {@code b}; a pre-release is not told apart from its release. */
+function older(a, b) {
+  const numbers = (v) => v.split('-')[0].split('.').map(Number);
+  const [x, y] = [numbers(a), numbers(b)];
+  const i = [0, 1, 2].find((n) => x[n] !== y[n]);
+  return i !== undefined && x[i] < y[i];
+}
+
+/** Runs a command of the installed jnav in this terminal; returns its exit code. */
+function run(jnav, args) {
+  const r = spawnSync(process.execPath, [jnav.launcher, ...args], { stdio: 'inherit' });
+  return r.status === null ? 1 : r.status;
+}
+
+/**
+ * {@code jnav init} of the global install, installed first if the user agrees (or updated, if it is older than this one).
+ * @param user asks the questions, see questions() in init.js; null without a terminal
+ * @returns the exit code
+ */
+async function initInstalled(args, user) {
+  const command = `npm install -g ${name}@${version}`;
+  let jnav = installed();
+  if (!jnav || older(jnav.version, version)) {
+    if (!user) {
+      process.stderr.write(`jnav: agents need a jnav at a path that lasts, and npx keeps this one in a cache. ${jnav
+        ? `The installed one is older (${jnav.version}). Update it` : 'Install it'} first: ${command}\n`);
+      return 2;
+    }
+    process.stdout.write(jnav ? `jnav ${jnav.version} is installed, this is ${version}.\n`
+      : 'The agents start jnav themselves, so it has to be installed, not only run through npx.\n');
+    if (!(await user.ask(`Run \`${command}\`? [Y/n] `))) {
+      process.stdout.write('Nothing was changed.\n');
+      return 1;
+    }
+    user.close(); // npm and the installed jnav read the terminal from here on
+    const r = npm(`install -g ${name}@${version}`, 'inherit');
+    jnav = r.status === 0 ? installed() : null;
+    if (!jnav) {
+      process.stderr.write('jnav: npm could not install jnav, see its message above. With EACCES: npm may not write to the system directory of '
+        + 'Node.js; see "npm install -g fails" in the README of jnav.\n');
+      return 1;
+    }
+  }
+  if (user) user.close();
+  return run(jnav, ['init', ...args]);
+}
+
+module.exports = { inNpxCache, installed, older, run, initInstalled };
