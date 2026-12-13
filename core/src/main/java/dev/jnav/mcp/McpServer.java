@@ -71,8 +71,8 @@ public final class McpServer {
 
     static final String INSTRUCTIONS = "jnav shows the real code of the Java libraries (jar dependencies, including internal "
             + "company libraries) and JDK classes used by this project, in the exact versions on the project's classpath. "
-            + "Use java_lookup before writing code that calls a library API instead of guessing; use java_explain_error "
-            + "when compilation fails on library classes.";
+            + "Use java_lookup before writing code that calls a library API instead of guessing. When compilation fails on "
+            + "library classes, call java_explain_error with the compiler output first: one call covers all the errors.";
 
     /**
      * How long calls wait for the client's answer to {@code roots/list}, counted from {@code initialize}: once, not per
@@ -427,10 +427,10 @@ public final class McpServer {
                 prop("artifact", "string", "For resources: only jars whose name contains this text, e.g. \"spring-boot-autoconfigure\"."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_explain_error",
-                "Explain Java compile errors about library classes. Pass the compiler output (javac, Gradle or Maven) after a failed "
-                        + "build. For errors like 'cannot find symbol', 'cannot be applied to given types', 'no suitable method found', "
+                "Explain Java compile errors about library classes, all of them in one call: call it after a failed build, before "
+                        + "looking up the classes one by one. Pass the compiler output (javac, Gradle or Maven). For errors like 'cannot find symbol', 'cannot be applied to given types', 'no suitable method found', "
                         + "'package does not exist' it shows what really exists in the library: similar methods with correct signatures, "
-                        + "overloads, the right import.",
+                        + "overloads, the right import, and what may replace a removed method.",
                 prop("compiler_output", "string", "The error output of the build, including the 'symbol:' and 'location:' lines."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         return single("tools", tools);

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `java_lookup` of a class that declares no methods of its own (`class Builder extends AbstractBuilder<Builder>`) lists
   the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
   nothing to call. "No such member" answers for such classes name the inherited methods too.
+- `java_explain_error`: when a library no longer has the called method, the answer also names the methods of the library
+  types passed to it, where the replacement often is (`ModelOptionsUtils.merge(options, ...)` of Spring AI 1 became
+  `options.mutate()` in 2). The tool's description tells agents to call it first after a failed build.
 
 ### Fixed
 
