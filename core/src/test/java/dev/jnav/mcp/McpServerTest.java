@@ -273,7 +273,8 @@ class McpServerTest {
         assertTrue(text(r).startsWith("public class Greeter"), text(r));
         assertTrue(text(r).contains("From: org.lib:lib:1.0"), text(r));
         // hints are MCP calls, not CLI commands
-        assertTrue(text(r).contains("java_lookup(\"org.lib.Greeter.hello\")"), text(r));
+        r = call("java_lookup", "{\"query\": \"Greeter.helo\", \"project_dir\": " + json(project) + "}");
+        assertTrue(text(r).contains("Full list: java_lookup(\"org.lib.Greeter\")"), text(r));
     }
 
     @Test

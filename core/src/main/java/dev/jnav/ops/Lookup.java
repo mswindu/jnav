@@ -125,38 +125,22 @@ public final class Lookup {
             sb.append("WARNING: this class appeared in Java ").append(rs.since(ref)).append(" and is ").append(classUnavailable).append(".\n");
         }
         sb.append(alsoIn(rs, ref));
+        WholeClass whole = WholeClass.of(cm);
         String sf = cm.sourceFile();
         if (sf != null && !sf.endsWith(".java")) {
             sb.append("Compiled from ").append(sf).append(" (not Java): code is shown decompiled to Java.\n");
+        } else if (whole != null) {
+            sb.append("Code: ").append(whole.origin()).append('\n');
         } else {
             String origin = ref.container().sourceOrigin();
             sb.append("Code: ").append(origin != null ? "source available (" + origin + ")" : "no sources, code is decompiled on request").append('\n');
         }
 
-        List<String> lines = new ArrayList<>();
-        List<String> consts = cm.enumConstants();
-        if (!consts.isEmpty()) {
-            lines.add("Enum constants: " + String.join(", ", consts.subList(0, Math.min(80, consts.size())))
-                    + (consts.size() > 80 ? ", ... (" + consts.size() + " total)" : ""));
-        }
-        List<String> nested = cm.nestedClasses(all);
-        if (!nested.isEmpty()) lines.add("Nested types: " + String.join(", ", nested));
-        List<FieldNode> fields = cm.fields(all);
-        if (!fields.isEmpty()) {
-            lines.add("Fields:");
-            for (FieldNode f : fields) lines.add("  " + rs.fieldLine(cm, f));
-        }
-        List<MethodNode> ctors = new ArrayList<>();
+        if (whole != null) sb.append("The whole class, private members too:\n").append(whole.code());
         List<MethodNode> methods = new ArrayList<>();
-        for (MethodNode m : cm.methods(all)) (ClassModel.isConstructor(m) ? ctors : methods).add(m);
-        if (!ctors.isEmpty() && !cm.kind().equals("enum")) {
-            lines.add("Constructors:");
-            for (MethodNode m : ctors) lines.add("  " + rs.methodLine(cm, m));
-        }
-        if (!methods.isEmpty()) {
-            lines.add("Methods (" + methods.size() + "):");
-            for (MethodNode m : methods) lines.add("  " + rs.methodLine(cm, m));
-        }
+        for (MethodNode m : cm.methods(all)) if (!ClassModel.isConstructor(m)) methods.add(m);
+        List<FieldNode> fields = cm.fields(all);
+        List<String> lines = whole != null ? new ArrayList<>() : memberLines(rs, cm, all, fields, methods);
         // "class Builder extends AbstractBuilder<Builder> {}": without the inherited methods the outline shows nothing to call
         List<Resolver.Method> inherited = methods.isEmpty() ? rs.inheritedMethods(cm) : List.of();
         if (!inherited.isEmpty()) {
@@ -178,7 +162,7 @@ public final class Lookup {
             sb.append("... ").append(lines.size() - shown).append(" more lines not shown. Look up a member directly, e.g. ")
                     .append(st.lookup(ref.javaName() + ".methodName")).append('\n');
         }
-        if (!all) sb.append("(public and protected members; private ones with all_members=true)\n");
+        if (!all && whole == null) sb.append("(public and protected members; private ones with all_members=true)\n");
 
         List<String> sups = new ArrayList<>();
         for (String s : cm.supertypes()) if (!s.equals("java.lang.Object")) sups.add(s.replace('$', '.'));
@@ -187,11 +171,39 @@ public final class Lookup {
                     .append("; see the supertypes: ").append(String.join(", ", sups)).append('\n');
         }
         String example = null;
-        if (!methods.isEmpty()) example = methods.get(0).name;
-        else if (!inherited.isEmpty()) example = inherited.get(0).node().name;
+        if (!inherited.isEmpty()) example = inherited.get(0).node().name;
+        else if (whole != null) return sb.toString(); // the code of its members is above
+        else if (!methods.isEmpty()) example = methods.get(0).name;
         else if (!fields.isEmpty()) example = fields.get(0).name;
         if (example != null) sb.append("Next: ").append(st.lookup(ref.javaName() + "." + example)).append(" shows the code of a member.\n");
         return sb.toString();
+    }
+
+    /** The class's own members, one per line, under headings. */
+    private static List<String> memberLines(Resolver rs, ClassModel cm, boolean all, List<FieldNode> fields, List<MethodNode> methods) {
+        List<String> lines = new ArrayList<>();
+        List<String> consts = cm.enumConstants();
+        if (!consts.isEmpty()) {
+            lines.add("Enum constants: " + String.join(", ", consts.subList(0, Math.min(80, consts.size())))
+                    + (consts.size() > 80 ? ", ... (" + consts.size() + " total)" : ""));
+        }
+        List<String> nested = cm.nestedClasses(all);
+        if (!nested.isEmpty()) lines.add("Nested types: " + String.join(", ", nested));
+        if (!fields.isEmpty()) {
+            lines.add("Fields:");
+            for (FieldNode f : fields) lines.add("  " + rs.fieldLine(cm, f));
+        }
+        List<MethodNode> ctors = new ArrayList<>();
+        for (MethodNode m : cm.methods(all)) if (ClassModel.isConstructor(m)) ctors.add(m);
+        if (!ctors.isEmpty() && !cm.kind().equals("enum")) {
+            lines.add("Constructors:");
+            for (MethodNode m : ctors) lines.add("  " + rs.methodLine(cm, m));
+        }
+        if (!methods.isEmpty()) {
+            lines.add("Methods (" + methods.size() + "):");
+            for (MethodNode m : methods) lines.add("  " + rs.methodLine(cm, m));
+        }
+        return lines;
     }
 
     /**
@@ -474,7 +486,7 @@ public final class Lookup {
             }
             MemberExtractor.Range r = stx == null ? null
                     : MemberExtractor.method(stx.cu(), oc.ref.nestedPath(), m.node().name, mm.ctor(), m.erased(),
-                    sameArity(oc, m) == 1);
+                    sameArity(oc, m.node()) == 1);
             if (r == null) sb.append(m.signature()).append('\n');
             appendCode(sb, found, r, oc, st, newOwner);
             MemberExtractor.Range field = r == null && stx != null ? accessorField(stx, oc, m.node().name) : null;
@@ -507,10 +519,10 @@ public final class Lookup {
     }
 
     /** Overloads of the same name and parameter count declared in the method's own class. */
-    private static int sameArity(ClassModel owner, Resolver.Method m) {
+    static int sameArity(ClassModel owner, MethodNode m) {
         int n = 0;
-        int arity = m.erased().size();
-        for (MethodNode x : owner.methodsNamed(m.node().name)) if (owner.erasedParams(x).size() == arity) n++;
+        int arity = owner.erasedParams(m).size();
+        for (MethodNode x : owner.methodsNamed(m.name)) if (owner.erasedParams(x).size() == arity) n++;
         return n;
     }
 

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `java_lookup` of a short library class (up to 3,000 characters) shows its whole code, private members included, instead
+  of the list of members: one call instead of one per member. Long classes, JDK classes, classes whose source lacks
+  generated members (Lombok) and classes that cannot be decompiled quickly are listed by members as before.
 - `java_lookup` of a class that declares no methods of its own (`class Builder extends AbstractBuilder<Builder>`) lists
   the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
   nothing to call. "No such member" answers for such classes name the inherited methods too.
