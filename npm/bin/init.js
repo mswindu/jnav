@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
+const project = require('./init-project.js');
+const install = require('./install.js');
 
 const IS_WIN = process.platform === 'win32';
 // Constant text: a version in it would rewrite every agent's file on each release.
@@ -15,25 +17,29 @@ const BLOCK = /(?:\r?\n)*<!-- jnav:begin[^\n]*-->[\s\S]*?<!-- jnav:end -->[^\S\r
 const AGENT_IDS = ['claude', 'codex', 'gemini', 'qwen', 'gigacode', 'cursor'];
 
 function usage(msg) {
-  process.stderr.write(`jnav: ${msg}\nUsage: jnav init [--yes] [--dry-run] [--remove] [--project <dir>] [--agent ${AGENT_IDS.join('|')}]...\n`);
+  process.stderr.write(`jnav: ${msg}\nUsage: jnav init [dir...] [--yes] [--trust <dir>]... [--trust-folder] [--dry-run] [--remove] [--pin <dir>] [--agent ${AGENT_IDS.join('|')}]...\n`);
   process.exit(2);
 }
 
 function parse(args, userPath) {
-  const o = { yes: false, dryRun: false, remove: false, project: null, agents: [] };
+  const o = { yes: false, dryRun: false, remove: false, pin: null, dirs: [], trust: [], trustFolder: false, agents: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--yes' || a === '-y') o.yes = true;
     else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--remove') o.remove = true;
-    else if (a === '--project' || a === '--agent') {
+    else if (a === '--trust-folder') o.trustFolder = true;
+    else if (a === '--pin' || a === '--project' || a === '--trust' || a === '--agent') { // --project: --pin in 0.3.0
       const v = args[++i];
-      if (!v) usage(`${a} needs a value`);
-      if (a === '--project') o.project = path.resolve(userPath(v));
+      if (!v || v.startsWith('-')) usage(`${a} needs a value`);
+      if (a === '--trust') o.trust.push(path.resolve(userPath(v)));
+      else if (a !== '--agent') o.pin = path.resolve(userPath(v));
       else if (AGENT_IDS.includes(v)) o.agents.push(v);
       else usage(`unknown agent: ${v}`);
-    } else usage(`unknown option: ${a}`);
+    } else if (a.startsWith('-')) usage(`unknown option: ${a}`);
+    else o.dirs.push(path.resolve(userPath(a)));
   }
+  if (o.remove && (o.dirs.length || o.trust.length)) usage('--remove is only about the agents; for a project: jnav untrust <dir>');
   return o;
 }
 
@@ -138,6 +144,35 @@ function tomlString(s) {
   return JSON.stringify(s); // a JSON string is a valid TOML basic string
 }
 
+/** What the present entry is: the user is told when it does not work, belongs to another jnav or pins a directory. */
+function oldEntry(command, args, env) {
+  return {
+    command, launcher: Array.isArray(args) ? args[0] : undefined,
+    pin: env && env.JNAV_PROJECT_DIR, java: env && env.JNAV_JAVA_HOME,
+  };
+}
+
+/** The string values in a piece of TOML, in order. */
+function tomlStrings(text) {
+  const out = [];
+  for (const [m] of text.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'/g)) {
+    try {
+      out.push(m[0] === '"' ? JSON.parse(m) : m.slice(1, -1));
+    } catch (_) { /* an escape only TOML has */ }
+  }
+  return out;
+}
+
+/** The variables jnav init writes; the user's other variables of the entry stay. */
+const JNAV_ENV = ['JNAV_PROJECT_DIR', 'JNAV_JAVA_HOME'];
+
+/** Whether an update takes this variable out of the old entry (and writes its own value, if it has one). */
+function replacesEnv(server, name, value) {
+  if (name === 'JNAV_PROJECT_DIR') return !server.keepPin;
+  // the user may have set it by hand: it stays while it works, unless this shell sets another one
+  return server.javaFromShell || !value || !server.suitableJavaHome(value);
+}
+
 /**
  * [mcp_servers.jnav] and its subtables, replaced or appended; removed with {@code remove}. On an update the user's own
  * keys and subtables of the entry stay (startup_timeout_sec, [mcp_servers.jnav.env]); command and args are jnav's.
@@ -154,6 +189,7 @@ function tomlEdit(text, server, remove) {
   let multiline = null; // the delimiter of an open multi-line string
   let found = false;
   let skipArray = false; // inside a multi-line `args = [` of jnav's table
+  const old = { command: undefined, args: '', env: {} };
   const commentsBack = () => {
     // comments right above the next table belong to it
     const kept = [];
@@ -194,19 +230,35 @@ function tomlEdit(text, server, remove) {
       continue;
     }
     if (skipArray) {
+      old.args += line;
       if (line.includes(']')) skipArray = false;
       continue;
     }
+    if (!remove && table === 'mcp_servers.jnav' && (/^\s*["'](command|args|env)["']/.test(line) || /^\s*env\s*(\.|=(?!.*\}))/.test(line))) {
+      return { refuse: 'jnav is written with quoted or dotted keys' }; // a second command or env would make the file invalid
+    }
     if (table === 'mcp_servers.jnav' && /^\s*(command|args)\s*=/.test(line)) {
+      if (/^\s*args/.test(line)) old.args = line;
+      else old.command = tomlStrings(line)[0];
       if (/^\s*args\s*=\s*\[/.test(line) && !line.includes(']')) skipArray = true;
       continue;
     }
-    // JNAV_PROJECT_DIR is jnav's (--project), the user's other variables are not
-    if (table === 'mcp_servers.jnav.env' && /^\s*["']?JNAV_PROJECT_DIR["']?\s*=/.test(line)) continue;
-    if (table === 'mcp_servers.jnav' && /^\s*env\s*=\s*\{.*\}\s*$/.test(line)) {
-      const cleaned = line.replace(/\s*["']?JNAV_PROJECT_DIR["']?\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*,?/, ' ')
-        .replace(/,\s*\}/, ' }').replace(/\{\s+/, '{ ').replace(/\s+\}/, ' }');
-      if (!/^\s*env\s*=\s*\{\s*\}\s*$/.test(cleaned)) own.push(cleaned);
+    const variable = table === 'mcp_servers.jnav.env' && /^\s*["']?(\w+)["']?\s*=(.*)$/.exec(line);
+    if (variable && JNAV_ENV.includes(variable[1])) {
+      old.env[variable[1]] = tomlStrings(variable[2])[0];
+      if (replacesEnv(server, variable[1], old.env[variable[1]])) continue;
+    }
+    if (table === 'mcp_servers.jnav' && /^\s*env\s*=\s*\{/.test(line)) {
+      let cleaned = line;
+      for (const name of JNAV_ENV) {
+        const pair = new RegExp(`\\s*["']?${name}["']?\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|'[^']*')\\s*,?`);
+        const m = pair.exec(cleaned);
+        if (!m) continue;
+        old.env[name] = tomlStrings(m[1])[0];
+        if (replacesEnv(server, name, old.env[name])) cleaned = cleaned.replace(pair, ' ');
+      }
+      cleaned = cleaned.replace(/,\s*\}/, ' }').replace(/\{\s+/, '{ ').replace(/\s+\}/, ' }');
+      if (!/^\s*env\s*=\s*\{\s*\}/.test(cleaned)) own.push(cleaned);
       continue;
     }
     own.push(line);
@@ -215,9 +267,11 @@ function tomlEdit(text, server, remove) {
   const rest = out.join(eol).replace(/\s+$/, '');
   if (remove) return { text: bom + (rest ? rest + eol : '') };
   const block = ['[mcp_servers.jnav]', `command = ${tomlString(server.command)}`, `args = [${server.args.map(tomlString).join(', ')}]`];
-  if (server.env) {
-    // into the user's env where there is one: a second env would make the file invalid
-    const pairs = Object.entries(server.env).map(([k, v]) => `${k} = ${tomlString(v)}`);
+  // a variable the old entry keeps is not written again: a duplicate would make the file invalid
+  const pairs = Object.entries(server.env || {}).filter(([k]) => !(k in old.env) || replacesEnv(server, k, old.env[k]))
+    .map(([k, v]) => `${k} = ${tomlString(v)}`);
+  if (pairs.length) {
+    // into the user's env where there is one: so would a second env
     const sub = own.findIndex((l) => /^\[\s*mcp_servers\s*\.\s*jnav\s*\.\s*env\s*\]/.test(l));
     const inline = own.findIndex((l) => /^\s*env\s*=\s*\{/.test(l));
     if (sub >= 0) own.splice(sub + 1, 0, ...pairs);
@@ -235,7 +289,10 @@ function tomlEdit(text, server, remove) {
     }
   }
   while (kept.length && kept[kept.length - 1].trim() === '') kept.pop();
-  return { text: bom + (rest ? rest + eol + eol : '') + [...block, ...kept].join(eol) + eol };
+  return {
+    text: bom + (rest ? rest + eol + eol : '') + [...block, ...kept].join(eol) + eol,
+    old: found ? oldEntry(old.command, tomlStrings(old.args), old.env) : undefined,
+  };
 }
 
 /** mcpServers.jnav set or removed, keeping the BOM, indentation and line endings; refuses what is not plain JSON. */
@@ -252,26 +309,28 @@ function jsonEdit(text, server, remove) {
     return { refuse: '"mcpServers" is not an object' };
   }
   const servers = obj.mcpServers || null;
+  let replaced;
   if (remove) {
     if (!servers || !('jnav' in servers)) return { text };
     delete servers.jnav;
     if (Object.keys(servers).length === 0) delete obj.mcpServers;
   } else {
-    // the user's own keys of the entry (timeout, env) stay; command and args are jnav's, and so is JNAV_PROJECT_DIR
+    // the user's own keys of the entry (timeout, env) stay; command and args are jnav's
     const old = servers && servers.jnav && typeof servers.jnav === 'object' && !Array.isArray(servers.jnav) ? servers.jnav : {};
     const entry = { ...old, command: server.command, args: server.args };
     const env = { ...(old.env && typeof old.env === 'object' ? old.env : {}) };
-    delete env.JNAV_PROJECT_DIR;
-    Object.assign(env, server.env || {});
+    for (const name of JNAV_ENV) if (name in env && replacesEnv(server, name, env[name])) delete env[name];
+    for (const [k, v] of Object.entries(server.env || {})) if (!(k in env)) env[k] = v;
     if (Object.keys(env).length) entry.env = env;
     else delete entry.env;
-    if (servers && JSON.stringify(servers.jnav) === JSON.stringify(entry)) return { text };
+    if (old.command) replaced = oldEntry(old.command, old.args, old.env);
+    if (servers && JSON.stringify(servers.jnav) === JSON.stringify(entry)) return { text, old: replaced };
     obj.mcpServers = servers || {};
     obj.mcpServers.jnav = entry;
   }
   const indent = (/\n([ \t]+)\S/.exec(body) || [null, '  '])[1];
   const eol = eolOf(body);
-  return { text: bom + JSON.stringify(obj, null, indent).replace(/\n/g, eol) + eol };
+  return { text: bom + JSON.stringify(obj, null, indent).replace(/\n/g, eol) + eol, old: replaced };
 }
 
 // ---- Claude Code: through its CLI, which owns ~/.claude.json (never written here) ----
@@ -305,7 +364,7 @@ function shown(args) {
 
 // ---- the plan ----
 
-function fileStep(agent, file, edit, what, remove, entryForHand) {
+function fileStep(agent, file, edit, what, remove, entryForHand, server) {
   const before = readText(file);
   if (before !== null && typeof before === 'object') {
     return { agent, kind: 'print', text: `${file}: not changed, it cannot be read (${before.error})` };
@@ -313,19 +372,74 @@ function fileStep(agent, file, edit, what, remove, entryForHand) {
   const text = before === null ? '' : before;
   const r = edit(text);
   if (r.refuse) {
-    return { agent, kind: 'print', text: `${file}: not changed, ${r.refuse}; `
+    // the entry may have been added by hand, as told: it cannot be read, but it names this jnav
+    const byHand = !remove && entryForHand !== null && [server.args[0], JSON.stringify(server.args[0]).slice(1, -1)].some((l) => text.includes(l));
+    if (byHand) return { agent, kind: 'same', text: `${file}: has an entry for this jnav that cannot be checked, ${r.refuse}` };
+    return { agent, kind: 'print', foreign: text.includes('jnav'), text: `${file}: not changed, ${r.refuse}; `
       + (remove ? 'remove the jnav entry yourself' : entryForHand ? `add this yourself:\n${entryForHand.replace(/^/gm, '      ')}` : 'see the README') };
   }
   if (r.same || r.text === text) {
-    return { agent, kind: 'same', text: `${file}: ${r.note || (remove ? `no ${what}` : 'up to date')}` };
+    return { agent, kind: 'same', old: r.old, text: `${file}: ${r.note || (remove ? `no ${what}` : 'up to date')}` };
   }
   const verb = remove ? 'remove' : before && before.includes('jnav') ? 'update' : 'add';
-  return { agent, kind: 'write', file, before, after: r.text, text: `${file}: ${verb} the ${what}` };
+  return { agent, kind: 'write', old: r.old, file, before, after: r.text, text: `${file}: ${verb} the ${what}${r.old ? changes(r.old, server) : ''}` };
 }
 
-function plan(o, ctx) {
+/** What an update changes for the user, see oldEntry. */
+function changes(old, server) {
+  const notes = [];
+  const missing = (p) => (path.isAbsolute(p) && !exists(p) ? ' (missing)' : '');
+  if (old.command && old.command !== server.command) notes.push(`it started ${old.command}${missing(old.command)}`);
+  if (old.launcher && old.launcher !== server.args[0]) notes.push(`it ran ${old.launcher}${missing(old.launcher)}`);
+  const pin = server.env && server.env.JNAV_PROJECT_DIR;
+  if (old.pin && !pin) notes.push(`no longer pinned to ${old.pin}: jnav searches the project the agent works in`);
+  else if (old.pin && old.pin !== pin) notes.push(`pinned to ${pin} instead of ${old.pin}`);
+  const java = server.env && server.env.JNAV_JAVA_HOME;
+  if (java && old.java !== java && (!old.java || replacesEnv(server, 'JNAV_JAVA_HOME', old.java))) notes.push(old.java ? `its Java was ${old.java}${missing(old.java)}` : 'it did not say where Java is');
+  return notes.length ? ` (${notes.join('; ')})` : '';
+}
+
+/** The entry the agents get; {@code java} is null for --remove. */
+function serverEntry(o, ctx, java) {
+  const env = {};
+  if (o.pin) env.JNAV_PROJECT_DIR = o.pin;
+  // an agent started from the GUI may not have this shell's JAVA_HOME or PATH
+  if (java && !java.standard) env.JNAV_JAVA_HOME = java.home;
   const server = { command: stableNode(), args: [ctx.launcher, 'mcp'] };
-  if (o.project) server.env = { JNAV_PROJECT_DIR: o.project };
+  if (Object.keys(env).length) server.env = env;
+  return server;
+}
+
+/** The jnav entry of Claude Code at user scope, or null. Only read: the file belongs to the claude command. */
+function claudeEntry() {
+  const dir = (process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CONFIG_DIR.trim()) || os.homedir();
+  try {
+    const entry = JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers.jnav;
+    return entry && typeof entry === 'object' ? entry : null;
+  } catch (_) {
+    return null; // no file, no servers or another format: registering again does no harm
+  }
+}
+
+function claudeStep(agent, exe, server, updated, remove) {
+  const args = remove ? CLAUDE_REMOVE : claudeAddArgs(server);
+  const entry = remove ? null : claudeEntry();
+  let changed = '';
+  if (entry) {
+    if (entry.env && Object.keys(entry.env).length === 0) delete entry.env;
+    const text = JSON.stringify({ mcpServers: { jnav: entry } });
+    const r = jsonEdit(text, updated, false);
+    if (r.text === text) return { agent, kind: 'same', old: r.old, text: 'MCP server: up to date' };
+    if (r.old) changed = changes(r.old, updated);
+  }
+  if (!exe) return { agent, kind: 'print', text: `the claude command is not on PATH; run this yourself:\n      ${shown(args)}` };
+  return { agent, kind: 'claude', old: entry ? oldEntry(entry.command, entry.args, entry.env) : undefined, exe, args,
+    text: `run: ${shown(args)}${changed}`, problem: `MCP server: ${entry ? 'update' : 'add'} the entry${changed}` };
+}
+
+function plan(o, ctx, java) {
+  const server = serverEntry(o, ctx, java);
+  const updated = { ...server, javaFromShell: java !== null && java.from === 'JNAV_JAVA_HOME', suitableJavaHome: ctx.suitableJavaHome, keepPin: o.keepPin };
   const claudeExe = onPath('claude');
   const found = agents(os.homedir()).filter((a) => (o.agents.length
     ? o.agents.includes(a.id)
@@ -333,23 +447,22 @@ function plan(o, ctx) {
   const steps = [];
   for (const a of found) {
     if (a.mcp.kind === 'claude') {
-      const args = o.remove ? CLAUDE_REMOVE : claudeAddArgs(server);
-      if (claudeExe) steps.push({ agent: a, kind: 'claude', exe: claudeExe, args, text: `run: ${shown(args)}` });
-      else steps.push({ agent: a, kind: 'print', text: `the claude command is not on PATH; run this yourself:\n      ${shown(args)}` });
+      steps.push({ ...claudeStep(a, claudeExe, server, updated, o.remove), mcp: true });
     } else {
       const toml = a.mcp.kind === 'toml';
       const hand = toml ? tomlEdit('', server, false).text : JSON.stringify({ mcpServers: { jnav: server } }, null, 2);
-      steps.push(fileStep(a, a.mcp.file, (t) => (toml ? tomlEdit(t, server, o.remove) : jsonEdit(t, server, o.remove)),
-        'jnav MCP server', o.remove, hand));
+      const step = fileStep(a, a.mcp.file, (t) => (toml ? tomlEdit(t, updated, o.remove) : jsonEdit(t, updated, o.remove)),
+        'jnav MCP server', o.remove, hand, updated);
+      steps.push({ ...step, mcp: true });
     }
     if (a.instructions) {
-      steps.push(fileStep(a, a.instructions, (t) => instructionsEdit(t, ctx.instructions, o.remove), 'jnav instruction block', o.remove, null));
+      steps.push(fileStep(a, a.instructions, (t) => instructionsEdit(t, ctx.instructions, o.remove), 'jnav instruction block', o.remove, null, updated));
       if (a.id === 'gigacode' && !o.remove) {
-        steps.push({ agent: a, kind: 'print', text: 'GigaCode does not document its instruction file: GIGACODE.md is assumed; '
+        steps.push({ agent: a, kind: 'note', text: 'GigaCode does not document its instruction file: GIGACODE.md is assumed; '
           + 'if the agent does not call jnav, add the block where it reads instructions' });
       }
     } else if (!o.remove) {
-      steps.push({ agent: a, kind: 'print', text: 'has no user-level instruction file: if the agent does not call jnav, add the block from `jnav mcp-config` to its rules' });
+      steps.push({ agent: a, kind: 'note', text: 'has no user-level instruction file: if the agent does not call jnav, add the block from `jnav mcp-config` to its rules' });
     }
   }
   return { found, steps, server };
@@ -404,65 +517,151 @@ function apply(step) {
   return { ok: true, text: '' };
 }
 
-function ask(question) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    let answered = false;
-    rl.on('close', () => answered || resolve(false)); // Ctrl+D, Ctrl+C
-    rl.question(question, (answer) => {
-      answered = true;
-      rl.close();
-      resolve(/^\s*(y|yes|)\s*$/i.test(answer));
-    });
-  });
+/**
+ * Asks questions in the terminal. One interface for all of them: a second one would lose the lines typed ahead.
+ * An empty answer is yes; null when the input ends (Ctrl+C, Ctrl+D). Anything but yes or no is asked again: a letter typed
+ * in another keyboard layout must not decide.
+ */
+function questions() {
+  let rl = null;
+  let closed = false;
+  let waiting = null;
+  const lines = [];
+  const deliver = () => {
+    if (!waiting || (lines.length === 0 && !closed)) return;
+    const answer = waiting;
+    waiting = null;
+    answer(lines.length ? lines.shift().trim().toLowerCase() : null);
+  };
+  const user = {
+    async ask(question) {
+      if (!rl) {
+        rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        rl.on('line', (l) => { lines.push(l); deliver(); });
+        rl.on('close', () => { closed = true; deliver(); });
+      }
+      if (process.stdin.isTTY) {
+        // Enter pressed while the steps before ran must not answer a question the user has not seen
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        lines.length = 0;
+      }
+      if (closed) {
+        process.stdout.write(question);
+      } else {
+        rl.setPrompt(question);
+        rl.prompt();
+      }
+      const answer = await new Promise((resolve) => { waiting = resolve; deliver(); });
+      if (answer === null) return null;
+      if (['', 'y', 'yes'].includes(answer)) return true;
+      if (['n', 'no'].includes(answer)) return false;
+      say('Please answer y (yes) or n (no).');
+      return user.ask(question);
+    },
+    close() {
+      if (rl && !closed) rl.close();
+    },
+  };
+  return user;
+}
+
+/** Set by agents for the commands they run: no user answers there, even if it is a terminal. */
+const AGENT_SHELL = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI', 'QWEN_CODE', 'CURSOR_AGENT'];
+
+function say(s) {
+  process.stdout.write(s + '\n');
 }
 
 async function init(args, ctx) {
   const o = parse(args, ctx.userPath);
-  const say = (s) => process.stdout.write(s + '\n');
-  if (!o.remove && !o.dryRun && ctx.launcher.split(/[\\/]/).includes('_npx')) {
-    process.stderr.write('jnav: jnav init writes the path of this jnav into the agents\' settings, and this one is in the npx cache, '
-      + 'which can be cleared. Install it first: npm install -g @mswindu/jnav\n');
-    process.exit(2);
+  if (o.pin && !exists(o.pin)) process.stderr.write(`jnav: warning: not a directory: ${o.pin}\n`);
+  const named = [...new Set([...o.dirs, ...o.trust])];
+  for (const d of named) {
+    if (!exists(d) || !fs.statSync(d).isDirectory()) usage(`not a directory: ${d}`);
   }
-  if (o.project && !exists(o.project)) process.stderr.write(`jnav: warning: not a directory: ${o.project}\n`);
-  const { found, steps, server } = plan(o, ctx);
+  const user = questions();
+  const terminal = ctx.terminal && !AGENT_SHELL.some((n) => process.env[n]);
+  try {
+    if (!o.remove && !o.dryRun && install.inNpxCache(ctx.launcher)) {
+      process.exitCode = await install.initInstalled(args, terminal ? user : null);
+      return;
+    }
+    if (o.remove) {
+      await setUpAgents(o, ctx, { java: null, terminal, user });
+      return;
+    }
+    const java = ctx.findJava();
+    if (java.error) {
+      process.stderr.write(`jnav: ${java.error}\nNothing was changed: the agents could not start jnav.\n`);
+      process.exitCode = 2;
+      return;
+    }
+    showJava(java);
+    const agents = await setUpAgents(o, ctx, { java, terminal, user });
+    if (agents.stop) return;
+    const dirs = named.length ? named : [o.pin && exists(o.pin) ? o.pin : process.cwd()];
+    await setUpProjects(o, ctx, { java, agents, dirs, terminal, user });
+  } finally {
+    user.close();
+  }
+}
+
+function showJava(java) {
+  say(`Java: ${java.exe} (Java ${java.major}, from ${java.from}). Only jnav runs on it, your project keeps its own.`);
+  if (!java.full) say('  It is a JRE without lib/ct.sym: JDK methods newer than your project\'s Java release will not be marked. A full JDK is better.');
+  if (!java.standard) {
+    say(`  It is known only from ${java.from} of this shell, which an agent may not have: the entries get JNAV_JAVA_HOME. `
+      + 'Run `jnav init` again if this Java moves.');
+  }
+}
+
+/**
+ * Registers jnav with the agents found, or takes it out (--remove).
+ * @returns { stop: the user gave no answer, changed: agents to restart, missing: names of agents without jnav, none: no agent
+ *   found, server }
+ */
+async function setUpAgents(o, ctx, { java, terminal, user }) {
+  const { found, steps, server } = plan(o, ctx, java);
+  const result = { stop: false, changed: [], missing: [], none: found.length === 0, server };
   if (found.length === 0) {
     say('No supported agent found: Claude Code (~/.claude or `claude` on PATH), Codex (~/.codex), Gemini CLI (~/.gemini), '
       + 'Qwen Code (~/.qwen), GigaCode (~/.gigacode), Cursor (~/.cursor).');
     say(`Set one up anyway with \`jnav init --agent <${AGENT_IDS.join('|')}>\`, or use \`jnav mcp-config\` for other clients.`);
-    return;
+    return result;
   }
-  say(o.remove ? 'jnav init --remove: take jnav out of these agents:' : 'jnav init: register the jnav MCP server and its instructions for these agents:');
+  say(o.remove ? 'jnav init --remove: take jnav out of these agents:' : 'Agents: register the jnav MCP server and its instructions:');
   for (const a of found) {
     say(`  ${a.name}`);
     for (const s of steps.filter((x) => x.agent === a)) say(`    ${s.text}`);
   }
-  if (!o.remove && o.project) say(`The entries pin ${o.project}: every project of these agents searches there.`);
+  if (!o.remove && o.pin) say(`The entries pin ${o.pin}: every project of these agents searches there.`);
   if (!o.remove && /[\\/](Cellar|\.nvm|\.volta|\.fnm|fnm_multishells|nodenv|\.asdf|n[\\/]versions)[\\/]/.test(server.command)) {
     say(`Note: ${server.command} belongs to one Node version; run \`jnav init\` again after upgrading Node.`);
   }
   const todo = steps.filter((s) => s.kind === 'write' || s.kind === 'claude');
+  const byHand = steps.filter((s) => s.mcp && s.kind === 'print').map((s) => s.agent.name);
+  result.missing = byHand;
   if (todo.length === 0) {
     say('Nothing to change.');
-    return;
+    return result;
   }
   if (o.dryRun) {
-    say('Dry run: nothing was changed.');
-    return;
+    if (o.remove) say('Dry run: nothing was changed.');
+    return result;
+  }
+  if (!o.yes && !terminal) {
+    say(`Nothing was changed for the agents. Run \`jnav init${o.remove ? ' --remove' : ''} --yes\` to apply.`);
+    process.exitCode = 1;
+    return { ...result, missing: namesOf(todo, byHand), stop: o.trust.length === 0 };
   }
   if (!o.yes) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      say(`Nothing was changed. Run \`jnav init${o.remove ? ' --remove' : ''} --yes\` to apply.`);
-      process.exitCode = 1;
-      return;
-    }
-    if (!(await ask('Apply? [Y/n] '))) {
-      say('Nothing was changed.');
-      return;
+    const answer = await user.ask('Apply? [Y/n] ');
+    if (!answer) {
+      say('Nothing was changed for the agents.');
+      return { ...result, missing: namesOf(todo, byHand), stop: answer === null };
     }
   }
-  let failed = false;
+  const failed = [];
   for (const s of todo) {
     let r;
     try {
@@ -470,11 +669,79 @@ async function init(args, ctx) {
     } catch (e) {
       r = { ok: false, text: `failed: ${e.message}` };
     }
-    failed = failed || !r.ok;
+    if (r.ok) result.changed.push(s.agent.id);
+    else failed.push(s);
     say(`  ${s.agent.name}: ${s.text.split('\n')[0]} - ${r.text}`);
   }
-  if (failed) process.exitCode = 1;
-  say(o.remove ? 'Done. Restart the agents.' : 'Done. Restart the agents; in a project, `jnav trust` and `jnav status` get the dependencies ready.');
+  if (failed.length) process.exitCode = 1;
+  result.missing = namesOf(failed, byHand);
+  if (o.remove) say('Done. Restart the agents.');
+  return result;
 }
 
-module.exports = { init, instructionsEdit, tomlEdit, jsonEdit };
+function namesOf(steps, names) {
+  return [...new Set([...names, ...steps.map((s) => s.agent.name)])];
+}
+
+/** Allows and resolves the builds of {@code dirs}, then checks that the agents can use jnav. */
+async function setUpProjects(o, ctx, { java, agents, dirs, terminal, user }) {
+  const core = (args) => ctx.coreCommand(java, args);
+  const found = project.look(core, dirs, o.trustFolder, say);
+  if (o.dryRun) {
+    if (found.pending.length) say('jnav would ask whether it may run the builds that are not allowed yet.');
+    say('Dry run: nothing was changed.');
+    return;
+  }
+  if (found.refused.some((d) => o.trustFolder || o.trust.includes(d))) process.exitCode = 1;
+  const allowed = found.pending.filter((p) => o.trust.includes(p.dir));
+  const open = found.pending.filter((p) => !o.trust.includes(p.dir));
+  if (open.length && terminal) {
+    const answer = await user.ask(project.question(open, o.trustFolder, say));
+    if (answer === null) return;
+    if (answer) allowed.push(...open);
+  } else if (open.length) {
+    say('jnav may not run these builds yet, only the user can allow it. Ask them to run in a terminal:');
+    say(`  jnav init ${open.map((p) => `"${p.dir}"`).join(' ')}${o.trustFolder ? ' --trust-folder' : ''}`);
+  }
+  user.close(); // from here on Ctrl+C ends the program, not a question
+
+  const trust = [...new Set(allowed.flatMap((p) => p.paths))];
+  const resolved = found.dirs.length || trust.length
+    ? await project.warm(core, found.dirs, trust, say)
+    : { failed: [], untrusted: [], check: null, error: null };
+  if (resolved.error) say(resolved.error);
+  if (resolved.failed.length || resolved.error) process.exitCode = 1;
+
+  const problem = await checkServer(ctx, agents.server, resolved.check);
+  if (problem) {
+    say(`Check: started as an agent starts it, jnav does not work: ${problem}`);
+    process.exitCode = 1;
+    return;
+  }
+  const except = [];
+  if (resolved.error) except.push('the dependencies were not resolved completely');
+  if (resolved.failed.length) except.push(`${resolved.failed.join(', ')} failed`);
+  if (resolved.untrusted.length) except.push(`jnav may not run ${resolved.untrusted.join(', ')}`);
+  if (agents.missing.length) except.push(`${agents.missing.join(', ')} not set up`);
+  if (agents.none) except.push('no agent has jnav yet (`jnav mcp-config` prints the entry)');
+  if (except.length) say(`Ready except: ${except.join('; ')}. See above, then run \`jnav init\` again.`);
+  else say('Ready.');
+  if (agents.changed.length) {
+    say(`Restart the agents${agents.changed.includes('claude') ? ' (then /mcp in Claude Code shows jnav)' : ''}.`);
+  }
+}
+
+/** Starts the server as the agents will; {@code want} is null when there is no project to look in. */
+async function checkServer(ctx, server, want) {
+  const empty = want ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-init-'));
+  const wanted = want || { dir: empty, query: 'java.util.List' }; // never the home directory: the server would search all of it
+  try {
+    const problem = await ctx.check(server, wanted);
+    if (!problem) say(`Check: started as an agent starts it, jnav finds ${wanted.query} in ${wanted.from || 'the JDK'}: OK`);
+    return problem;
+  } finally {
+    if (empty) fs.rmSync(empty, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+module.exports = { init, plan, checkServer, showJava, say };

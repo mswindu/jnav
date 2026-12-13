@@ -12,7 +12,7 @@ Need JDK 21+ (25 recommended), Maven, Node.js 20+. Run from the repository root 
 node tools/build.mjs                    # unit + launcher tests, shaded jar (npm/lib/jnav-core.jar), dist/jnav-<ver>.tgz
 node tools/build.mjs --skip-tests       # same without tests
 cd core && mvn -q test                  # unit tests only
-node --test tools/init.test.mjs tools/launcher.test.mjs  # launcher tests (`jnav init`: fake HOME; JVM flags)
+node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs  # launcher, no JVM
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -49,9 +49,9 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     paths the build files reach outside the build), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
     `MavenResolver` (`dependency:list` + sources; one `-U` retry when Maven remembers a failed download; sibling modules
     get empty stand-in jars from `dependency:tree` passed via `maven.repo.local.tail`; `compile` only if allowed;
-    launcher and plugin-version fallbacks), `MavenSetup` (settings, repo, Maven home, args and env per build: jnav
-    config > `.mvn/maven.config` > `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files
-    via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
+    launcher and plugin-version fallbacks), `GradleErrors` (failure hints), `MavenSetup` (settings, repo, Maven home,
+    args and env per build: jnav config > `.mvn/maven.config` > `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via
+    `IdeaMaven` > defaults; rc files via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
     `ClasspathCache` (jar lists shared across processes and copies of a build, paths moved to the copy, file locks).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
@@ -60,14 +60,18 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     (member ranges via JavaParser).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
     `Lookup`, `SourceOp`, `ExplainError` (`TypeChoice`: which class a simple name in javac output means),
-    `StatusOp`. `Style` renders next-step hints as MCP calls or CLI commands.
+    `StatusOp`, `TrustOp`, `InitOps` (hidden commands `init-probe` and `warm`: JSON lines for `jnav init`).
+    `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
     `Text`, `Hashing`, `PathText` = a directory inside free text, `Deadline` = what is left of an MCP call's time).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
-  `mcp-config`, `java` and `init` (`npm/bin/init.js`: agents' user-level settings) itself (no JVM). Its
+  `mcp-config`, `java` and `init` itself: `init.js` (agents' user-level settings, the flow), `init-project.js` (builds:
+  trust and warm-up through the core, as a detached process), `check.js` (one lookup through the agent's entry),
+  `install.js` (started through npx: global install first), `doctor.js` (reports, never writes; reuses init's plan). Its
   `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md` (and `jnav init` writes); both READMEs quote it
   verbatim and `build.mjs` fails if they drift apart.
-- `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs`, `launcher.test.mjs` (JVM flags).
+- `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs` and `doctor.test.mjs` (through `sandbox.mjs`: a fake home, and
+  `init-harness.cjs`, which fakes Java and the core), `check.test.mjs`, `launcher.test.mjs` (JVM flags, choice of Java).
   `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog, toolchain 17, extra source set) and
   multi-module Maven with an uninstalled sibling module.
 
@@ -84,9 +88,10 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   `results may be incomplete`; without it "not found" means "not on the classpath". Preserve this when touching
   `Workspace` or the ops.
 - **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
-  allowed by `Trust`. The Maven `compile` retry is the single documented exception (updates `target/`), and it runs
-  only when the user allowed it with `jnav maven <dir> --compile`. `jnav init` writes agents' user-level settings
-  (never a project), only after the user confirms or passes `--yes`. Never log env values or secret `-D` values
+  allowed by `Trust`: build roots, never a folder unless the user asked for it; `jnav init --yes` alone allows
+  nothing. The Maven `compile` retry is the single documented exception (updates `target/`), and it runs only when
+  the user allowed it with `jnav maven <dir> --compile`. `jnav init` writes agents' user-level settings (never a project),
+  only after the user confirms or passes `--yes`. Never log env values or secret `-D` values
   (`Proc.masked`).
 - **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR`, `user.home` and
   `USERPROFILE` under `target/` and clears `MAVEN_ARGS` (no developer `~/.mavenrc`/`settings.xml` leaks in); use

@@ -383,7 +383,7 @@ class LookupDepsTest {
 
         String out = lookup(dir, "org.nowhere.Missing");
         assertTrue(out.contains(INCOMPLETE), out);
-        assertTrue(out.contains("jnav trust"), out);
+        assertTrue(out.contains("jnav init \""), out);
         assertTrue(out.contains("No class at all in package org.nowhere in the dependency list resolved so far."), out);
         assertFalse(out.contains(DEFINITIVE), out);
     }

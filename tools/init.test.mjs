@@ -1,4 +1,4 @@
-// Tests of `jnav init` (npm/bin/init.js): each runs the launcher with a fake home directory and a fake `claude`.
+// Tests of `jnav init` (npm/bin/init.js, init-project.js, install.js), see tools/sandbox.mjs.
 // Run: node --test tools/init.test.mjs (tools/build.mjs runs it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,69 +6,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { JAVA, WIN, cleanEnv, fakeClaude, launcher, npx, read, root, run, sandbox, write } from './sandbox.mjs';
 
 const require = createRequire(import.meta.url);
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const launcher = path.join(root, 'npm', 'bin', 'jnav.js');
-const WIN = process.platform === 'win32';
-
-function sandbox() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-init-'));
-  const bin = path.join(home, 'fake-bin');
-  fs.mkdirSync(bin);
-  return { home, bin, file: (...p) => path.join(home, ...p) };
-}
-
-function write(f, text) {
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, text);
-}
-
-const read = (f) => fs.readFileSync(f, 'utf8');
-
-/** Runs `jnav init <args>` with stdin that is not a terminal. */
-function init(sb, args, extraEnv = {}) {
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (!/^(path|home|userprofile|codex_home|claude_config_dir|jnav_project_dir)$/i.test(k)) env[k] = v;
-  }
-  env.HOME = sb.home;
-  env.USERPROFILE = sb.home;
-  env.PATH = [sb.bin, path.dirname(process.execPath)].join(path.delimiter);
-  Object.assign(env, extraEnv);
-  const r = spawnSync(process.execPath, [launcher, 'init', ...args], { env, encoding: 'utf8', input: '' });
-  return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
-}
-
-/**
- * A fake `claude` CLI: a node script that logs its argv as JSON, one call per line; `mcp add` fails if {@code addFails}.
- * On Windows it is reached through a claude.cmd, as npm installs it.
- */
-function fakeClaude(sb, addFails = false, registered = false) {
-  const log = sb.file('claude.log');
-  const state = sb.file('claude-registered');
-  if (registered) write(state, '');
-  const script = sb.file('fake-claude.js');
-  // like the real CLI: add fails while an entry with the name exists
-  write(script, `const fs = require('fs'); const a = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
-const state = ${JSON.stringify(state)};
-if (a[1] === 'remove') { const had = fs.existsSync(state); fs.rmSync(state, { force: true }); process.exit(had ? 0 : 1); }
-if (a[1] === 'add') { if (${addFails} || fs.existsSync(state)) process.exit(1); fs.writeFileSync(state, ''); }
-process.exit(0);`);
-  if (WIN) {
-    write(path.join(sb.bin, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
-  } else {
-    const f = path.join(sb.bin, 'claude');
-    write(f, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
-    fs.chmodSync(f, 0o755);
-  }
-  return () => (fs.existsSync(log) ? read(log).split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l)) : []);
-}
-
+const init = (sb, args, options) => run('init', sb, args, options);
 const quotedNode = JSON.stringify(process.execPath);
 const quotedLauncher = JSON.stringify(launcher);
 
@@ -233,7 +175,7 @@ test('CODEX_HOME is used instead of ~/.codex', () => {
   const sb = sandbox();
   const codexHome = sb.file('elsewhere', 'codex');
   fs.mkdirSync(codexHome, { recursive: true });
-  assert.equal(init(sb, ['--yes'], { CODEX_HOME: codexHome }).code, 0);
+  assert.equal(init(sb, ['--yes'], { env: { CODEX_HOME: codexHome } }).code, 0);
   assert.ok(read(path.join(codexHome, 'config.toml')).includes('[mcp_servers.jnav]'));
   assert.ok(!fs.existsSync(sb.file('.codex')));
 });
@@ -338,17 +280,14 @@ test('bad arguments exit with 2', () => {
   assert.equal(init(sb, ['--what']).code, 2);
 });
 
-test('a launcher in the npx cache refuses: its path would not last', () => {
+test('a launcher in the npx cache refuses without a terminal: its path would not last', () => {
   const sb = sandbox();
-  const npx = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
-  fs.cpSync(path.join(root, 'npm', 'bin'), path.join(npx, 'bin'), { recursive: true });
-  fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(npx, 'package.json'));
+  npx(sb, null); // an npm without a global jnav
+  const cache = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
+  fs.cpSync(path.join(root, 'npm', 'bin'), path.join(cache, 'bin'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(cache, 'package.json'));
   fs.mkdirSync(sb.file('.codex'));
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!/^(home|userprofile|codex_home)$/i.test(k)) env[k] = v;
-  env.HOME = sb.home;
-  env.USERPROFILE = sb.home;
-  const r = spawnSync(process.execPath, [path.join(npx, 'bin', 'jnav.js'), 'init', '--yes'], { env, encoding: 'utf8', input: '' });
+  const r = spawnSync(process.execPath, [path.join(cache, 'bin', 'jnav.js'), 'init', '--yes'], { env: cleanEnv(sb), encoding: 'utf8', input: '' });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stdout + r.stderr, /npm install -g/);
   assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
@@ -358,7 +297,7 @@ test('CLAUDE_CONFIG_DIR is used instead of ~/.claude', () => {
   const sb = sandbox();
   const dir = sb.file('cfg', 'claude');
   fs.mkdirSync(dir, { recursive: true });
-  assert.equal(init(sb, ['--yes'], { CLAUDE_CONFIG_DIR: dir }).code, 0);
+  assert.equal(init(sb, ['--yes'], { env: { CLAUDE_CONFIG_DIR: dir } }).code, 0);
   assert.match(read(path.join(dir, 'CLAUDE.md')), /java_lookup/);
   assert.ok(!fs.existsSync(sb.file('.claude')));
 });
@@ -430,11 +369,7 @@ test('from the npx cache, --remove and --dry-run still work', () => {
   fs.cpSync(path.join(root, 'npm', 'bin'), path.join(npx, 'bin'), { recursive: true });
   fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(npx, 'package.json'));
   write(sb.file('.codex', 'AGENTS.md'), '# Mine\n\n<!-- jnav:begin x -->\nold\n<!-- jnav:end -->\n');
-  const env = {};
-  for (const [k, v] of Object.entries(process.env)) if (!/^(home|userprofile|codex_home|claude_config_dir)$/i.test(k)) env[k] = v;
-  env.HOME = sb.home;
-  env.USERPROFILE = sb.home;
-  const r = spawnSync(process.execPath, [path.join(npx, 'bin', 'jnav.js'), 'init', '--remove', '--yes'], { env, encoding: 'utf8', input: '' });
+  const r = spawnSync(process.execPath, [path.join(npx, 'bin', 'jnav.js'), 'init', '--remove', '--yes'], { env: cleanEnv(sb), encoding: 'utf8', input: '' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(read(sb.file('.codex', 'AGENTS.md')), '# Mine\n');
 });
@@ -485,4 +420,433 @@ test('--agent gigacode sets it up when it was not found', () => {
   const sb = sandbox();
   assert.equal(init(sb, ['--yes', '--agent', 'gigacode']).code, 0);
   assert.equal(JSON.parse(read(sb.file('.gigacode', 'settings.json'))).mcpServers.jnav.command, process.execPath);
+});
+
+// ---- the project part ----
+
+const buildOf = (dir, more = {}) => ({ root: dir, tool: 'Maven', trusted: false, ...more });
+const event = (dir, build, status, more = {}) => ({ dir, build, root: path.join(dir, build), tool: 'Maven', status, jars: 0, sources: 0, ...more });
+const DONE = { done: true };
+
+/** Two builds in the project directory, resolved without problems. */
+function twoBuilds(sb) {
+  const dir = sb.project;
+  const roots = [path.join(dir, 'один'), path.join(dir, 'two')];
+  return {
+    roots,
+    probe: [{ dir, trusted: false, builds: roots.map((r) => buildOf(r)) }],
+    warm: [
+      ...roots.map((r) => ({ trusted: r })),
+      event(dir, 'один', 'resolving'), event(dir, 'один', 'ready', { jars: 7, sources: 5 }),
+      event(dir, 'two', 'resolving'), event(dir, 'two', 'ready', { jars: 2, sources: 2 }),
+      { check: { dir, query: 'org.slf4j.Logger', from: 'org.slf4j:slf4j-api:2.0.9' } },
+      DONE,
+    ],
+  };
+}
+
+const warmCall = (r) => r.calls.map((c) => c.core).find((c) => c && c[0] === 'warm');
+const checkCall = (r) => r.calls.map((c) => c.check).find(Boolean);
+
+test('yes to both questions: the agents are set up, the builds allowed and resolved, the entry checked', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const p = twoBuilds(sb);
+  const r = init(sb, [], { fakes: { ...p, terminal: true }, input: 'y\n\n' }); // both answers at once; empty is yes
+  assert.equal(r.code, 0, r.out);
+  assert.match(read(sb.file('.codex', 'config.toml')), /\[mcp_servers\.jnav\]/);
+  assert.deepEqual(warmCall(r), ['warm', '--trust', p.roots[0], '--trust', p.roots[1], sb.project]);
+  assert.match(r.out, /these 2 builds/);
+  assert.match(r.out, /один {2}ready: 7 jars, 5 with sources/);
+  assert.match(r.out, /org\.slf4j\.Logger in org\.slf4j:slf4j-api:2\.0\.9: OK/);
+  assert.match(r.out, /\nReady\.\nRestart the agents\.\n$/);
+  assert.deepEqual(checkCall(r), {
+    server: { command: process.execPath, args: [launcher, 'mcp'] },
+    want: { dir: sb.project, query: 'org.slf4j.Logger', from: 'org.slf4j:slf4j-api:2.0.9' },
+  });
+});
+
+test('no to the builds: the agents stay set up, nothing is allowed, and that is not an error', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const p = twoBuilds(sb);
+  const warm = [event(sb.project, 'один', 'untrusted'), event(sb.project, 'two', 'untrusted'), DONE];
+  const r = init(sb, [], { fakes: { ...p, warm, terminal: true }, input: 'y\nn\n' });
+  assert.equal(r.code, 0, r.out);
+  assert.match(read(sb.file('.codex', 'config.toml')), /\[mcp_servers\.jnav\]/);
+  assert.deepEqual(warmCall(r), ['warm', sb.project]);
+  assert.match(r.out, /not allowed to run Maven/);
+  assert.match(r.out, /Ready except: jnav may not run один, two\. /);
+});
+
+test('no to the agents: their files are not touched, the builds are still asked about', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const p = twoBuilds(sb);
+  const r = init(sb, [], { fakes: { ...p, terminal: true }, input: 'n\ny\n' });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  assert.ok(warmCall(r).includes('--trust'));
+  assert.doesNotMatch(r.out, /Restart the agents/);
+  assert.match(r.out, /Ready except: Codex not set up/);
+});
+
+test('an entry the user has to add by hand is not reported as ready', () => {
+  const sb = sandbox();
+  write(sb.file('.cursor', 'mcp.json'), '{ // mine\n}');
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, ['--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Ready except: Cursor not set up/);
+  assert.match(r.out, /Restart the agents/); // Codex was set up
+
+  // the user adds what was printed
+  write(sb.file('.cursor', 'mcp.json'), `{ // mine\n "mcpServers": { "jnav": { "command": "node", "args": [${JSON.stringify(launcher)}, "mcp"] } } }`);
+  assert.match(init(sb, ['--yes']).out, /has an entry for this jnav that cannot be checked[\s\S]*\nReady\.\n/);
+});
+
+test('an answer that is neither yes nor no is asked again', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, [], { fakes: { ...twoBuilds(sb), terminal: true }, input: 'н\nY\nт\nyep\nNo\n' }); // y and n on a Russian keyboard
+  assert.equal(r.out.split('Please answer y (yes) or n (no).').length - 1, 3, r.out);
+  assert.match(read(sb.file('.codex', 'config.toml')), /\[mcp_servers\.jnav\]/);
+  assert.ok(!warmCall(r).includes('--trust'));
+});
+
+test('when the input ends (Ctrl+C, Ctrl+D) nothing more happens', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, [], { fakes: { ...twoBuilds(sb), terminal: true }, input: '' });
+  assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  assert.deepEqual(r.calls, []);
+});
+
+test('agents that are up to date, or no agent at all, do not skip the project', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  assert.equal(init(sb, ['--yes']).code, 0);
+  const p = twoBuilds(sb);
+  let r = init(sb, [], { fakes: { ...p, terminal: true }, input: 'y\n' });
+  assert.match(r.out, /Nothing to change/);
+  assert.ok(warmCall(r).includes('--trust'), r.out);
+
+  const none = sandbox();
+  r = init(none, [], { fakes: { ...twoBuilds(none), terminal: true }, input: 'y\n' });
+  assert.match(r.out, /No supported agent found/);
+  assert.match(r.out, /Ready except: no agent has jnav yet/);
+  assert.ok(warmCall(r).includes('--trust'), r.out);
+});
+
+test('builds that are allowed already are resolved without a question', () => {
+  const sb = sandbox();
+  const p = twoBuilds(sb);
+  p.probe[0].builds.forEach((b) => { b.trusted = true; });
+  const r = init(sb, [], { fakes: { ...p, terminal: true }, input: '' });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(warmCall(r), ['warm', sb.project]);
+  assert.match(r.out, /\(allowed\)/);
+});
+
+test('a directory without builds: no question, the check uses a JDK class', () => {
+  const sb = sandbox();
+  const r = init(sb, ['--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(warmCall(r), undefined);
+  assert.match(r.out, /no Gradle or Maven build in/);
+  const { dir, query } = checkCall(r).want;
+  assert.equal(query, 'java.util.List');
+  // an empty directory of its own: jnav init in the home directory must not make the server search all of it
+  assert.ok(dir !== sb.project && !fs.existsSync(dir), dir);
+});
+
+test('--trust-folder in a module allows the build the module belongs to', () => {
+  const sb = sandbox();
+  const module = path.join(sb.project, 'module-a');
+  fs.mkdirSync(module);
+  const probe = [{ dir: module, trusted: true, builds: [buildOf(sb.project)] }];
+  const r = init(sb, ['--trust', module, '--trust-folder'], { fakes: { probe, warm: [DONE] } });
+  assert.deepEqual(warmCall(r), ['warm', '--trust', sb.project, module]);
+});
+
+test('the home directory is not offered as a whole: a project in it is suggested', () => {
+  const sb = sandbox();
+  const shop = path.join(sb.home, 'shop');
+  const probe = [{ dir: sb.home, trusted: false, tooBroad: 'it is your home directory', builds: [buildOf(shop)] }];
+  for (const args of [[], ['--trust-folder']]) {
+    const r = init(sb, ['--yes', ...args], { fakes: { probe, terminal: true }, input: 'y\ny\n' });
+    assert.equal(warmCall(r), undefined, r.out);
+    assert.ok(r.out.includes(`jnav init "${shop}"`), r.out);
+    assert.equal(r.code, args.length, r.out); // asked for explicitly and refused: an error
+  }
+});
+
+test('without a terminal only --trust allows builds; --yes alone says what the user has to run', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const p = twoBuilds(sb);
+  let r = init(sb, ['--yes'], { fakes: p });
+  assert.equal(r.code, 0, r.out); // scripts that ran it before must not break
+  assert.deepEqual(warmCall(r), ['warm', sb.project]);
+  assert.ok(r.out.includes(`jnav init "${sb.project}"`), r.out);
+
+  r = init(sb, ['--yes', '--trust', sb.project], { fakes: p });
+  assert.deepEqual(warmCall(r), ['warm', '--trust', p.roots[0], '--trust', p.roots[1], sb.project]);
+
+  r = init(sb, ['--yes', '--trust', sb.project, '--trust-folder'], { fakes: p });
+  assert.deepEqual(warmCall(r), ['warm', '--trust', sb.project, sb.project]);
+
+  assert.equal(init(sb, ['--yes', '--trust']).code, 2);
+  assert.equal(init(sb, ['--trust', '--yes']).code, 2);
+});
+
+test('--trust without --yes allows the builds and leaves the agents alone', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, ['--trust', sb.project], { fakes: twoBuilds(sb) });
+  assert.equal(r.code, 1, r.out); // the agents were not set up
+  assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  assert.ok(warmCall(r).includes('--trust'));
+});
+
+test('a terminal of an agent has no user to answer', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, [], { fakes: { ...twoBuilds(sb), terminal: true }, input: '\n\n', env: { CLAUDECODE: '1' } });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  assert.equal(warmCall(r), undefined);
+});
+
+test('--dry-run looks at the builds but allows and resolves nothing', () => {
+  const sb = sandbox();
+  const r = init(sb, ['--dry-run'], { fakes: { ...twoBuilds(sb), terminal: true } });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.calls.map((c) => c.core && c.core[0]), ['init-probe']);
+  assert.match(r.out, /Dry run/);
+});
+
+test('a build that fails is named with its reason, the exit code is 1; gaps are not a failure', () => {
+  const sb = sandbox();
+  const p = twoBuilds(sb);
+  const check = { check: { dir: sb.project, query: 'java.util.List' } };
+  let r = init(sb, ['--yes'], { fakes: { ...p, warm: [event(sb.project, 'one', 'ready'),
+    event(sb.project, 'two', 'failed', { message: 'Maven failed: no route to repo.corp. Ask the user to run x, or ask the user to run y' }), check, DONE] } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /two {2}FAILED: Maven failed: no route to repo\.corp\. Run x, or run y/);
+  assert.match(r.out, /Ready except: two failed/);
+
+  r = init(sb, ['--yes'], { fakes: { ...p, warm: [event(sb.project, 'two', 'incomplete', { jars: 3, message: '1 configuration(s) not resolved' }), check, DONE] } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /ready with gaps: 3 jars.*1 configuration/);
+});
+
+test('a core that stops before it is done is an error', () => {
+  const sb = sandbox();
+  const r = init(sb, ['--yes'], { fakes: { ...twoBuilds(sb), warm: [event(sb.project, 'two', 'resolving')], warmExit: 1 } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /stopped while resolving \(exit code 1\)/);
+  assert.match(r.out, /Ready except: the dependencies were not resolved completely/);
+});
+
+test('an agent that could not start jnav is an error with the reason', () => {
+  const sb = sandbox();
+  fakeClaude(sb);
+  let r = init(sb, ['--yes'], { fakes: { problem: 'cannot start /old/node' } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /jnav does not work: cannot start \/old\/node/);
+  assert.doesNotMatch(r.out, /\nReady/);
+
+  r = init(sb, ['--yes']);
+  assert.match(r.out, /\/mcp in Claude Code/);
+});
+
+test('several directories go to the core together', () => {
+  const sb = sandbox();
+  const dirs = ['a', 'b'].map((n) => sb.file(n));
+  dirs.forEach((d) => fs.mkdirSync(d));
+  const probe = dirs.map((dir) => ({ dir, trusted: false, builds: [buildOf(dir)] }));
+  const r = init(sb, dirs, { fakes: { probe, warm: [DONE], terminal: true }, input: 'y\n' });
+  assert.deepEqual(r.calls[0].core, ['init-probe', ...dirs]);
+  assert.deepEqual(warmCall(r), ['warm', '--trust', dirs[0], '--trust', dirs[1], ...dirs]);
+  assert.equal(init(sb, [sb.file('no-such-dir')]).code, 2);
+});
+
+// ---- Java ----
+
+test('without a suitable Java nothing is registered', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, ['--yes'], { fakes: { java: { error: 'needs Java 21+, found: Java 17' } } });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /needs Java 21\+, found: Java 17/);
+  assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+});
+
+/** A directory that looks like a JDK of this release. */
+function fakeJdk(sb, name, major = 21) {
+  write(sb.file(name, 'bin', WIN ? 'java.exe' : 'java'), '');
+  write(sb.file(name, 'release'), `JAVA_VERSION="${major}.0.1"\n`);
+  return sb.file(name);
+}
+
+test('a Java known only from this shell goes into the entries', () => {
+  const sb = sandbox();
+  for (const d of ['.codex', '.cursor']) fs.mkdirSync(sb.file(d));
+  const calls = fakeClaude(sb);
+  const home = fakeJdk(sb, 'my-jdk');
+  const r = init(sb, ['--yes'], { fakes: { java: { ...JAVA, home, from: 'JAVA_HOME', standard: false } } });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(read(sb.file('.codex', 'config.toml')).includes(`env = { JNAV_JAVA_HOME = ${JSON.stringify(home)} }`));
+  assert.deepEqual(JSON.parse(read(sb.file('.cursor', 'mcp.json'))).mcpServers.jnav.env, { JNAV_JAVA_HOME: home });
+  assert.ok(calls()[0].includes(`JNAV_JAVA_HOME=${home}`), JSON.stringify(calls()));
+  assert.deepEqual(checkCall(r).server.env, { JNAV_JAVA_HOME: home });
+});
+
+test("the user's JNAV_JAVA_HOME in an entry stays while it works", () => {
+  for (const [value, from, expected] of [
+    ['mine', 'JAVA_HOME', 'mine'], // works: kept, and not written twice
+    ['gone', 'JAVA_HOME', 'shell'], // no JDK there any more
+    ['old', 'JAVA_HOME', 'shell'], // Java 17
+    ['mine', 'JNAV_JAVA_HOME', 'shell'], // this shell names another one on purpose
+    ['gone', null, undefined], // not needed any more: Java is in a standard place
+  ]) {
+    const sb = sandbox();
+    fakeJdk(sb, 'mine');
+    fakeJdk(sb, 'old', 17);
+    const shell = fakeJdk(sb, 'shell');
+    const home = sb.file(value);
+    write(sb.file('.codex', 'config.toml'), `[mcp_servers.jnav]\ncommand = "x"\nenv = { A = "1", JNAV_JAVA_HOME = ${JSON.stringify(home)} }\n`);
+    write(sb.file('.qwen', 'settings.json'), JSON.stringify({ mcpServers: { jnav: { command: 'x', env: { A: '1', JNAV_JAVA_HOME: home } } } }));
+    const java = from ? { ...JAVA, home: shell, from, standard: false } : JAVA;
+    const r = init(sb, ['--yes'], { fakes: { java } });
+    assert.equal(r.code, 0, r.out);
+    const toml = read(sb.file('.codex', 'config.toml'));
+    const json = JSON.parse(read(sb.file('.qwen', 'settings.json'))).mcpServers.jnav.env;
+    assert.equal(json.JNAV_JAVA_HOME, expected && sb.file(expected), `${value} ${from}`);
+    assert.equal(json.A, '1');
+    assert.equal(toml.split('JNAV_JAVA_HOME').length - 1, expected ? 1 : 0, toml);
+    if (expected) assert.ok(toml.includes(JSON.stringify(sb.file(expected))), toml);
+    assert.ok(toml.includes('A = "1"') && toml.split('env =').length === 2, toml);
+  }
+});
+
+// ---- what the user is told about an old entry ----
+
+test('an old entry that points nowhere or pinned a directory is explained', () => {
+  const sb = sandbox();
+  write(sb.file('.codex', 'config.toml'), '[mcp_servers.jnav]\ncommand = "/old/node"\nargs = [\n  "/old/jnav.js",\n  "mcp",\n]\nenv = { JNAV_PROJECT_DIR = "/old/project" }\n');
+  write(sb.file('.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { jnav: { command: process.execPath, args: ['/old/jnav.js', 'mcp'] } } }));
+  const r = init(sb, ['--yes']);
+  const line = (file) => r.out.split('\n').find((l) => l.includes(file));
+  assert.match(line('config.toml'), /it started \/old\/node \(missing\); it ran \/old\/jnav\.js \(missing\); no longer pinned to \/old\/project/);
+  assert.match(line('mcp.json'), /\(it ran \/old\/jnav\.js \(missing\)\)/);
+  assert.doesNotMatch(init(sb, ['--yes']).out, /missing|pinned/);
+});
+
+test('--pin is --project; the pinned directory is also the one to prepare', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.cursor'));
+  const pinned = sb.file('work');
+  fs.mkdirSync(pinned);
+  for (const flag of ['--pin', '--project']) {
+    const r = init(sb, ['--yes', flag, pinned]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(JSON.parse(read(sb.file('.cursor', 'mcp.json'))).mcpServers.jnav.env.JNAV_PROJECT_DIR, pinned);
+    assert.deepEqual(r.calls[0].core, ['init-probe', pinned]);
+  }
+});
+
+test('--remove needs no Java and does not ask about the project', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  assert.equal(init(sb, ['--yes']).code, 0);
+  const r = init(sb, ['--remove', '--yes'], { fakes: { java: null } });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.calls, []);
+  assert.equal(init(sb, ['--remove', sb.project]).code, 2);
+});
+
+test('a Claude Code entry that is right already is not registered again; another one is explained', () => {
+  const sb = sandbox();
+  const calls = fakeClaude(sb, false, true);
+  const claudeJson = (entry) => write(sb.file('.claude.json'), JSON.stringify({ projects: {}, mcpServers: { jnav: entry } }));
+  claudeJson({ type: 'stdio', command: process.execPath, args: [launcher, 'mcp'], env: {} });
+  let r = init(sb, ['--yes']); // adds the instructions
+  assert.deepEqual(calls(), [], r.out);
+  r = init(sb, ['--trust', sb.project], { fakes: { probe: [{ dir: sb.project, trusted: false, builds: [buildOf(sb.project)] }], warm: [DONE] } });
+  assert.equal(r.code, 0, r.out); // nothing to change for the agents: --yes is not needed
+  assert.match(r.out, /Nothing to change/);
+
+  claudeJson({ type: 'stdio', command: '/old/node', args: [launcher, 'mcp'], env: { JNAV_PROJECT_DIR: '/old/project' } });
+  r = init(sb, ['--yes']);
+  assert.deepEqual(calls(), [ADD, REMOVE, ADD]);
+  assert.match(r.out, /it started \/old\/node \(missing\); no longer pinned to \/old\/project/);
+});
+
+test('an env table with a comment keeps one value of each variable', () => {
+  const sb = sandbox();
+  const pinned = sb.file('work');
+  fs.mkdirSync(pinned);
+  write(sb.file('.codex', 'config.toml'), '[mcp_servers.jnav]\ncommand = "x"\nenv = { JNAV_PROJECT_DIR = "/x", A = "1" } # note\n');
+  assert.equal(init(sb, ['--yes', '--pin', pinned]).code, 0);
+  let toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(toml.includes(`env = { JNAV_PROJECT_DIR = ${JSON.stringify(pinned)}, A = "1" } # note`), toml);
+  assert.equal(init(sb, ['--yes']).code, 0);
+  toml = read(sb.file('.codex', 'config.toml'));
+  assert.ok(toml.includes('env = { A = "1" } # note') && !toml.includes('JNAV_PROJECT_DIR'), toml);
+});
+
+test('quoted and dotted keys in the jnav table are left alone, but can be removed', () => {
+  for (const line of ['env.FOO = "bar"', '"command" = "y"', "'env' = { A = \"1\" }"]) {
+    const sb = sandbox();
+    const text = `[mcp_servers.jnav]\n${line}\n`;
+    write(sb.file('.codex', 'config.toml'), text);
+    const r = init(sb, ['--yes']);
+    assert.equal(read(sb.file('.codex', 'config.toml')), text, r.out);
+    assert.match(r.out, /add this yourself/);
+    assert.equal(init(sb, ['--remove', '--yes']).code, 0);
+    assert.equal(read(sb.file('.codex', 'config.toml')), '');
+  }
+});
+
+// ---- through npx ----
+
+const { version } = require(path.join(root, 'npm', 'package.json'));
+
+test('npx: jnav is installed after a question, and the installed one goes on', () => {
+  for (const before of [null, '0.0.1']) {
+    const sb = sandbox();
+    fs.mkdirSync(sb.file('.codex'));
+    const n = npx(sb, before);
+    const r = init(sb, ['--agent', 'codex', sb.project], { fakes: n.fakes, input: 'y\n' });
+    assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
+    assert.ok(r.out.includes(`INSTALLED ${JSON.stringify(['init', '--agent', 'codex', sb.project])}`), r.out);
+    assert.equal(r.code, 7); // of the installed one
+    assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
+  }
+});
+
+test('npx: an installed jnav that is not older is used without a question', () => {
+  for (const v of [version, '99.0.0']) {
+    const sb = sandbox();
+    const n = npx(sb, v);
+    const r = init(sb, [], { fakes: { ...n.fakes, terminal: v === version } }); // also in a script
+    assert.deepEqual(n.installs(), []);
+    assert.match(r.out, /INSTALLED \["init"\]/);
+  }
+});
+
+test('npx: no, or an npm that fails, changes nothing', () => {
+  let sb = sandbox();
+  let n = npx(sb, null);
+  let r = init(sb, [], { fakes: n.fakes, input: 'n\n' });
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(n.installs(), []);
+  sb = sandbox();
+  n = npx(sb, null, true);
+  r = init(sb, [], { fakes: n.fakes, input: 'y\n' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /npm could not install jnav/);
+  assert.doesNotMatch(r.out, /INSTALLED/);
 });

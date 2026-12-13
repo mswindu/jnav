@@ -1,5 +1,6 @@
 package dev.jnav.build;
 
+import dev.jnav.util.Proc;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -73,6 +74,26 @@ class GradleResolverTest {
         Resolution res = new Resolution();
         GradleResolver.parseOutput(out, res);
         assertEquals(List.of(), res.artifacts());
+    }
+
+    /** A wrapper script of the project that fails as Gradle's does when services.gradle.org cannot be reached. */
+    @Test
+    void aFailedWrapperDownloadGivesTheHint() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        String error = "Exception in thread main java.net.UnknownHostException: services.gradle.org";
+        Files.writeString(root.resolve("gradlew"), "#!/bin/sh\necho '" + error + "'\nexit 1\n");
+        Files.writeString(root.resolve("gradlew.bat"), "@echo off\r\necho " + error + "\r\nexit /b 1\r\n");
+        ResolvedBuild b = GradleResolver.resolve(new BuildRoot(root, BuildRoot.Kind.GRADLE), "key", dir.resolve("work"));
+        assertFalse(b.usable());
+        assertTrue(b.hint() != null && b.hint().contains("wrapper could not download Gradle"), String.valueOf(b.hint()));
+    }
+
+    @Test
+    void theReasonIsTheExceptionOfTheWrapperNotItsStackTrace() {
+        String reason = GradleResolver.gradleError(new Proc.Result(1, false, "Downloading https://h/gradle.zip\n\n"
+                + "Exception in thread \"main\" java.net.ConnectException: Connection refused\n"
+                + "\tat a.B.c(B.java:1)\n".repeat(9)));
+        assertEquals("Exception in thread \"main\" java.net.ConnectException: Connection refused", reason);
     }
 
     @Test

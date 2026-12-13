@@ -196,7 +196,7 @@ class WorkspaceTest {
         for (Workspace.BuildState b : ws.builds()) {
             assertEquals(Workspace.Status.UNTRUSTED, b.status, b.name);
             assertTrue(note != null && note.contains(b.name + ": dependencies are not resolved because jnav is not allowed "
-                    + "to run Gradle there. Ask the user to run: jnav trust \""), note);
+                    + "to run Gradle there. Ask the user to run in a terminal: jnav init \""), note);
         }
     }
 
@@ -222,7 +222,7 @@ class WorkspaceTest {
         assertTrue(found(ws, "s1"));
         String note = ws.incompleteNote();
         assertTrue(note != null && note.contains("u1: dependencies are not resolved because jnav is not allowed to run "
-                + "Gradle there. Ask the user to run: jnav trust \""), note);
+                + "Gradle there. Ask the user to run in a terminal: jnav init \""), note);
         assertTrue(note.contains("s1: using an outdated dependency list"), note);
     }
 
@@ -288,6 +288,30 @@ class WorkspaceTest {
             assertEquals(1, ws.indexBuilds());
         } finally {
             untrustAll(failing);
+        }
+    }
+
+    @Test
+    void awaitAllDoesNotRunAnOldFailureAgain() throws IOException {
+        Path f = trusted("f");
+        AtomicInteger runs = new AtomicInteger();
+        try {
+            Workspace ws = new Workspace(f, false, (root, key, work) -> {
+                runs.incrementAndGet();
+                return failure(root.dir(), key);
+            });
+            ws.awaitAll(() -> {
+                // as if another build had kept the resolver busy for an hour since this one failed
+                Workspace.BuildState b = only(ws);
+                if (b.settled()) {
+                    b.startedAt -= 3_600_000;
+                    ws.forgetLastCheck();
+                }
+            });
+            assertFalse(only(ws).queued);
+            assertEquals(1, runs.get());
+        } finally {
+            Trust.remove(f);
         }
     }
 
@@ -378,7 +402,7 @@ class WorkspaceTest {
         Workspace ws = resolved(dir);
         assertEquals(Workspace.Status.UNTRUSTED, ws.builds().get(0).status);
         String note = ws.incompleteNote();
-        assertTrue(note.contains("not allowed to run Gradle there. Ask the user to run: jnav trust \"" + dir.toAbsolutePath() + "\""), note);
+        assertTrue(note.contains("not allowed to run Gradle there. Ask the user to run in a terminal: jnav init \"" + dir.toAbsolutePath() + "\""), note);
     }
 
     @Test

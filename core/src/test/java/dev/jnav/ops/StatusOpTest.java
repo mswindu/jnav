@@ -2,8 +2,10 @@ package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.build.Artifact;
+import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.util.Dirs;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -81,10 +83,23 @@ class StatusOpTest {
     }
 
     @Test
+    void aTrustedFolderThatHoldsEverythingIsPointedOut() throws IOException {
+        Path home = Files.createDirectories(Dirs.home()); // under target/, see core/pom.xml
+        Trust.addEvenIfTooBroad(home);
+        try {
+            String out = status(dir);
+            assertTrue(out.contains("warning: it is your home directory"), out);
+            assertTrue(out.contains("jnav untrust \"" + home.toRealPath() + "\""), out);
+        } finally {
+            Trust.remove(home);
+        }
+    }
+
+    @Test
     void untrustedBuildSaysHowToTrustIt() throws IOException {
         TestBuilds.settingsGradle(dir, "");
         String out = status(dir);
         assertTrue(out.contains("): untrusted\n"), out);
-        assertTrue(out.contains("not trusted: run `jnav trust \"" + dir.toAbsolutePath() + "\"` to allow running Gradle"), out);
+        assertTrue(out.contains("not trusted: run `jnav init \"" + dir.toAbsolutePath() + "\"` to allow running Gradle"), out);
     }
 }

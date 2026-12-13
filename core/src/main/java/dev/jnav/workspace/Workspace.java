@@ -39,6 +39,8 @@ public final class Workspace {
     /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
     static final long RECHECK_MS = 2_000;
     private static final long RETRY_FAILED_MS = 120_000;
+    /** {@link #awaitAll}: how soon the start of a build tool is noticed. */
+    private static final long AWAIT_POLL_MS = 300;
 
     /** Runs Gradle or Maven for a build. Tests replace it: they must not run real build tools. */
     interface ToolRunner {
@@ -79,6 +81,11 @@ public final class Workspace {
         public boolean hasResult() {
             return result != null && result.usable();
         }
+
+        /** The resolution is over and its list, if any, is in the index. */
+        public boolean settled() {
+            return !awaited;
+        }
     }
 
     private final Path start;
@@ -94,6 +101,8 @@ public final class Workspace {
     private volatile ProjectClasses projectClasses;
     private volatile boolean started;
     private volatile long lastCheck;
+    /** Lists with gaps resolved before this time are not taken from the cache, see {@link #retryIncompleteLists}. */
+    private volatile long completeSince;
     private final ReentrantLock checking = new ReentrantLock();
     private final ToolRunner tools;
     /** The list of each build the index was built from (null: none). */
@@ -197,12 +206,41 @@ public final class Workspace {
                 }
             }
         }
-        ClassIndex ix = index;
-        if (ix == null) {
-            buildFirstIndex();
-            ix = index;
+        return currentIndex();
+    }
+
+    private ClassIndex currentIndex() {
+        if (index == null) buildFirstIndex();
+        return index;
+    }
+
+    /**
+     * Waits until every build is settled, however long its build tool runs (each run has its own timeout), and calls
+     * {@code onChange} after a build starts its tool and after it settles. Calls may repeat without a change.
+     */
+    public ClassIndex awaitAll(Runnable onChange) {
+        start();
+        while (true) {
+            boolean waiting = waiting(); // before onChange: what settles meanwhile is reported by the next round
+            onChange.run();
+            if (!waiting) return currentIndex(); // not index(): it would run failed builds again
+            synchronized (settled) {
+                try {
+                    if (waiting()) settled.wait(AWAIT_POLL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return currentIndex();
+                }
+            }
         }
-        return ix;
+    }
+
+    /**
+     * Runs the build tool again for lists with gaps resolved before now, instead of serving them from the cache until
+     * they are old enough: the user may have just turned on the VPN. Call before {@link #start}.
+     */
+    public void retryIncompleteLists() {
+        completeSince = System.currentTimeMillis();
     }
 
     /** Calls that found no index wait for one build of it, not one each. */
@@ -246,12 +284,13 @@ public final class Workspace {
         b.key = key;
         b.seenEntry = ClasspathCache.stamp(key);
         ResolvedBuild cached = ClasspathCache.load(key, b.root);
-        if (cached != null) {
+        boolean trusted = Trust.isTrusted(b.root.dir());
+        if (cached != null && (!trusted || !retried(cached))) {
             ClasspathCache.remember(b.root, cached);
             ready(b, cached, false, null);
             return true;
         }
-        if (Trust.isTrusted(b.root.dir())) return false;
+        if (trusted) return false;
         ResolvedBuild last = ClasspathCache.loadLast(b.root);
         if (last != null) {
             ready(b, last, true, "build files changed since the last resolution, and the directory is not trusted to run " + b.root.label());
@@ -262,6 +301,10 @@ public final class Workspace {
         return true;
     }
 
+    private boolean retried(ResolvedBuild cached) {
+        return cached.partial() && cached.timestamp() < completeSince;
+    }
+
     private void runTool(BuildState b) throws Exception {
         String key = b.key;
         if (verbose) {
@@ -270,7 +313,7 @@ public final class Workspace {
         }
         ResolvedBuild res = ClasspathCache.withLock(key, () -> {
             ResolvedBuild again = ClasspathCache.load(key, b.root);
-            if (again != null) {
+            if (again != null && !retried(again)) {
                 ClasspathCache.remember(b.root, again); // another copy of the build resolved it meanwhile
                 return again;
             }
@@ -355,6 +398,11 @@ public final class Workspace {
         List<BuildRoot> out = new ArrayList<>();
         for (BuildState b : builds) out.add(b.root);
         return out;
+    }
+
+    /** Tests: the next call checks the builds at once. */
+    void forgetLastCheck() {
+        lastCheck = 0;
     }
 
     int indexBuilds() {
@@ -547,7 +595,7 @@ public final class Workspace {
                     }
                 }
                 case UNTRUSTED -> notes.add(b.name + ": dependencies are not resolved because jnav is not allowed to run "
-                        + b.root.label() + " there. Ask the user to run: jnav trust \"" + b.root.dir() + "\"");
+                        + b.root.label() + " there. Ask the user to run in a terminal: jnav init \"" + b.root.dir() + "\"");
                 case FAILED -> notes.add(b.name + ": " + b.message);
                 case READY -> resultNotes(b, notes);
                 default -> { }

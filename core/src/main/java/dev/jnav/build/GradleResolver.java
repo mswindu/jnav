@@ -34,12 +34,13 @@ public final class GradleResolver {
         }
         List<String> notes = new ArrayList<>();
         Attempt a = attempt(root, init, workDir, null);
-        if (a.res.failures.stream().anyMatch(f -> f.contains("Cannot find a Java installation"))) {
+        if (missesToolchain(a.res)) {
             // The project's toolchain JDK is not installed; Gradle cannot compute the target JVM.
             int jvm = Runtime.version().feature();
             Log.info("gradle: toolchain JDK missing, resolving for Java " + jvm + " in " + root.dir());
             Attempt b = attempt(root, init, workDir, jvm);
-            if (b.res.artifacts().size() > a.res.artifacts().size()) {
+            // with no toolchain failure left, b's failures (no network, say) are the ones to report, even with no more jars
+            if (b.res.artifacts().size() > a.res.artifacts().size() || b.files > 0 && !missesToolchain(b.res)) {
                 a = b;
                 notes.add("the project's toolchain JDK is not installed; dependencies were resolved using the toolchain's "
                         + "Java version without that JDK");
@@ -53,8 +54,16 @@ public final class GradleResolver {
             if (a.files == 0) error = reason;
             else res.failure("Gradle finished with errors: " + reason);
         }
+        String hint = null;
+        if (error != null || !res.failures.isEmpty()) {
+            hint = GradleErrors.hint(a.result.output() + "\n" + String.join("\n", res.failures), root.dir());
+        }
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), res.artifacts(), res.failures, error, notes,
-                res.javaRelease, null, null, leavesRoot(res, root.dir()));
+                res.javaRelease, hint, null, leavesRoot(res, root.dir()));
+    }
+
+    private static boolean missesToolchain(Resolution res) {
+        return res.failures.stream().anyMatch(GradleErrors::toolchainMissing);
     }
 
     private static Attempt attempt(BuildRoot root, Path init, Path workDir, Integer jvm) throws IOException {
@@ -169,7 +178,7 @@ public final class GradleResolver {
         }
     }
 
-    private static String gradleError(Proc.Result r) {
+    static String gradleError(Proc.Result r) {
         if (r.timedOut()) return "timed out";
         String out = r.output();
         int i = out.indexOf("What went wrong:");
@@ -178,6 +187,9 @@ public final class GradleResolver {
             int end = rest.indexOf("* Try:");
             return Text.oneLine(end > 0 ? rest.substring(0, end) : rest, 400);
         }
+        // the wrapper failed before Gradle started: the exception, not the last lines of its stack trace
+        int e = out.indexOf("Exception in thread");
+        if (e >= 0) return Text.oneLine(out.substring(e).lines().findFirst().orElse(""), 400);
         List<String> tail = r.tail(5);
         return tail.isEmpty() ? "exit code " + r.exitCode() : Text.oneLine(String.join(" | ", tail), 400);
     }

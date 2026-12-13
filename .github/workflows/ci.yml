@@ -115,7 +115,10 @@ jobs:
           {
             node "$JNAV_LAUNCHER" version
             node "$JNAV_LAUNCHER" explain-error --help | grep -F "jnav explain-error"
-            node "$JNAV_LAUNCHER" trust testprojects/workspace
+            # the whole setup as a user runs it, with the settings of one agent in a directory of their own
+            CODEX_HOME="$RUNNER_TEMP/codex-home" node "$JNAV_LAUNCHER" init --yes --agent codex --trust testprojects/workspace
+            grep -F "[mcp_servers.jnav]" "$RUNNER_TEMP/codex-home/config.toml"
+            (cd testprojects/workspace && CODEX_HOME="$RUNNER_TEMP/codex-home" node "$JNAV_LAUNCHER" doctor)
             node "$JNAV_LAUNCHER" status --project testprojects/workspace
             node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed"
