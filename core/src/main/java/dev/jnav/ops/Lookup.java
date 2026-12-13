@@ -42,17 +42,17 @@ public final class Lookup {
         }
         Resolver rs = new Resolver(ix, ws.javaReleases());
         String note = ws.incompleteNote();
-        if (LibraryOutline.isCoordinates(query)) return cap(withNote(LibraryOutline.run(ix, query, note, st), note));
+        if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(ix, query, note, st), note);
         // Exact case for every reading first: "RestClient.builder" is the method builder(), not RestClient.Builder.
         String found = tryInterpretations(rs, ws, qs, all, st, false);
         // a dotted package name before names in another case: "io.netty" is not a member of java.lang.IO
         if (found == null && query.contains(".")) found = LibraryOutline.run(ix, query, note, st);
         if (found == null) found = tryInterpretations(rs, ws, qs, all, st, true);
-        if (found != null) return cap(withNote(found, note));
+        if (found != null) return answer(found, note);
         String redirect = projectRedirect(ws, qs);
         if (redirect != null) return redirect;
         String library = LibraryOutline.run(ix, query, note, st);
-        return cap(withNote(library != null ? library : notFound(rs, query, qs, note), note));
+        return answer(library != null ? library : notFound(rs, query, qs, note), note);
     }
 
     private static String tryInterpretations(Resolver rs, Workspace ws, List<Query> qs, boolean all, Style st, boolean ignoreCase) {
@@ -70,7 +70,7 @@ public final class Lookup {
                         body = classList(rs, q.classPart(), classes, st);
                     }
                 } else {
-                    body = memberQuery(rs, q, classes, st);
+                    body = MemberSearch.run(rs, q, classes, st);
                 }
             } catch (IOException e) {
                 body = "Cannot read the class: " + e.getMessage();
@@ -84,13 +84,30 @@ public final class Lookup {
 
     /** Hard limit for any answer: a weak model must never get a flood of text. */
     public static final int HARD_LIMIT = 24_000;
+    private static final int MAX_NOTE_CHARS = 4_000;
 
     public static String cap(String text) {
-        if (text == null || text.length() <= HARD_LIMIT) return text;
-        int cut = text.lastIndexOf('\n', HARD_LIMIT - 200);
-        if (cut < HARD_LIMIT / 2) cut = HARD_LIMIT - 200;
-        return text.substring(0, cut) + "\n... answer cut at " + HARD_LIMIT + " characters. Ask for less: one method with "
+        return text == null ? null : cap(text, HARD_LIMIT);
+    }
+
+    static String cap(String text, int limit) {
+        if (text.length() <= limit) return text;
+        int cut = text.lastIndexOf('\n', limit - 200) + 1;
+        if (cut < limit / 2) cut = limit - 200;
+        return text.substring(0, cut) + (text.charAt(cut - 1) == '\n' ? "" : "\n")
+                + "... answer cut: " + cut + " of " + text.length() + " characters shown. Ask for less: one method with "
                 + "parameter types, or java_source with from_line/to_line.\n";
+    }
+
+    /** The answer within the limit, with the note (or null) that it may be incomplete: the note is never cut off. */
+    static String answer(String body, String note) {
+        if (note == null) return cap(body);
+        String n = note;
+        if (n.length() > MAX_NOTE_CHARS) { // a folder with a hundred builds that are not allowed to run
+            int cut = Math.max(n.lastIndexOf('\n', MAX_NOTE_CHARS), MAX_NOTE_CHARS / 2);
+            n = n.substring(0, cut) + "\n... this note is longer: jnav status names all builds";
+        }
+        return withNote(cap(body, HARD_LIMIT - n.length() - 2), n);
     }
 
     /** Answer for a class of the project itself: where its source file is. Null if no project class matches. */
@@ -112,6 +129,7 @@ public final class Lookup {
             String shown = f == null ? "?" : (f.startsWith(ws.dir()) ? ws.dir().relativize(f).toString() : f.toString()).replace('\\', '/');
             sb.append("- ").append(bin).append("  ->  ").append(shown).append('\n');
         }
+        if (own.size() > 5) sb.append("... and ").append(own.size() - 5).append(" more\n");
         return sb.toString();
     }
 
@@ -210,12 +228,17 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder();
         if (!versions.isEmpty()) {
             sb.append("NOTE: the builds of this workspace use different versions of this library. Shown: ")
-                    .append(ref.container().label()).append(". Other: ").append(String.join("; ", versions.subList(0, Math.min(5, versions.size()))))
+                    .append(ref.container().label()).append(". Other: ").append(firstOf(versions, 5))
                     .append(".\nIf your code belongs to another build, pass project_dir with its directory: ")
-                    .append(String.join(" or ", dirs.stream().limit(3).toList())).append('\n');
+                    .append(String.join(" or ", dirs.stream().limit(3).toList()))
+                    .append(dirs.size() > 3 ? " (or one of " + (dirs.size() - 3) + " more, see jnav status)" : "").append('\n');
         }
-        if (!others.isEmpty()) sb.append("Also in: ").append(String.join("; ", others.subList(0, Math.min(5, others.size())))).append('\n');
+        if (!others.isEmpty()) sb.append("Also in: ").append(firstOf(others, 5)).append('\n');
         return sb.toString();
+    }
+
+    static String firstOf(List<String> items, int max) {
+        return String.join("; ", items.subList(0, Math.min(max, items.size()))) + (items.size() > max ? "; ... and " + (items.size() - max) + " more" : "");
     }
 
     /** {@code group:artifact} of {@code group:artifact:version}, or null for the JDK. */
@@ -262,85 +285,6 @@ public final class Lookup {
             sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")").append(rs.sinceMark(rs.since(r))).append('\n');
         }
         if (others.size() > 5) sb.append("... and ").append(others.size() - 5).append(" more\n");
-        return sb.toString();
-    }
-
-    /** Members that mean the constructors, unless the class has a method with this name: {@code Cipher.init}. */
-    private static final Set<String> CONSTRUCTOR_WORDS = Set.of("init", "constructor");
-
-    static String memberQuery(Resolver rs, Query q, List<String> classes, Style st) throws IOException {
-        boolean ctorQuery = q.member().equals("<init>");
-        // Cheap pass over many candidates: which classes declare the member themselves.
-        List<String> declaring = new ArrayList<>();
-        for (String bin : classes.subList(0, Math.min(400, classes.size()))) {
-            try {
-                ClassRef ref = rs.ref(bin);
-                ClassModel light = ClassModel.readLight(ref);
-                boolean ctor = ctorQuery || q.member().equals(ref.simpleName());
-                if (!light.methodsNamed(ctor ? "<init>" : q.member()).isEmpty() || (!ctor && light.field(q.member()) != null)) {
-                    declaring.add(bin);
-                }
-            } catch (IOException ignored) {
-                // unreadable class: skip
-            }
-        }
-        // Otherwise the member may be inherited: walk the hierarchy of the best candidates.
-        List<String> pool = declaring.isEmpty() ? classes.subList(0, Math.min(25, classes.size())) : declaring;
-        List<ClassRef> having = new ArrayList<>();
-        List<Resolver.MemberMatch> matches = new ArrayList<>();
-        for (String bin : pool.subList(0, Math.min(25, pool.size()))) {
-            ClassRef ref = rs.ref(bin);
-            try {
-                Resolver.MemberMatch mm = rs.findMember(ref, q.member());
-                if (mm == null && CONSTRUCTOR_WORDS.contains(q.member())) mm = rs.findMember(ref, "<init>");
-                if (mm != null) {
-                    having.add(ref);
-                    matches.add(mm);
-                }
-            } catch (IOException ignored) {
-                // unreadable class: skip
-            }
-        }
-        if (q.params() != null && having.size() > 1) {
-            // With parameter types, the classes that have such an overload are the ones meant.
-            List<ClassRef> h2 = new ArrayList<>();
-            List<Resolver.MemberMatch> m2 = new ArrayList<>();
-            for (int i = 0; i < having.size(); i++) {
-                if (!Resolver.filterByParams(matches.get(i).methods(), q.params()).isEmpty()) {
-                    h2.add(having.get(i));
-                    m2.add(matches.get(i));
-                }
-            }
-            if (!h2.isEmpty()) {
-                having = h2;
-                matches = m2;
-            }
-        }
-        if (having.size() == 1) return memberView(rs, having.get(0), matches.get(0), q, st);
-        List<String> havingNames = new ArrayList<>();
-        for (ClassRef r : having) havingNames.add(r.binaryName());
-        if (clearlyBest(havingNames)) {
-            return memberView(rs, having.get(0), matches.get(0), q, st) + otherClasses(rs, q.classPart(), havingNames.subList(1, havingNames.size()), st);
-        }
-        String shownMember = q.member().equals("<init>") ? "constructor" : q.member();
-        if (having.size() > 1) {
-            long ctors = matches.stream().filter(Resolver.MemberMatch::ctor).count();
-            StringBuilder sb = new StringBuilder("Several classes named '" + q.classPart() + "' have a "
-                    + (ctors == having.size() ? "member 'constructor'" : "member '" + shownMember + "'" + (ctors > 0 ? " or a constructor" : ""))
-                    + ". Call again with the full class name:\n");
-            for (int i = 0; i < having.size(); i++) {
-                ClassRef r = having.get(i);
-                String next = matches.get(i).ctor() ? "new " + r.javaName() : r.javaName() + "." + q.member();
-                sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(next)).append('\n');
-            }
-            return sb.toString();
-        }
-        if (classes.size() == 1) return noSuchMember(rs, rs.ref(classes.get(0)), q.member(), st);
-        StringBuilder sb = new StringBuilder("Classes named '" + q.classPart() + "' were found, but none has a member '" + shownMember + "':\n");
-        for (String b : classes.subList(0, Math.min(10, classes.size()))) {
-            ClassRef r = rs.ref(b);
-            sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(r.javaName())).append('\n');
-        }
         return sb.toString();
     }
 
@@ -599,17 +543,19 @@ public final class Lookup {
         int to = r.endLine();
         int last = from - 1;
         int chars = 0;
+        // room for what follows the code: the other overloads, a note about incomplete results
+        int maxChars = Math.min(MAX_CODE_CHARS, HARD_LIMIT - 2_000 - sb.length());
         List<String> body = new ArrayList<>();
         for (int i = from; i <= Math.min(to, lines.length); i++) {
             chars += lines[i - 1].length() + 1;
-            if (chars > MAX_CODE_CHARS) break;
+            if (chars > maxChars) break;
             body.add(lines[i - 1]);
             last = i;
         }
         sb.append("// ").append(stx.path).append(", lines ").append(from).append('-').append(to).append('\n');
         for (String l : dedent(body)) sb.append(l).append('\n');
         if (last < to) {
-            sb.append("... truncated; continue with ").append(st.source(file, last + 1, to)).append('\n');
+            sb.append("... ").append(to - last).append(to - last == 1 ? " more line" : " more lines").append("; continue with ").append(st.source(file, last + 1, to)).append('\n');
         }
     }
 

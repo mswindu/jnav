@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name with many overloads shows three and the number of the others. Methods that do not fit are named. Lists of up to
   6,000 characters stay as they were.
 - `java_lookup` of a method with more than five overloads lists all of them; before, only the first 15 could be seen.
+- Answers that do not show everything say how much is left and which call shows it. `java_lookup` of a member that many
+  classes with the same name have (`Builder.build`) counts the classes it does not list and finds an overload by its
+  parameter types beyond the listed classes; `java_explain_error` says that it explains the first 8 of 11 errors;
+  `java_source` gives the lines it really shows and the call for the next ones, for files in jars with the jar.
 - `java_lookup` of a class that declares no methods of its own (`class Builder extends AbstractBuilder<Builder>`) lists
   the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
   nothing to call. "No such member" answers for such classes name the inherited methods too.
@@ -34,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `java_lookup` of library coordinates no longer answers that the library is not a dependency when it is one, and a package
   name is no longer taken for a member of a class in another case (`io.netty` for `java.lang.IO`).
+- The note that results may be incomplete is no longer cut off together with a long answer.
+- "None of the classes has a member" is no longer said of classes that were not checked, the number of files that match a
+  pattern in `java_source` is right above 200, and a file without an extension (`LICENSE`) is found with `artifact`.
+- `java_explain_error` no longer hangs on a very long line of a build log.
 - `java_lookup` of a method named `init` or `constructor` (`Cipher.init`) shows that method, not the constructors.
 - MCP tools accept their main argument under a guessed name (`compilerOutput` or `query` instead of `compiler_output`) and
   other names in camelCase. Claude Code can give the model only the names of the tools; `java_explain_error` then ignored

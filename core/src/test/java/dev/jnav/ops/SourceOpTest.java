@@ -172,7 +172,7 @@ class SourceOpTest {
     void classWithSourcesShowsTheFirstLinesAndHowToReadMore() {
         String out = source("org.lib.Big", null, null);
         assertTrue(out.startsWith("org/lib/Big.java — source (sources.jar), from org.lib:lib:1.0"), out);
-        assertTrue(out.contains("Lines 1-300 of " + Text.lines(BIG).length), out);
+        assertTrue(out.contains("Lines 1-300 of " + BIG.lines().count()), out);
         assertTrue(out.contains("More: jnav source \"org.lib.Big\" 301 "), out);
     }
 
@@ -189,7 +189,7 @@ class SourceOpTest {
 
     @Test
     void rangeEndingAfterTheFileStopsAtItsLastLine() {
-        int total = Text.lines(BIG).length;
+        long total = BIG.lines().count();
         String out = source("org.lib.Big", 500, 9999);
         assertTrue(out.contains("Lines 500-" + total + " of " + total), out);
         assertFalse(out.contains("More:"), out);

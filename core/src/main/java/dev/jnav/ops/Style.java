@@ -14,6 +14,13 @@ public enum Style {
                 : "jnav source \"" + name + "\" " + from + " " + to;
     }
 
+    /** A file of one jar: the same path may be in several. */
+    public String source(String path, int from, int to, String artifact) {
+        return this == MCP
+                ? "java_source(\"" + path + "\", from_line=" + from + ", to_line=" + to + ", artifact=\"" + artifact + "\")"
+                : source(path, from, to) + " --artifact \"" + artifact + "\"";
+    }
+
     public String source(String name) {
         return this == MCP ? "java_source(\"" + name + "\")" : "jnav source \"" + name + "\"";
     }
