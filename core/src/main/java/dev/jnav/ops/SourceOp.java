@@ -41,7 +41,14 @@ public final class SourceOp {
         n = n.replaceFirst("\\.(java|class)$", "");
 
         Resolver rs = new Resolver(ix, ws.javaReleases());
-        List<String> classes = rs.findClasses(n);
+        List<String> classes = rs.findClasses(n, false);
+        // libraries and packages before names in another case, as in Lookup.run
+        if (classes.isEmpty() && !n.contains(".") && !LibraryOutline.isCoordinates(n)) classes = rs.findClasses(n);
+        if (classes.isEmpty()) {
+            String library = LibraryOutline.run(ix, n, note, st);
+            if (library != null) return Lookup.cap(Lookup.withNote(library, note));
+            classes = rs.findClasses(n);
+        }
         if (classes.isEmpty()) {
             String redirect = Lookup.projectRedirect(ws, Query.interpretations(n));
             if (redirect != null) return redirect;

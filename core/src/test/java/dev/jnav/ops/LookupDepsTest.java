@@ -94,13 +94,13 @@ class LookupDepsTest {
     }
 
     @Test
-    void classFromAJarListsItsPublicMembersAndTheArtifact() {
+    void classFromAJarShowsItsCodeAndTheArtifact() {
         String out = lookup(project, "Greeter");
         assertTrue(out.startsWith("public class Greeter"), out);
         assertTrue(out.contains("From: org.lib:lib:1.0 (build: project)\n"), out);
-        assertTrue(out.contains("Code: source available (sources.jar)"), out);
-        assertTrue(out.contains("public String hello(String)"), out);
-        assertTrue(out.contains("Nested types: class Inner\n"), out);
+        assertTrue(out.contains("Code: source (sources.jar)"), out);
+        assertTrue(out.contains("public String hello(String name)"), out);
+        assertTrue(out.contains("public static class Inner"), out);
         assertFalse(out.contains(INCOMPLETE), out);
     }
 
@@ -129,10 +129,14 @@ class LookupDepsTest {
     }
 
     @Test
-    void privateMembersAreListedOnlyWhenAllMembersAreAsked() {
-        Workspace ws = new Workspace(project, false);
-        String publicOnly = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.bin.Hidden", false, Style.CLI);
-        String all = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.bin.Hidden", true, Style.CLI);
+    void privateMembersAreListedOnlyWhenAllMembersAreAsked() throws IOException {
+        StringBuilder big = new StringBuilder("package org.big; public class Big { private int secret() { return 7; }\n");
+        for (int i = 0; i < 100; i++) big.append("public int answer").append(i).append("() { return secret() * ").append(i).append("; }\n");
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "big-1.0", Map.of("org/big/Big.java", big + "}"));
+        TestBuilds.build(dir.resolve("big-project"), TestBuilds.mainDep("org.big:big:1.0", jar));
+        Workspace ws = new Workspace(dir.resolve("big-project"), false);
+        String publicOnly = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.big.Big", false, Style.CLI);
+        String all = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.big.Big", true, Style.CLI);
         assertFalse(publicOnly.contains("secret()"), publicOnly);
         assertTrue(publicOnly.contains("(public and protected members; private ones with all_members=true)"), publicOnly);
         assertTrue(all.contains("private int secret()"), all);
@@ -189,7 +193,7 @@ class LookupDepsTest {
     @Test
     void classWithItsOwnMethodsOnlyNamesTheSupertypes() throws IOException {
         String out = lookup(projectWithInheritedBuilder(), "Options.Builder");
-        assertTrue(out.contains("Methods (2):"), out);
+        assertFalse(out.contains("inherited ("), out);
         assertTrue(out.contains("Inherited members are not listed; see the supertypes: org.opts.Options.Base"), out);
     }
 
@@ -367,7 +371,7 @@ class LookupDepsTest {
                 new Artifact("org.s:svc:1", jar.toString(), sources.toString(), Artifact.MAIN_COMPILE, "compileClasspath"));
 
         String out = lookup(dir.resolve("ws"), "org.s.Svc");
-        assertTrue(out.contains("Code: source available (sources.jar)"), out);
+        assertTrue(out.contains("Code: source (sources.jar)"), out);
     }
 
     private static int count(String text, String part) {

@@ -6,8 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `java_lookup` of a library (`com.acme:billing-client`, with or without a version, also as `com.acme.billing-client` or just
+  `billing-client`) or of a package lists its classes by package, and for a library its configuration files. Large libraries
+  are listed by packages with the number of classes. `java_source` answers such names the same way.
+
 ### Changed
 
+- `java_lookup` of a short library class (up to 3,000 characters) shows its whole code, private members included, instead
+  of the list of members: one call instead of one per member. Long classes, JDK classes, classes whose source lacks
+  generated members (Lombok) and classes that cannot be decompiled quickly are listed by members as before.
 - `java_lookup` of a class that declares no methods of its own (`class Builder extends AbstractBuilder<Builder>`) lists
   the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
   nothing to call. "No such member" answers for such classes name the inherited methods too.
@@ -17,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `java_lookup` of library coordinates no longer answers that the library is not a dependency when it is one, and a package
+  name is no longer taken for a member of a class in another case (`io.netty` for `java.lang.IO`).
 - MCP tools accept their main argument under a guessed name (`compilerOutput` or `query` instead of `compiler_output`) and
   other names in camelCase. Claude Code can give the model only the names of the tools; `java_explain_error` then ignored
   the argument and answered that there were no compile errors. Without any usable argument it now says which one is missing.
