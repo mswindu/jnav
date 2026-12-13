@@ -328,6 +328,26 @@ public final class Resolver {
         return out;
     }
 
+    /**
+     * Public and protected methods that the class gets from its library supertypes, each once, in its most specific
+     * version. Methods declared in the JDK (those of Throwable, Map, ...) are left out: they are well known and would
+     * hide the few that matter.
+     */
+    public List<Method> inheritedMethods(ClassModel cm) {
+        List<Method> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ClassModel c : hierarchy(cm, 60)) {
+            if (c.ref.container().isJdk()) continue;
+            for (MethodNode m : c.methods(false)) {
+                if (ClassModel.isConstructor(m)) continue;
+                if (c != cm && c.isInterface() && (m.access & Opcodes.ACC_STATIC) != 0) continue; // not inherited
+                boolean first = seen.add(m.name + m.desc.substring(0, m.desc.indexOf(')') + 1));
+                if (first && c != cm) out.add(new Method(c, m));
+            }
+        }
+        return out;
+    }
+
     /** Overloads whose erased simple parameter types match the query; all overloads if params is null. */
     public static List<Method> filterByParams(List<Method> ms, List<String> params) {
         if (params == null) return ms;

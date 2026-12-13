@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `java_lookup` of a class that declares no methods of its own (`class Builder extends AbstractBuilder<Builder>`) lists
+  the methods it inherits from library classes, grouped by the class that declares them. Before, the answer showed
+  nothing to call. "No such member" answers for such classes name the inherited methods too.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

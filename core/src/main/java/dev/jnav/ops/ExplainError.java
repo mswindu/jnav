@@ -492,8 +492,7 @@ public final class ExplainError {
             sb.append("Similar members:\n");
             for (String s : similar) sb.append("  ").append(s).append('\n');
         } else {
-            Set<String> names = new LinkedHashSet<>();
-            for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
+            Set<String> names = Lookup.methodNames(rs, cm);
             if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
         }
         sb.append("All members: ").append(st.lookup(cm.ref.javaName())).append('\n');

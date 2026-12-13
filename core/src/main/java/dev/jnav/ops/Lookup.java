@@ -157,6 +157,17 @@ public final class Lookup {
             lines.add("Methods (" + methods.size() + "):");
             for (MethodNode m : methods) lines.add("  " + rs.methodLine(cm, m));
         }
+        // "class Builder extends AbstractBuilder<Builder> {}": without the inherited methods the outline shows nothing to call
+        List<Resolver.Method> inherited = methods.isEmpty() ? rs.inheritedMethods(cm) : List.of();
+        if (!inherited.isEmpty()) {
+            lines.add("Methods: none of its own, inherited (" + inherited.size() + "):");
+            ClassModel owner = null;
+            for (Resolver.Method m : inherited) {
+                if (m.owner() != owner) lines.add("  From " + m.owner().ref.javaName() + ":");
+                owner = m.owner();
+                lines.add("    " + rs.methodLine(m));
+            }
+        }
         int shown = 0;
         for (String l : lines) {
             if (sb.length() + l.length() > MAX_CHARS - 800) break;
@@ -171,8 +182,14 @@ public final class Lookup {
 
         List<String> sups = new ArrayList<>();
         for (String s : cm.supertypes()) if (!s.equals("java.lang.Object")) sups.add(s.replace('$', '.'));
-        if (!sups.isEmpty()) sb.append("Inherited members are not listed; see the supertypes: ").append(String.join(", ", sups)).append('\n');
-        String example = methods.isEmpty() ? (fields.isEmpty() ? null : fields.get(0).name) : methods.get(0).name;
+        if (!sups.isEmpty()) {
+            sb.append(inherited.isEmpty() ? "Inherited members are not listed" : "Inherited fields and JDK methods are not listed")
+                    .append("; see the supertypes: ").append(String.join(", ", sups)).append('\n');
+        }
+        String example = null;
+        if (!methods.isEmpty()) example = methods.get(0).name;
+        else if (!inherited.isEmpty()) example = inherited.get(0).node().name;
+        else if (!fields.isEmpty()) example = fields.get(0).name;
         if (example != null) sb.append("Next: ").append(st.lookup(ref.javaName() + "." + example)).append(" shows the code of a member.\n");
         return sb.toString();
     }
@@ -338,12 +355,19 @@ public final class Lookup {
             sb.append("Similar members:\n");
             for (String s : similar) sb.append("  ").append(s).append('\n');
         } else {
-            Set<String> names = new LinkedHashSet<>();
-            for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
+            Set<String> names = methodNames(rs, cm);
             if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
         }
         sb.append("Full list: ").append(st.lookup(ref.javaName())).append('\n');
         return sb.toString();
+    }
+
+    /** Names of the class's own methods or, if it has none, of the inherited ones. */
+    static Set<String> methodNames(Resolver rs, ClassModel cm) {
+        Set<String> names = new LinkedHashSet<>();
+        for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
+        if (names.isEmpty()) for (Resolver.Method m : rs.inheritedMethods(cm)) names.add(m.node().name);
+        return names;
     }
 
     /** Members of the class and its supertypes with names close to {@code name}, as signature lines. */

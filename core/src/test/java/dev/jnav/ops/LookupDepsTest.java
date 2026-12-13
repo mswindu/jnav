@@ -138,6 +138,75 @@ class LookupDepsTest {
         assertTrue(all.contains("private int secret()"), all);
     }
 
+    /** A builder as in Spring AI 2: everything callable on it is declared in its supertypes. */
+    private Path projectWithInheritedBuilder() throws IOException {
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("repo")), "opts-1.0", Map.of(
+                "org/opts/Options.java", """
+                        package org.opts;
+                        public class Options {
+                            public interface Settings<B> {
+                                B model(String model);
+                                B topK(int topK);
+                                static void check() {}
+                            }
+                            public abstract static class Base<B> implements Settings<B> {
+                                public abstract B model(String model);
+                                protected B self() { return null; }
+                                void internal() {}
+                                private void secret() {}
+                            }
+                            public static class Builder extends Base<Builder> {
+                                public Builder model(String model) { return this; }
+                                public Builder topK(int topK) { return this; }
+                            }
+                            public static class Empty extends Builder {}
+                        }
+                        """,
+                "org/opts/OptionsException.java", "package org.opts; public class OptionsException extends RuntimeException {}"));
+        Path start = dir.resolve("opts-project");
+        TestBuilds.build(start, TestBuilds.mainDep("org.opts:opts:1.0", jar));
+        return start;
+    }
+
+    @Test
+    void classWithoutItsOwnMethodsListsTheInheritedOnesByClass() throws IOException {
+        String out = lookup(projectWithInheritedBuilder(), "Options.Empty");
+        assertTrue(out.contains("Methods: none of its own, inherited (3):"), out);
+        int builder = out.indexOf("  From org.opts.Options.Builder:");
+        int base = out.indexOf("  From org.opts.Options.Base:");
+        assertTrue(builder > 0 && base > builder, out);
+        assertTrue(out.substring(builder, base).contains("topK(int"), out);
+        assertTrue(out.substring(base).contains("self()"), out);
+        // overridden ones once, where they are implemented; an interface left without methods is not named
+        assertEquals(1, out.split("model\\(", -1).length - 1, out);
+        assertFalse(out.contains("From org.opts.Options.Settings"), out);
+        // not inherited: static interface methods, package-private and private ones
+        assertFalse(out.contains("check()") || out.contains("internal()") || out.contains("secret()"), out);
+        assertTrue(out.contains("Next: jnav lookup \"org.opts.Options.Empty."), out);
+        assertFalse(out.contains("Inherited members are not listed"), out);
+    }
+
+    @Test
+    void classWithItsOwnMethodsOnlyNamesTheSupertypes() throws IOException {
+        String out = lookup(projectWithInheritedBuilder(), "Options.Builder");
+        assertTrue(out.contains("Methods (2):"), out);
+        assertTrue(out.contains("Inherited members are not listed; see the supertypes: org.opts.Options.Base"), out);
+    }
+
+    @Test
+    void methodsInheritedFromTheJdkAreNotListed() throws IOException {
+        String out = lookup(projectWithInheritedBuilder(), "OptionsException");
+        assertFalse(out.contains("getMessage"), out);
+        assertTrue(out.contains("Inherited members are not listed; see the supertypes: java.lang.RuntimeException"), out);
+    }
+
+    @Test
+    void unknownMemberOfAClassWithoutItsOwnMethodsNamesTheInheritedOnes() throws IOException {
+        String out = lookup(projectWithInheritedBuilder(), "Options.Empty.from");
+        assertTrue(out.contains("has no member 'from'"), out);
+        assertTrue(out.contains("Its methods: model, topK, self"), out);
+    }
+
     @Test
     void nestedClassInBinaryFormWithoutPackageIsFound() {
         String out = lookup(project, "Greeter$Inner");
