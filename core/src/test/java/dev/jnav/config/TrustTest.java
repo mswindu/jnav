@@ -56,13 +56,17 @@ class TrustTest {
         }
     }
 
-    private String tooBroad(Path d) {
-        Path home = dir.resolve("users").resolve("me");
+    /** The directories exist, as in real life: only then are links and short 8.3 names in their paths resolved. */
+    private String tooBroad(Path d) throws IOException {
+        Path home = Files.createDirectories(dir.resolve("users").resolve("me"));
+        Files.createDirectories(home.resolve("OneDrive - Corp"));
+        Files.createDirectories(dir.resolve("tmp"));
+        Files.createDirectories(d);
         return Trust.tooBroad(d, home, dir.resolve("tmp"), List.of(home.resolve("OneDrive - Corp")));
     }
 
     @Test
-    void foldersThatHoldEverythingAreTooBroad() {
+    void foldersThatHoldEverythingAreTooBroad() throws IOException {
         Path home = dir.resolve("users").resolve("me");
         Path oneDrive = home.resolve("OneDrive - Corp");
         for (Path d : List.of(home, home.getParent(), dir, dir.getRoot(), home.resolve("Desktop"), home.resolve("Documents"),
@@ -78,7 +82,7 @@ class TrustTest {
     }
 
     @Test
-    void aProjectOrAFolderOfProjectsIsNotTooBroad() {
+    void aProjectOrAFolderOfProjectsIsNotTooBroad() throws IOException {
         Path home = dir.resolve("users").resolve("me");
         for (Path d : List.of(home.resolve("work"), home.resolve("shop"), home.resolve("Desktop").resolve("shop"),
                 home.resolve("OneDrive - Corp").resolve("Documents").resolve("shop"), dir.resolve("tmp").resolve("shop"),
