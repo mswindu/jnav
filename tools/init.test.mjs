@@ -505,6 +505,15 @@ test('an entry the user has to add by hand is not reported as ready', () => {
   assert.match(init(sb, ['--yes']).out, /has an entry for this jnav that cannot be checked[\s\S]*\nReady\.\n/);
 });
 
+test('an answer that is neither yes nor no is asked again', () => {
+  const sb = sandbox();
+  fs.mkdirSync(sb.file('.codex'));
+  const r = init(sb, [], { fakes: { ...twoBuilds(sb), terminal: true }, input: 'н\nY\nт\nyep\nNo\n' }); // y and n on a Russian keyboard
+  assert.equal(r.out.split('Please answer y (yes) or n (no).').length - 1, 3, r.out);
+  assert.match(read(sb.file('.codex', 'config.toml')), /\[mcp_servers\.jnav\]/);
+  assert.ok(!warmCall(r).includes('--trust'));
+});
+
 test('when the input ends (Ctrl+C, Ctrl+D) nothing more happens', () => {
   const sb = sandbox();
   fs.mkdirSync(sb.file('.codex'));

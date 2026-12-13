@@ -519,7 +519,8 @@ function apply(step) {
 
 /**
  * Asks questions in the terminal. One interface for all of them: a second one would lose the lines typed ahead.
- * An empty answer is yes; null when the input ends (Ctrl+C, Ctrl+D).
+ * An empty answer is yes; null when the input ends (Ctrl+C, Ctrl+D). Anything but yes or no is asked again: a letter typed
+ * in another keyboard layout must not decide.
  */
 function questions() {
   let rl = null;
@@ -530,9 +531,9 @@ function questions() {
     if (!waiting || (lines.length === 0 && !closed)) return;
     const answer = waiting;
     waiting = null;
-    answer(lines.length ? /^\s*(y|yes|)\s*$/i.test(lines.shift()) : null);
+    answer(lines.length ? lines.shift().trim().toLowerCase() : null);
   };
-  return {
+  const user = {
     async ask(question) {
       if (!rl) {
         rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -550,12 +551,18 @@ function questions() {
         rl.setPrompt(question);
         rl.prompt();
       }
-      return new Promise((resolve) => { waiting = resolve; deliver(); });
+      const answer = await new Promise((resolve) => { waiting = resolve; deliver(); });
+      if (answer === null) return null;
+      if (['', 'y', 'yes'].includes(answer)) return true;
+      if (['n', 'no'].includes(answer)) return false;
+      say('Please answer y (yes) or n (no).');
+      return user.ask(question);
     },
     close() {
       if (rl && !closed) rl.close();
     },
   };
+  return user;
 }
 
 /** Set by agents for the commands they run: no user answers there, even if it is a terminal. */
