@@ -28,6 +28,10 @@ import java.util.Set;
 public final class Lookup {
     static final int MAX_CHARS = 20_000;
     static final int MAX_CODE_CHARS = 12_000;
+    /** With more overloads than this the answer is their list, without code. */
+    static final int MAX_OVERLOADS_WITH_CODE = 5;
+    /** Lines of overloads next to something else. */
+    private static final int MAX_OTHER_OVERLOADS = 15;
 
     private Lookup() {}
 
@@ -142,29 +146,12 @@ public final class Lookup {
         if (whole != null) sb.append("The whole class, private members too:\n").append(whole.code());
         List<MethodNode> methods = new ArrayList<>();
         for (MethodNode m : cm.methods(all)) if (!ClassModel.isConstructor(m)) methods.add(m);
-        List<FieldNode> fields = cm.fields(all);
-        List<String> lines = whole != null ? new ArrayList<>() : memberLines(rs, cm, all, fields, methods);
         // "class Builder extends AbstractBuilder<Builder> {}": without the inherited methods the outline shows nothing to call
         List<Resolver.Method> inherited = methods.isEmpty() ? rs.inheritedMethods(cm) : List.of();
-        if (!inherited.isEmpty()) {
-            lines.add("Methods: none of its own, inherited (" + inherited.size() + "):");
-            ClassModel owner = null;
-            for (Resolver.Method m : inherited) {
-                if (m.owner() != owner) lines.add("  From " + m.owner().ref.javaName() + ":");
-                owner = m.owner();
-                lines.add("    " + rs.methodLine(m));
-            }
-        }
-        int shown = 0;
-        for (String l : lines) {
-            if (sb.length() + l.length() > MAX_CHARS - 800) break;
-            sb.append(l).append('\n');
-            shown++;
-        }
-        if (shown < lines.size()) {
-            sb.append("... ").append(lines.size() - shown).append(" more lines not shown. Look up a member directly, e.g. ")
-                    .append(st.lookup(ref.javaName() + ".methodName")).append('\n');
-        }
+        MemberList members = new MemberList(rs);
+        if (whole == null) members.addOwn(cm, all);
+        members.addInherited(inherited);
+        members.appendTo(sb, MAX_CHARS - 800 - sb.length(), ref.javaName(), st);
         if (!all && whole == null) sb.append("(public and protected members; private ones with all_members=true)\n");
 
         List<String> sups = new ArrayList<>();
@@ -174,39 +161,30 @@ public final class Lookup {
                     .append("; see the supertypes: ").append(String.join(", ", sups)).append('\n');
         }
         String example = null;
-        if (!inherited.isEmpty()) example = inherited.get(0).node().name;
+        List<FieldNode> fields = cm.fields(all);
+        if (!inherited.isEmpty()) example = queryWithCode(rs, ref, inherited);
         else if (whole != null) return sb.toString(); // the code of its members is above
-        else if (!methods.isEmpty()) example = methods.get(0).name;
-        else if (!fields.isEmpty()) example = fields.get(0).name;
-        if (example != null) sb.append("Next: ").append(st.lookup(ref.javaName() + "." + example)).append(" shows the code of a member.\n");
+        else if (!methods.isEmpty()) example = queryWithCode(rs, ref, methods.stream().map(m -> new Resolver.Method(cm, m)).toList());
+        else if (!fields.isEmpty()) example = ref.javaName() + "." + fields.get(0).name;
+        if (example != null) sb.append("Next: ").append(st.lookup(example)).append(" shows the code of a member.\n");
         return sb.toString();
     }
 
-    /** The class's own members, one per line, under headings. */
-    private static List<String> memberLines(Resolver rs, ClassModel cm, boolean all, List<FieldNode> fields, List<MethodNode> methods) {
-        List<String> lines = new ArrayList<>();
-        List<String> consts = cm.enumConstants();
-        if (!consts.isEmpty()) {
-            lines.add("Enum constants: " + String.join(", ", consts.subList(0, Math.min(80, consts.size())))
-                    + (consts.size() > 80 ? ", ... (" + consts.size() + " total)" : ""));
+    /** Query for the first method with few enough overloads to be shown with code; if all have many, for one overload. */
+    private static String queryWithCode(Resolver rs, ClassRef ref, List<Resolver.Method> methods) throws IOException {
+        Set<String> names = new LinkedHashSet<>();
+        for (Resolver.Method m : methods) names.add(m.node().name);
+        for (String name : names) {
+            // counts private and inherited overloads too, as the lookup will
+            Resolver.MemberMatch found = rs.findMember(ref, name);
+            if (found != null && found.methods().size() <= MAX_OVERLOADS_WITH_CODE) return ref.javaName() + "." + name;
         }
-        List<String> nested = cm.nestedClasses(all);
-        if (!nested.isEmpty()) lines.add("Nested types: " + String.join(", ", nested));
-        if (!fields.isEmpty()) {
-            lines.add("Fields:");
-            for (FieldNode f : fields) lines.add("  " + rs.fieldLine(cm, f));
-        }
-        List<MethodNode> ctors = new ArrayList<>();
-        for (MethodNode m : cm.methods(all)) if (ClassModel.isConstructor(m)) ctors.add(m);
-        if (!ctors.isEmpty() && !cm.kind().equals("enum")) {
-            lines.add("Constructors:");
-            for (MethodNode m : ctors) lines.add("  " + rs.methodLine(cm, m));
-        }
-        if (!methods.isEmpty()) {
-            lines.add("Methods (" + methods.size() + "):");
-            for (MethodNode m : methods) lines.add("  " + rs.methodLine(cm, m));
-        }
-        return lines;
+        return overloadQuery(ref, methods.get(0));
+    }
+
+    private static String overloadQuery(ClassRef requested, Resolver.Method m) {
+        return ClassModel.isConstructor(m.node()) ? m.owner().methodQuery(m.node())
+                : requested.javaName() + "." + m.node().name + "(" + String.join(", ", m.erased()) + ")";
     }
 
     /**
@@ -287,6 +265,9 @@ public final class Lookup {
         return sb.toString();
     }
 
+    /** Members that mean the constructors, unless the class has a method with this name: {@code Cipher.init}. */
+    private static final Set<String> CONSTRUCTOR_WORDS = Set.of("init", "constructor");
+
     static String memberQuery(Resolver rs, Query q, List<String> classes, Style st) throws IOException {
         boolean ctorQuery = q.member().equals("<init>");
         // Cheap pass over many candidates: which classes declare the member themselves.
@@ -311,6 +292,7 @@ public final class Lookup {
             ClassRef ref = rs.ref(bin);
             try {
                 Resolver.MemberMatch mm = rs.findMember(ref, q.member());
+                if (mm == null && CONSTRUCTOR_WORDS.contains(q.member())) mm = rs.findMember(ref, "<init>");
                 if (mm != null) {
                     having.add(ref);
                     matches.add(mm);
@@ -342,10 +324,13 @@ public final class Lookup {
         }
         String shownMember = q.member().equals("<init>") ? "constructor" : q.member();
         if (having.size() > 1) {
-            StringBuilder sb = new StringBuilder("Several classes named '" + q.classPart() + "' have a member '" + shownMember
-                    + "'. Call again with the full class name:\n");
-            for (ClassRef r : having) {
-                String next = q.member().equals("<init>") ? "new " + r.javaName() : r.javaName() + "." + q.member();
+            long ctors = matches.stream().filter(Resolver.MemberMatch::ctor).count();
+            StringBuilder sb = new StringBuilder("Several classes named '" + q.classPart() + "' have a "
+                    + (ctors == having.size() ? "member 'constructor'" : "member '" + shownMember + "'" + (ctors > 0 ? " or a constructor" : ""))
+                    + ". Call again with the full class name:\n");
+            for (int i = 0; i < having.size(); i++) {
+                ClassRef r = having.get(i);
+                String next = matches.get(i).ctor() ? "new " + r.javaName() : r.javaName() + "." + q.member();
                 sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(next)).append('\n');
             }
             return sb.toString();
@@ -447,12 +432,12 @@ public final class Lookup {
 
         if (selected.isEmpty()) {
             sb.append("No overload with parameters (").append(String.join(", ", q.params())).append("). Available:\n");
-            appendOverloads(sb, rs, requested, all, st);
+            appendSomeOverloads(sb, rs, requested, all, st);
             return sb.toString();
         }
-        if (selected.size() > 5) {
+        if (selected.size() > MAX_OVERLOADS_WITH_CODE) {
             sb.append(selected.size()).append(" overloads; add parameter types to see the code of one:\n");
-            appendOverloads(sb, rs, requested, selected, st);
+            appendAllOverloads(sb, rs, requested, selected, st);
             return sb.toString();
         }
         ClassModel lastOwner = null;
@@ -502,7 +487,7 @@ public final class Lookup {
             List<Resolver.Method> rest = new ArrayList<>(all);
             rest.removeAll(selected);
             sb.append("\nOther overloads:\n");
-            appendOverloads(sb, rs, requested, rest, st);
+            appendSomeOverloads(sb, rs, requested, rest, st);
         }
         return sb.toString();
     }
@@ -542,19 +527,40 @@ public final class Lookup {
         return null;
     }
 
-    /** Signatures (inherited ones marked), then one example of how to ask for a specific overload. */
-    static void appendOverloads(StringBuilder sb, Resolver rs, ClassRef requested, List<Resolver.Method> ms, Style st) {
-        int max = 15;
-        for (Resolver.Method m : ms.subList(0, Math.min(max, ms.size()))) {
-            sb.append("  ").append(rs.methodLine(m));
-            if (!m.owner().ref.binaryName().equals(requested.binaryName())) sb.append("   [in ").append(m.owner().ref.javaName()).append(']');
-            sb.append('\n');
-        }
-        if (ms.size() > max) sb.append("  ... and ").append(ms.size() - max).append(" more\n");
+    /** Overloads next to something else: the list of all is one more lookup away. */
+    private static void appendSomeOverloads(StringBuilder sb, Resolver rs, ClassRef requested, List<Resolver.Method> ms, Style st) {
         Resolver.Method first = ms.get(0);
-        String example = ClassModel.isConstructor(first.node()) ? first.owner().methodQuery(first.node())
-                : requested.javaName() + "." + first.node().name + "(" + String.join(", ", first.erased()) + ")";
-        sb.append("To see one, give its parameter types, e.g. ").append(st.lookup(example)).append('\n');
+        int more = appendSignatures(sb, rs, requested, ms, MAX_OTHER_OVERLOADS);
+        if (more > 0) {
+            String all = ClassModel.isConstructor(first.node()) ? "new " + first.owner().ref.javaName()
+                    : requested.javaName() + "." + first.node().name;
+            sb.append("  ... and ").append(more).append(" more, all in ").append(st.lookup(all)).append('\n');
+        }
+        sb.append("To see one, give its parameter types, e.g. ").append(st.lookup(overloadQuery(requested, first))).append('\n');
+    }
+
+    private static void appendAllOverloads(StringBuilder sb, Resolver rs, ClassRef requested, List<Resolver.Method> ms, Style st) {
+        Resolver.Method first = ms.get(0);
+        int more = appendSignatures(sb, rs, requested, ms, ms.size());
+        if (more > 0) {
+            sb.append("  ... and ").append(more).append(" more: give the parameter types to see one, or read ")
+                    .append(st.source(first.owner().ref.topLevelBinary())).append('\n');
+        }
+        sb.append("To see one, give its parameter types, e.g. ").append(st.lookup(overloadQuery(requested, first))).append('\n');
+    }
+
+    /** Signatures, inherited ones marked. Returns how many overloads did not fit. */
+    private static int appendSignatures(StringBuilder sb, Resolver rs, ClassRef requested, List<Resolver.Method> ms, int maxLines) {
+        int more = ms.size();
+        int lines = 0;
+        for (Overloads.Line l : Overloads.folded(rs, ms)) {
+            ClassRef owner = l.method().owner().ref;
+            String in = owner.binaryName().equals(requested.binaryName()) ? "" : "   [in " + owner.javaName() + "]";
+            if (++lines > maxLines || sb.length() + l.text().length() + in.length() > MAX_CHARS) break;
+            sb.append("  ").append(l.text()).append(in).append('\n');
+            more -= l.count();
+        }
+        return more;
     }
 
     /** @param explain whether to explain missing code in full (once per class: overloads share it) */

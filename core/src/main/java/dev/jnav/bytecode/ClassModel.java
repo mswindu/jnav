@@ -280,8 +280,26 @@ public final class ClassModel {
         }
     }
 
+    /**
+     * Declaration of a method or constructor in parts.
+     *
+     * @param head everything before the parameters: {@code public static <T> List<T> of}
+     * @param params types, with names where known: {@code int size}
+     * @param tail the {@code throws} clause or an empty string
+     */
+    public record Signature(String head, List<String> params, String tail) {
+        @Override
+        public String toString() {
+            return head + "(" + String.join(", ", params) + ")" + tail;
+        }
+    }
+
     /** Java-like declaration line of a method or constructor. */
     public String methodSignature(MethodNode m) {
+        return signature(m).toString();
+    }
+
+    public Signature signature(MethodNode m) {
         boolean ctor = isConstructor(m);
         Type[] desc = Type.getArgumentTypes(m.desc);
         Sig sig = genericSignature(m);
@@ -312,20 +330,18 @@ public final class ClassModel {
         if (!typeParams.isEmpty()) sb.append(shortType(typeParams)).append(' ');
         if (ctor) sb.append(ref.simpleName());
         else sb.append(shortType(ret)).append(' ').append(m.name);
-        sb.append('(');
+        List<String> params = new ArrayList<>();
         for (int i = 0; i < types.size(); i++) {
-            if (i > 0) sb.append(", ");
-            sb.append(shortType(types.get(i)));
             String n = i < names.size() ? names.get(i) : null;
-            if (n != null) sb.append(' ').append(n);
+            params.add(shortType(types.get(i)) + (n != null ? " " + n : ""));
         }
-        sb.append(')');
+        String tail = "";
         if (m.exceptions != null && !m.exceptions.isEmpty()) {
             List<String> ex = new ArrayList<>();
             for (String e : m.exceptions) ex.add(shortType(e.replace('/', '.')));
-            sb.append(" throws ").append(String.join(", ", ex));
+            tail = " throws " + String.join(", ", ex);
         }
-        return sb.toString();
+        return new Signature(sb.toString(), params, tail);
     }
 
     private String methodModifiers(int acc) {

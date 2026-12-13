@@ -1,0 +1,422 @@
+package dev.jnav.ops;
+
+import dev.jnav.TestBuilds;
+import dev.jnav.index.ZipsAccess;
+import dev.jnav.source.DecompilerAccess;
+import dev.jnav.workspace.Workspace;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/** How answers show methods with many overloads: nothing may look absent, and every hint must lead to what it promises. */
+class LookupOverloadsTest {
+    /** Overloads are listed, without code, from six on: these five do not fold into each other or into tested ones. */
+    private static final String PADDING = """
+            public void %1$s(boolean a) {}
+            public void %1$s(char a) {}
+            public void %1$s(byte a) {}
+            public void %1$s(short a) {}
+            public void %1$s(float a) {}
+            """;
+    private static final String LONG_TYPE = "java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<String>>";
+
+    @TempDir
+    Path dir;
+
+    @AfterEach
+    void closeJars() throws InterruptedException {
+        DecompilerAccess.reset();
+        ZipsAccess.closeAll();
+    }
+
+    /** A project whose only dependency has the class {@code org.o.Many} with this body, and the given other classes. */
+    private Workspace projectWith(String body, String... otherClasses) throws IOException {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("org/o/Many.java", "package org.o; public class Many {\n" + body + "}");
+        for (String c : otherClasses) {
+            Matcher name = Pattern.compile("(?:class|enum) (\\w+)").matcher(c);
+            assertTrue(name.find());
+            files.put("org/o/" + name.group(1) + ".java", "package org.o; " + c);
+        }
+        Path own = Files.createTempDirectory(dir, "test");
+        Path jar = TestBuilds.jar(Files.createDirectories(own.resolve("repo")), "many-1.0", files);
+        Path project = own.resolve("project");
+        TestBuilds.build(project, TestBuilds.mainDep("org.o:many:1.0", jar));
+        return new Workspace(project, false);
+    }
+
+    private static String lookup(Workspace ws, String query) {
+        return lookup(ws, query, false);
+    }
+
+    private static String lookup(Workspace ws, String query, boolean all) {
+        return Lookup.run(ws.index(Duration.ofSeconds(10)), ws, query, all, Style.CLI);
+    }
+
+    /** Lines of the answer that declare a method or a constructor with this name. */
+    private static List<String> lines(String answer, String name) {
+        return answer.lines().map(String::strip).filter(l -> l.matches("(public|protected|private|@Deprecated) .*\\b" + name + "\\(.*")).toList();
+    }
+
+    /** The query of the hint with which the answer tells how to see all overloads. */
+    private static String hintedQuery(String answer, String wanted) {
+        Matcher m = Pattern.compile("jnav lookup \"([^\"]*)\"").matcher(answer.substring(answer.indexOf("more overloads of")));
+        while (m.find()) if (m.group(1).equals(wanted)) return m.group(1);
+        throw new AssertionError("no hint for " + wanted + " in:\n" + answer);
+    }
+
+    /** {@code count} overloads that do not fold: the types of the first parameter are all different. */
+    private static String different(String declaration, int count) {
+        String[] primitives = {"int", "long", "double", "boolean", "char", "byte", "short", "float"};
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            sb.append(declaration).append('(').append(primitives[i % 8]).append("[]".repeat(i / 8)).append(" a, ").append(LONG_TYPE).append(" b) {}\n");
+        }
+        return sb.toString();
+    }
+
+    /** {@code pairs} overloads that do not fold into each other, each with a form that lacks the last parameter. */
+    private static String pairs(String declaration, int pairs) {
+        String longer = different(declaration, pairs);
+        return longer + longer.replace(", " + LONG_TYPE + " b", "");
+    }
+
+    /** Methods with different names, about 110 characters of the list each. */
+    private static String filler(int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) sb.append("public void filler").append(i).append('(').append(LONG_TYPE).append(" a) {}\n");
+        return sb.toString();
+    }
+
+    // ---- forms without the last parameters ----
+
+    @Test
+    void formsWithoutTheLastParametersAreOneLine() throws IOException {
+        Workspace ws = projectWith("""
+                public void f() {}
+                public void f(int a) {}
+                public void f(int a, String b) {}
+                public void f(int a, String b, long c) {}
+                public void f(int a, String b, long c, java.util.Map<String, Integer> d) {}
+                public void f(int a, String b, long c, java.util.Map<String, Integer> d, int e) {}
+                """);
+        String out = lookup(ws, "Many.f");
+        assertTrue(out.startsWith("Method org.o.Many.f (6 overloads)"), out);
+        List<String> f = lines(out, "f");
+        assertEquals(1, f.size(), out);
+        assertTrue(f.get(0).endsWith(", int)   [also without the last 1 to 5 parameters]"), out);
+    }
+
+    @Test
+    void missingFormsAreNotPromised() throws IOException {
+        Workspace ws = projectWith("""
+                public void f(int a) {}
+                public void f(int a, int b, int c) {}
+                public void f(int a, int b, int c, int d) {}
+                public void g(int a) {}
+                public void g(int a, int b) {}
+                public void h(int a) {}
+                public void h(int a, int b, int c) {}
+                public void k(int a) {}
+                public void k(int a, int b) {}
+                public void k(int a, int b, int c, int d) {}
+                public void k(int a, int b, int c, int d, int e) {}
+                """ + PADDING.formatted("f") + PADDING.formatted("g") + PADDING.formatted("h") + PADDING.formatted("k"));
+        String f = lookup(ws, "Many.f");
+        assertTrue(f.contains("f(int, int, int, int)   [also without the last 1 or 3 parameters]\n"), f);
+        String g = lookup(ws, "Many.g");
+        assertTrue(g.contains("g(int, int)   [also without the last parameter]\n"), g);
+        String k = lookup(ws, "Many.k");
+        assertTrue(k.contains("k(int, int, int, int, int)   [also without the last 1, 3 or 4 parameters]\n"), k);
+        String h = lookup(ws, "Many.h");
+        assertTrue(h.contains("h(int, int, int)   [also without the last 2 parameters]\n"), h);
+    }
+
+    @Test
+    void overloadsThatDifferInMoreThanTheLastParametersStayApart() throws IOException {
+        Workspace ws = projectWith("""
+                public int f(int a) { return 0; }
+                public void f(int a, int b) {}
+                public void f(long a) throws java.io.IOException {}
+                public void f(long a, int b) {}
+                @Deprecated public void f(double a) {}
+                public void f(double a, int b) {}
+                public void f(String a, int b) {}
+                public void f(String a, long b, int c) {}
+                public static void f(char a) {}
+                public void f(char a, int b) {}
+                """);
+        String out = lookup(ws, "Many.f");
+        assertEquals(10, lines(out, "f").size(), out);
+        assertFalse(out.contains("also without"), out);
+    }
+
+    @Test
+    void anInheritedFormIsNotHiddenInAMethodOfTheSubclass() throws IOException {
+        Workspace ws = projectWith("public void f(int a) {}",
+                "public class Sub extends Many { public void f(int a, int b) {}\n" + PADDING.formatted("f") + "}");
+        String out = lookup(ws, "Sub.f");
+        assertTrue(out.contains("public void f(int)   [in org.o.Many]\n"), out);
+        assertTrue(out.contains("public void f(int, int)\n"), out);
+    }
+
+    @Test
+    void aFormOfTwoLongerOverloadsIsMentionedOnce() throws IOException {
+        Workspace ws = projectWith("""
+                public void f(int a) {}
+                public void f(int a, int b) {}
+                public void f(int a, long b) {}
+                """ + PADDING.formatted("f"));
+        String out = lookup(ws, "Many.f");
+        assertEquals(7, lines(out, "f").size(), out);
+        assertEquals(1, lines(out, "f").stream().filter(l -> l.contains("also without")).count(), out);
+    }
+
+    @Test
+    void aFoldedLineStandsWhereItsFirstFormWas() throws IOException {
+        Workspace ws = projectWith("public void f(int a) {}\n" + PADDING.formatted("f") + "public void f(int a, int b) {}\n");
+        assertTrue(lines(lookup(ws, "Many.f"), "f").get(0).startsWith("public void f(int, int)"));
+    }
+
+    @Test
+    void theJavaVersionStaysAtTheEndOfAFoldedLine() throws IOException {
+        TestBuilds.buildForJava(dir.resolve("java8"), 8);
+        String out = lookup(new Workspace(dir.resolve("java8"), false), "java.util.List.of");
+        assertTrue(out.lines().anyMatch(l -> l.contains("   [also without the last 1 to 10 parameters]   // Java 9+: NOT available")), out);
+    }
+
+    @Test
+    void aFormThatTheTargetJavaLacksIsNotFolded() throws IOException {
+        assumeTrue(Runtime.version().feature() >= 21, "String.indexOf(int, int, int) is there since Java 21");
+        TestBuilds.buildForJava(dir.resolve("java17"), 17);
+        String out = lookup(new Workspace(dir.resolve("java17"), false), "java.lang.String.indexOf");
+        List<String> newer = lines(out, "indexOf").stream().filter(l -> l.contains("// Java 21+")).toList();
+        assertEquals(2, newer.size(), out);
+        for (String l : newer) assertFalse(l.contains("also without"), out);
+    }
+
+    // ---- the list of a class ----
+
+    @Test
+    void listOfUpTo6000CharactersIsShownAsItIs() throws IOException {
+        String body = "public void f(int a) {}\npublic void f(int a, int b) {}\n" + filler(35) + "public void x%s() {}\n";
+        String out = lookup(projectWith(body.formatted("")), "Many");
+        int list = out.indexOf("(public and protected") - out.indexOf("Constructors:");
+        String atTheLimit = lookup(projectWith(body.formatted("x".repeat(6_000 - list))), "Many");
+        assertEquals(2, lines(atTheLimit, "f").size(), atTheLimit);
+        assertFalse(atTheLimit.contains("also without"), atTheLimit);
+        String overTheLimit = lookup(projectWith(body.formatted("x".repeat(6_001 - list))), "Many");
+        assertEquals(1, lines(overTheLimit, "f").size(), overTheLimit);
+    }
+
+    @Test
+    void longListFoldsFormsWithoutTheLastParameters() throws IOException {
+        Workspace ws = projectWith("public void f(int a) {}\npublic void f(int a, int b) {}\n" + filler(60));
+        String out = lookup(ws, "Many");
+        assertEquals(List.of("public void f(int, int)   [also without the last parameter]"), lines(out, "f"), out);
+        assertTrue(out.contains("Methods (62):"), out);
+        assertFalse(out.contains("more overloads"), out);
+    }
+
+    /** {@code EgressServiceClient} of LiveKit: Kotlin compiles default parameter values to 40 overloads of one method. */
+    @Test
+    void defaultParametersOfKotlinDoNotPushOtherMethodsOut() throws IOException {
+        StringBuilder body = new StringBuilder();
+        for (String name : List.of("start", "record")) {
+            for (int params = 9; params >= 2; params--) {
+                for (String output : List.of("int", "long", "char", "byte", "short")) {
+                    body.append("public void ").append(name).append("(String room, ").append(output).append(" output");
+                    for (int p = 2; p < params; p++) body.append(", ").append(LONG_TYPE).append(" p").append(p);
+                    body.append(") {}\n");
+                }
+            }
+        }
+        Workspace ws = projectWith(body + "public void stop(String id) {}\n");
+        assertTrue(body.length() > Lookup.MAX_CHARS, "the test needs a list that would be cut");
+        String out = lookup(ws, "Many");
+        assertEquals(5, lines(out, "start").size(), out);
+        for (String l : lines(out, "start")) assertTrue(l.endsWith("[also without the last 1 to 7 parameters]"), l);
+        assertEquals(1, lines(out, "stop").size(), out);
+        assertFalse(out.contains("not shown") || out.contains("more overloads"), out);
+    }
+
+    @Test
+    void differentOverloadsAreCountedWhenTheListWouldBeCut() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 60) + "private void convert(java.util.Locale l) {}\n" + filler(90));
+        String out = lookup(ws, "Many");
+        assertEquals(3, lines(out, "convert").size(), out);
+        assertTrue(out.contains("... 57 more overloads of convert\n"), out);
+        assertEquals(1, lines(out, "filler89").size(), out);
+        assertFalse(out.contains("not shown"), out);
+        assertTrue(lookup(ws, "Many", true).contains("... 58 more overloads of convert\n"));
+
+        String all = lookup(ws, hintedQuery(out, "org.o.Many.convert"));
+        assertEquals(61, lines(all, "convert").size(), all);
+    }
+
+    @Test
+    void foldedFormsAreCountedAmongTheOverloadsNotShown() throws IOException {
+        Workspace ws = projectWith(pairs("public void convert", 60) + filler(90));
+        String out = lookup(ws, "Many");
+        assertEquals(3, lines(out, "convert").size(), out);
+        assertTrue(out.contains("... 114 more overloads of convert\n"), out);
+        String all = lookup(ws, hintedQuery(out, "org.o.Many.convert"));
+        assertEquals(60, lines(all, "convert").stream().filter(l -> l.endsWith("[also without the last parameter]")).count(), all);
+        assertFalse(all.contains("more"), all);
+    }
+
+    @Test
+    void differentOverloadsAreAllShownWhenTheyFit() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 40) + filler(60));
+        String out = lookup(ws, "Many");
+        assertEquals(40, lines(out, "convert").size(), out);
+    }
+
+    @Test
+    void constructorsHaveTheirOwnHint() throws IOException {
+        Workspace ws = projectWith(different("public Many", 50) + different("public void convert", 50) + filler(60));
+        String out = lookup(ws, "Many");
+        assertTrue(out.contains("... 47 more overloads of Many\n"), out);
+        assertTrue(out.contains("... 47 more overloads of convert\n"), out);
+        hintedQuery(out, "org.o.Many.convert");
+        String all = lookup(ws, hintedQuery(out, "new org.o.Many"));
+        assertEquals(50, lines(all, "Many").size(), all);
+    }
+
+    @Test
+    void inheritedOverloadsAreCountedToo() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 60) + filler(90), "public class Child extends Many {}");
+        String out = lookup(ws, "Child");
+        assertTrue(out.contains("... 57 more overloads of convert\n"), out);
+        String all = lookup(ws, hintedQuery(out, "org.o.Child.convert"));
+        assertEquals(60, lines(all, "convert").size(), all);
+    }
+
+    @Test
+    void aListThatIsStillTooLongNamesTheMethodsItLeavesOut() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 60) + filler(600));
+        String out = lookup(ws, "Many");
+        assertTrue(lines(out, "filler599").isEmpty(), out);
+        for (int i = 0; i < 600; i++) {
+            assertTrue(Pattern.compile("\\bfiller" + i + "\\b").matcher(out).find(), "filler" + i + " in:\n" + out);
+        }
+        hintedQuery(out, "org.o.Many.convert");
+        assertTrue(out.length() <= Lookup.MAX_CHARS, "room for the note about incomplete results: " + out.length());
+    }
+
+    @Test
+    void aNameCutInTheMiddleOfItsOverloadsIsNamed() throws IOException {
+        StringBuilder wide = new StringBuilder("long p");
+        for (int i = 0; i < 60; i++) wide.append(", ").append(LONG_TYPE).append(" p").append(i);
+        Workspace ws = projectWith(filler(110) + "public void last(int a) {}\npublic void last(" + wide + ") {}\n");
+        String out = lookup(ws, "Many");
+        assertEquals(1, lines(out, "last").size(), out);
+        assertTrue(out.lines().anyMatch(l -> l.startsWith("Methods in the lines not shown (1): last")), out);
+    }
+
+    @Test
+    void namesThatDoNotFitAreCounted() throws IOException {
+        Workspace ws = projectWith(filler(700).replace("filler", "aVeryLongNameOfAMethodThatFillsTheAnswer"));
+        String out = lookup(ws, "Many");
+        Matcher m = Pattern.compile("Methods in the lines not shown \\((\\d+)\\): (.*), and (\\d+) more").matcher(out);
+        assertTrue(m.find(), out);
+        int notShown = Integer.parseInt(m.group(1));
+        assertEquals(700, notShown + out.lines().filter(l -> l.startsWith("  public void ")).count(), out);
+        assertEquals(notShown, m.group(2).split(", ").length + Integer.parseInt(m.group(3)), out);
+        assertTrue(out.length() <= Lookup.MAX_CHARS, "length " + out.length());
+    }
+
+    @Test
+    void enumConstructorsAreNotListed() throws IOException {
+        Workspace ws = projectWith("", "public enum Level { LOW(1); Level(int n) {}\n" + filler(60) + "}");
+        String out = lookup(ws, "org.o.Level", true);
+        assertTrue(out.contains("Methods ("), out);
+        assertFalse(out.contains("Constructors"), out);
+    }
+
+    @Test
+    void nextStepNamesAMethodWhoseCodeIsShown() throws IOException {
+        // five listed overloads of some(), but its lookup also counts the private one
+        Workspace ws = projectWith(different("public void convert", 20) + different("public void some", 5) + "private void some() {}\n" + filler(30));
+        String out = lookup(ws, "Many");
+        assertTrue(out.contains("Next: jnav lookup \"org.o.Many.filler0\" shows the code of a member."), out);
+    }
+
+    @Test
+    void nextStepGivesParameterTypesWhenEveryMethodHasManyOverloads() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 30));
+        String out = lookup(ws, "Many");
+        assertTrue(out.contains("Next: jnav lookup \"org.o.Many.convert(int, ConcurrentHashMap)\" shows the code of a member."), out);
+    }
+
+    // ---- the overloads of one method ----
+
+    @Test
+    void otherOverloadsAreLimitedAndSayHowToSeeAll() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 30));
+        String out = lookup(ws, "Many.convert(int, ConcurrentHashMap)");
+        String others = out.substring(out.indexOf("Other overloads:"));
+        assertEquals(15, lines(others, "convert").size(), out);
+        assertTrue(others.contains("... and 14 more, all in jnav lookup \"org.o.Many.convert\"\n"), out);
+
+        ws = projectWith(pairs("public void convert", 20));
+        out = lookup(ws, "Many.convert(int, ConcurrentHashMap)");
+        // 39 others: 19 pairs, of which 15 are shown, and then convert(int)
+        assertTrue(out.contains("... and 9 more, all in"), out);
+    }
+
+    @Test
+    void overloadsOverTheLimitAreCounted() throws IOException {
+        String wide = different("public void convert", 60).replace(" b)", " b, " + LONG_TYPE + " c, " + LONG_TYPE + " d, " + LONG_TYPE + " e)");
+        String out = lookup(projectWith(wide), "Many.convert");
+        int shown = lines(out, "convert").size();
+        assertTrue(shown > 15 && shown < 60, out);
+        assertTrue(out.contains("... and " + (60 - shown) + " more: give the parameter types to see one, or read jnav source \"org.o.Many\"\n"), out);
+        assertFalse(out.contains("answer cut"), out);
+    }
+
+    @Test
+    void hintsForAgentsAreToolCalls() throws IOException {
+        Workspace ws = projectWith(different("public void convert", 60) + filler(90));
+        String out = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "Many", false, Style.MCP);
+        assertTrue(out.contains("All overloads of a method, e.g. java_lookup(\"org.o.Many.convert\")\n"), out);
+        assertFalse(out.contains("jnav lookup"), out);
+    }
+
+    // ---- methods named like a constructor ----
+
+    @Test
+    void aMethodNamedInitIsNotAConstructor() throws IOException {
+        Workspace ws = projectWith("public Many(String s) {}\npublic void init(int a) {}\npublic void constructor(int a) {}\n",
+                "public class Sub extends Many { public Sub() { super(null); } }", "public class Plain { public Plain(int size) {} }");
+        assertTrue(lookup(ws, "org.o.Many.init").startsWith("Method org.o.Many.init"));
+        assertTrue(lookup(ws, "org.o.Many.init(int)").startsWith("Method org.o.Many.init"));
+        assertTrue(lookup(ws, "org.o.Many#constructor").startsWith("Method org.o.Many.constructor"));
+        assertTrue(lookup(ws, "org.o.Sub.init").startsWith("Method org.o.Many.init"));
+        Workspace two = projectWith("public static class Entry { public Entry(int a) {} }", "public class Other { public static class Entry { public void init() {} public Entry(int a) {} } }",
+                "public class Third { public static class Entry { public Entry(int a) {} } }");
+        assertTrue(lookup(two, "Entry.init").startsWith("Method org.o.Other.Entry.init"));
+        String constructors = lookup(projectWith("public static class Node { public Node(int a) {} }",
+                "public class Other { public static class Node { public Node(int a) {} } }"), "Node.init");
+        assertTrue(constructors.startsWith("Several classes named 'Node' have a member 'constructor'"), constructors);
+        assertTrue(constructors.contains("-> jnav lookup \"new org.o.Other.Node\"\n"), constructors);
+        for (String q : List.of("org.o.Plain.init", "org.o.Plain.constructor", "org.o.Plain.<init>", "org.o.Plain#new")) {
+            assertTrue(lookup(ws, q).startsWith("Constructor of org.o.Plain"), q);
+        }
+    }
+}
