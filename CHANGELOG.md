@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Added
 
 - `jnav init` is now the whole setup. After the agents it lists the Gradle/Maven builds of the directory, asks whether jnav
@@ -213,7 +215,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mswindu/jnav/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mswindu/jnav/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/mswindu/jnav/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mswindu/jnav/compare/v0.2.0...v0.2.1
