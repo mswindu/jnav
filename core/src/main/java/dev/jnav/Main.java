@@ -311,7 +311,8 @@ public final class Main {
 
                 Usage:
                   jnav mcp                                  MCP server on stdio (started by the agent)
-                  jnav lookup <class or member> [--all]     class outline or member code
+                  jnav lookup <class or member> [--all]     class outline or member code; library (group:artifact) or
+                                                            package: its classes
                   jnav source <class|resource> [from] [to] [--artifact <text>]
                   jnav explain-error [file|-]               explain compile errors (reads stdin by default)
                   jnav status                               builds, coverage, cache, JDK

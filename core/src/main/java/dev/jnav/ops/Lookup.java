@@ -38,14 +38,17 @@ public final class Lookup {
         }
         Resolver rs = new Resolver(ix, ws.javaReleases());
         String note = ws.incompleteNote();
+        if (LibraryOutline.isCoordinates(query)) return cap(withNote(LibraryOutline.run(ix, query, note, st), note));
         // Exact case for every reading first: "RestClient.builder" is the method builder(), not RestClient.Builder.
-        for (boolean ignoreCase : new boolean[] {false, true}) {
-            String found = tryInterpretations(rs, ws, qs, all, st, ignoreCase);
-            if (found != null) return cap(withNote(found, note));
-        }
+        String found = tryInterpretations(rs, ws, qs, all, st, false);
+        // a dotted package name before names in another case: "io.netty" is not a member of java.lang.IO
+        if (found == null && query.contains(".")) found = LibraryOutline.run(ix, query, note, st);
+        if (found == null) found = tryInterpretations(rs, ws, qs, all, st, true);
+        if (found != null) return cap(withNote(found, note));
         String redirect = projectRedirect(ws, qs);
         if (redirect != null) return redirect;
-        return cap(withNote(notFound(rs, query, qs, note), note));
+        String library = LibraryOutline.run(ix, query, note, st);
+        return cap(withNote(library != null ? library : notFound(rs, query, qs, note), note));
     }
 
     private static String tryInterpretations(Resolver rs, Workspace ws, List<Query> qs, boolean all, Style st, boolean ignoreCase) {

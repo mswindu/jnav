@@ -412,9 +412,10 @@ public final class McpServer {
                         + "Call it BEFORE writing code that uses a library class, and whenever you are unsure which methods exist, "
                         + "what parameters they take or what a method does. Do not guess library APIs.\n"
                         + "Query examples: \"RestClient\", \"RestClient.Builder\", \"RestClient.Builder.baseUrl\", "
-                        + "\"org.springframework.web.client.RestClient\", \"ObjectMapper.readValue(String, Class)\", \"new ObjectMapper\".\n"
+                        + "\"org.springframework.web.client.RestClient\", \"ObjectMapper.readValue(String, Class)\", \"new ObjectMapper\"; "
+                        + "\"com.acme:billing-client\" or \"com.acme.billing\" lists the classes of a library or package.\n"
                         + "Result: for a class, its methods and fields (a short class: its whole code); for a method or field, its source code (decompiled if the library has no sources).",
-                prop("query", "string", "Class or member name; simple or full names, with or without parameter types."),
+                prop("query", "string", "Class or member name; simple or full names, with or without parameter types. Or a library or package."),
                 prop("all_members", "boolean", "Also list private and package-private members. Default false."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_source",

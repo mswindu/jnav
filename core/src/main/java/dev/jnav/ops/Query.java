@@ -65,7 +65,7 @@ public record Query(String classPart, String member, List<String> params) {
         return out;
     }
 
-    private static String stripWrapping(String s) {
+    static String stripWrapping(String s) {
         while (s.length() >= 2) {
             char a = s.charAt(0);
             char b = s.charAt(s.length() - 1);
