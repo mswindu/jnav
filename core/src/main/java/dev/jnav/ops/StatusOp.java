@@ -53,7 +53,7 @@ public final class StatusOp {
                 for (String line : MavenSetup.detect(b.root.dir()).describe()) sb.append("    ").append(line).append('\n');
             }
             if (b.status == Workspace.Status.UNTRUSTED) {
-                sb.append("    not trusted: run `jnav trust \"").append(b.root.dir()).append("\"` to allow running ").append(b.root.label()).append('\n');
+                sb.append("    not trusted: run `jnav init \"").append(b.root.dir()).append("\"` to allow running ").append(b.root.label()).append('\n');
             }
         }
         JdkContainer jdk = JdkContainer.get();
@@ -66,7 +66,14 @@ public final class StatusOp {
         sb.append("Trusted directories (").append(Trust.file()).append("):\n");
         List<Path> trusted = Trust.list();
         if (trusted.isEmpty()) sb.append("  none\n");
-        for (Path p : trusted) sb.append("  ").append(p).append('\n');
+        for (Path p : trusted) {
+            sb.append("  ").append(p).append('\n');
+            String reason = Trust.tooBroad(p);
+            if (reason != null) {
+                sb.append("    warning: ").append(reason).append(", so every project in it may run its build code; to remove it: jnav untrust \"")
+                        .append(p).append("\"\n");
+            }
+        }
         sb.append("Log: ").append(Log.file()).append('\n');
         String note = ws.incompleteNote();
         if (note != null) sb.append('\n').append(note).append('\n');

@@ -1,14 +1,16 @@
-// Tests of the JVM flags the launcher (npm/bin/jnav.js) passes; no JVM is started.
+// Tests of the launcher (npm/bin/jnav.js): the JVM flags it passes and which Java it takes; no JVM is started.
 // Run: node --test tools/launcher.test.mjs (tools/build.mjs runs it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { jvmArgs } = require(path.join(root, 'npm', 'bin', 'jnav.js'));
+const { jvmArgs, findJava } = require(path.join(root, 'npm', 'bin', 'jnav.js'));
 
 test('JVM logging goes to stderr only, never to stdout (the MCP protocol)', () => {
   const args = jvmArgs(null);
@@ -29,4 +31,56 @@ test('the CDS archive is used when there is one', () => {
   assert.ok(args.includes('-XX:+AutoCreateSharedArchive'), args.join(' '));
   assert.ok(args.includes('-XX:SharedArchiveFile=/cache/cds/jnav.jsa'), args.join(' '));
   assert.ok(!jvmArgs(null).some((a) => a.includes('SharedArchive')));
+});
+
+// ---- which Java ----
+
+/** Directories that look like JDKs: {name: [major, full JDK]}. */
+function jdks(spec) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-jdks-'));
+  const homes = {};
+  for (const [name, [major, full]] of Object.entries(spec)) {
+    const home = homes[name] = path.join(dir, name);
+    fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(home, 'lib'));
+    fs.writeFileSync(path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'), '');
+    fs.writeFileSync(path.join(home, 'release'), `JAVA_VERSION="${major}.0.1"\n`);
+    if (full) fs.writeFileSync(path.join(home, 'lib', 'ct.sym'), '');
+  }
+  return homes;
+}
+
+const find = (env, installed, ides = () => [], versionOf = () => ({ error: 'not run' })) =>
+  findJava({ env, installed: () => installed, ides, versionOf });
+
+test('the newest full JDK wins; one found only through the shell is not standard', () => {
+  const j = jdks({ a21: [21, true], b25: [25, true], jre26: [26, false], old17: [17, true] });
+  let r = find({ JAVA_HOME: j.a21 }, [j.b25, j.jre26]);
+  assert.deepEqual([r.home, r.from, r.full, r.standard], [j.b25, 'installed JDK', true, true]);
+  r = find({ JAVA_HOME: j.b25 }, [j.b25]); // JAVA_HOME names an installed JDK
+  assert.deepEqual([r.from, r.standard], ['JAVA_HOME', true]);
+  r = find({ JAVA_HOME: j.a21 }, [j.old17]);
+  assert.deepEqual([r.home, r.standard], [j.a21, false]);
+  r = find({ PATH: path.join(j.jre26, 'bin') }, []);
+  assert.deepEqual([r.from, r.full, r.standard], ['PATH', false, false]);
+});
+
+test('no suitable Java is an answer, not the end of the process', () => {
+  const j = jdks({ old17: [17, true] });
+  assert.match(find({ JAVA_HOME: j.old17 }, []).error, /needs Java 21\+.*found: Java 17/);
+  assert.match(find({}, []).error, /found: none[\s\S]*your project can stay on its Java version/);
+  assert.match(find({ JNAV_JAVA_HOME: '/nowhere' }, []).error, /has no bin\/java/);
+});
+
+test('JNAV_JAVA_HOME wins and says whether it is a full JDK', () => {
+  const j = jdks({ a21: [21, false], b25: [25, true] });
+  const r = find({ JNAV_JAVA_HOME: j.a21, JAVA_HOME: j.b25 }, [j.b25], () => [], () => ({ major: 21 }));
+  assert.deepEqual([r.home, r.from, r.full, r.standard], [j.a21, 'JNAV_JAVA_HOME', false, false]);
+});
+
+test("the runtime of an IDE is taken only when there is no other Java", () => {
+  const j = jdks({ a21: [21, true], jbr25: [25, true], old17: [17, true] });
+  assert.equal(find({}, [j.a21], () => assert.fail('not looked for')).home, j.a21);
+  const r = find({ JAVA_HOME: j.old17 }, [], () => [j.jbr25]);
+  assert.deepEqual([r.home, r.from, r.standard], [j.jbr25, 'IntelliJ IDEA', true]);
 });

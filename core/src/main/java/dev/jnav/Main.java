@@ -8,14 +8,17 @@ import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.mcp.McpServer;
 import dev.jnav.ops.ExplainError;
+import dev.jnav.ops.InitOps;
 import dev.jnav.ops.Lookup;
 import dev.jnav.ops.SourceOp;
 import dev.jnav.ops.StatusOp;
 import dev.jnav.ops.Style;
+import dev.jnav.ops.TrustOp;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
+import dev.jnav.workspace.Workspaces;
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -102,6 +105,12 @@ public final class Main {
                     out.println(StatusOp.run(ws, ix));
                 }
                 case "trust" -> code = trust(args);
+                case "init-probe" -> out.print(InitOps.probe(args.stream().map(Dirs::userPath).toList()));
+                case "warm" -> {
+                    List<Path> trust = new ArrayList<>();
+                    for (String p; (p = option(args, "--trust")) != null; ) trust.add(Dirs.userPath(p));
+                    InitOps.warm(new Workspaces(false), args.stream().map(Dirs::userPath).toList(), trust, out::println);
+                }
                 case "maven" -> {
                     try {
                         code = maven(args);
@@ -111,7 +120,7 @@ public final class Main {
                 }
                 case "untrust" -> {
                     if (args.isEmpty()) code = usageError("jnav untrust <dir>");
-                    else out.println(Trust.remove(Dirs.userPath(args.get(0))) ? "Removed." : "Was not in the list: " + Trust.list());
+                    else out.print(TrustOp.untrust(Dirs.userPath(args.get(0))));
                 }
                 case "trusted" -> {
                     List<Path> list = Trust.list();
@@ -140,24 +149,14 @@ public final class Main {
 
     /** {@code jnav trust [dir]}: allows running the builds in dir and shows what was found there. */
     private static int trust(List<String> args) throws IOException {
+        boolean folder = flag(args, "--folder");
+        boolean force = flag(args, "--force");
+        if (args.size() > 1 || args.stream().anyMatch(s -> s.startsWith("--"))) return usageError("jnav trust [dir] [--folder] [--force]");
         Path dir = args.isEmpty() ? Path.of("") : Dirs.userPath(args.get(0));
         if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir.toAbsolutePath());
-        Path t = Trust.add(dir);
-        out.println("Trusted: " + t);
-        out.println("jnav may now run Gradle/Maven (and so the build code) of projects in this directory.");
-        out.println("It only reads dependency lists; it builds nothing unless you allow it (jnav maven <dir> --compile).");
-        List<BuildRoot> builds = BuildDiscovery.discover(t);
-        if (builds.isEmpty()) out.println("Note: no Gradle or Maven build found there.");
-        for (BuildRoot b : builds) {
-            out.println("  " + b.label() + " build: " + b.dir());
-            if (b.kind() == BuildRoot.Kind.MAVEN) {
-                for (String line : MavenSetup.detect(b.dir()).describe()) out.println("    " + line);
-            }
-        }
-        if (builds.stream().anyMatch(b -> b.kind() == BuildRoot.Kind.MAVEN)) {
-            out.println("Detected automatically; to change: jnav maven <dir> --settings <file> (see jnav help).");
-        }
-        return 0;
+        TrustOp.Answer a = TrustOp.trust(dir, folder ? TrustOp.Scope.FOLDER : TrustOp.Scope.BUILDS, force);
+        (a.exitCode() == 0 ? out : System.err).print(a.text());
+        return a.exitCode();
     }
 
     /** {@code jnav maven [dir] [options]}: shows or changes how jnav runs Maven for the builds in dir. */
@@ -316,7 +315,8 @@ public final class Main {
                   jnav source <class|resource> [from] [to] [--artifact <text>]
                   jnav explain-error [file|-]               explain compile errors (reads stdin by default)
                   jnav status                               builds, coverage, cache, JDK
-                  jnav trust [dir]                          allow running Gradle/Maven in dir (default: current)
+                  jnav trust [dir] [--folder] [--force]     allow running Gradle/Maven for the builds in dir (default:
+                                                            current); --folder: also for builds that appear there later
                   jnav untrust <dir> | jnav trusted         manage trusted directories
                   jnav maven [dir] [options]                show how Maven is run for the builds in dir (detected:
                                                             IntelliJ IDEA settings, .mvn/maven.config, mvnw, PATH);
@@ -324,8 +324,10 @@ public final class Main {
                                                             --arg <arg>, --env NAME=value, --plugin-version <v>,
                                                             --compile, --reset
                   jnav cache clean                          delete cached dependency lists and decompiled code
-                  jnav init [--yes] [--dry-run] [--remove] [--agent <name>] [--project <dir>]
-                                                            set up the coding agents found on this machine
+                  jnav init [dir...]                        set up the coding agents found on this machine, allow the
+                                                            builds in dir (default: current) and resolve them;
+                                                            [--yes] [--trust <dir>] [--trust-folder] [--dry-run]
+                                                            [--remove] [--agent <name>] [--pin <dir>]
                   jnav mcp-config [--project <dir>]         print the MCP server entry for agent settings
                   jnav java                                 show which JDK runs jnav
                   jnav version

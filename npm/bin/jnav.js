@@ -103,66 +103,107 @@ function wellKnownHomes() {
 }
 
 /**
- * JNAV_JAVA_HOME wins if set. Otherwise the newest JDK >= MIN_JAVA among JAVA_HOME, PATH and the
- * usual install locations (JAVA_HOME first on a tie).
+ * Java runtimes bundled with IntelliJ IDEA (a full JDK in current versions). Used only when there is no other one: a
+ * JVM running from the IDE's directory keeps its files open, and on Windows the IDE could not be updated meanwhile.
+ * Same locations as the core's IdeaMaven.bundledHomes.
  */
-function findJava() {
-  const pinned = process.env.JNAV_JAVA_HOME && process.env.JNAV_JAVA_HOME.trim();
+function ideHomes() {
+  const home = os.homedir();
+  const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const bases = IS_WIN
+    ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((d) => path.join(d, 'JetBrains'))
+      .concat(path.join(local, 'Programs'), path.join(local, 'JetBrains', 'Toolbox', 'apps'))
+    : IS_MAC
+      ? ['/Applications', path.join(home, 'Applications'), path.join(home, 'Library/Application Support/JetBrains/Toolbox/apps')]
+      : ['/opt', '/snap', path.join(home, '.local/share/JetBrains/Toolbox/apps'), path.join(home, 'idea')];
+  const homes = [];
+  const collect = (dir, depth) => {
+    const jbr = IS_MAC ? path.join(dir, 'Contents', 'jbr', 'Contents', 'Home') : path.join(dir, 'jbr');
+    if (javaInHome(jbr)) homes.push(jbr);
+    else if (depth < 3) for (const d of listDirs(dir)) collect(d, depth + 1); // Toolbox: <ide>/ch-0/<build>
+  };
+  for (const base of bases) {
+    for (const d of listDirs(base)) if (/idea|intellij/i.test(path.basename(d))) collect(d, 0);
+  }
+  return homes;
+}
+
+/**
+ * JNAV_JAVA_HOME wins if set. Otherwise the newest JDK >= MIN_JAVA among JAVA_HOME, PATH and the
+ * usual install locations (JAVA_HOME first on a tie), then the runtimes of installed IDEs.
+ * Returns { error } if there is none. {@code standard}: a server started without this shell's variables finds a
+ * suitable Java too. The parameters are replaced by tests: the machine's own JDKs must not matter there.
+ */
+function findJava({ env = process.env, installed = wellKnownHomes, ides = ideHomes, versionOf = javaMajor } = {}) {
+  const pinned = env.JNAV_JAVA_HOME && env.JNAV_JAVA_HOME.trim();
   if (pinned) {
     const exe = javaInHome(pinned);
-    if (!exe) fail(`JNAV_JAVA_HOME=${pinned} has no bin/java`);
-    const v = javaMajor(exe);
-    if (v.error) fail(`'${exe}' (from JNAV_JAVA_HOME) could not be run: ${v.error}`);
-    if (v.major < MIN_JAVA) fail(`needs Java ${MIN_JAVA}+, but JNAV_JAVA_HOME points to Java ${v.major}: ${pinned}`);
-    return { exe, from: 'JNAV_JAVA_HOME', major: v.major };
+    if (!exe) return { error: `JNAV_JAVA_HOME=${pinned} has no bin/java` };
+    const v = versionOf(exe);
+    if (v.error) return { error: `'${exe}' (from JNAV_JAVA_HOME) could not be run: ${v.error}` };
+    if (v.major < MIN_JAVA) return { error: `needs Java ${MIN_JAVA}+, but JNAV_JAVA_HOME points to Java ${v.major}: ${pinned}` };
+    return { exe, home: pinned, from: 'JNAV_JAVA_HOME', major: v.major, full: hasCtSym(pinned), standard: false };
   }
-  const seen = new Set();
-  const found = [];
+  const found = new Map(); // by the real path of java
   const tried = [];
-  const consider = (home, from) => {
+  const consider = (home, from, standard) => {
     const exe = javaInHome(home);
     if (!exe) return;
     let real = exe;
     try { real = fs.realpathSync(exe); } catch (_) { /* keep */ }
-    if (seen.has(real)) return;
-    seen.add(real);
+    if (found.has(real)) {
+      if (standard) found.get(real).standard = true; // JAVA_HOME points to an installed JDK
+      return;
+    }
     let release = '';
     try { release = fs.readFileSync(path.join(home, 'release'), 'utf8'); } catch (_) { /* no release file */ }
     let major = parseMajor(release);
     if (major === null) {
       // e.g. a launcher shim on PATH: ask the JVM itself
-      const v = javaMajor(exe);
+      const v = versionOf(exe);
       if (v.error) return;
       major = v.major;
     }
     const ea = /JAVA_VERSION="[^"]*-ea/.test(release);
-    // A full JDK has lib/ct.sym (needed to check JDK API against the project's Java release) and src.zip.
-    const full = fs.existsSync(path.join(home, 'lib', 'ct.sym'));
-    found.push({ exe, from, major, ea, full });
+    const full = hasCtSym(home);
+    found.set(real, { exe, home, from, major, ea, full, standard });
     tried.push(`Java ${major}${ea ? ' early access' : ''}${full ? '' : ' (JRE, no lib/ct.sym)'} (${from}: ${home})`);
   };
-  if (process.env.JAVA_HOME) consider(process.env.JAVA_HOME.trim(), 'JAVA_HOME');
-  for (const h of wellKnownHomes()) consider(h, 'installed JDK');
+  if (env.JAVA_HOME) consider(env.JAVA_HOME.trim(), 'JAVA_HOME', false);
+  for (const h of installed()) consider(h, 'installed JDK', true);
   // java on PATH, by its real location
-  for (const dir of (process.env.PATH || process.env.Path || '').split(path.delimiter)) {
+  for (const dir of (env.PATH || env.Path || '').split(path.delimiter)) {
     if (!dir) continue;
     const exe = path.join(dir, IS_WIN ? 'java.exe' : 'java');
     if (!fs.existsSync(exe)) continue;
     let real = exe;
     try { real = fs.realpathSync(exe); } catch (_) { /* keep */ }
-    consider(path.dirname(path.dirname(real)), 'PATH');
+    consider(path.dirname(path.dirname(real)), 'PATH', false);
   }
-  const ok = found.filter((f) => f.major >= MIN_JAVA);
+  const suitable = () => [...found.values()].filter((f) => f.major >= MIN_JAVA);
+  if (suitable().length === 0) for (const h of ides()) consider(h, 'IntelliJ IDEA', true);
+  const ok = suitable();
   if (ok.length === 0) {
-    fail(`needs Java ${MIN_JAVA}+ (${PREFERRED_JAVA} recommended), found: ${tried.length ? tried.join(', ') : 'none'}.\n` +
-      `Install a JDK ${MIN_JAVA}+ and set JNAV_JAVA_HOME (or JAVA_HOME) to it.`);
+    return { error: `needs Java ${MIN_JAVA}+ (${PREFERRED_JAVA} recommended), found: ${tried.length ? tried.join(', ') : 'none'}.\n` +
+      `Install a JDK ${MIN_JAVA}+ and set JNAV_JAVA_HOME (or JAVA_HOME) to it. Only jnav itself runs on it: your project can stay on its Java version.` };
   }
   // A full JDK over a JRE, a release over an early-access build, then the newest version;
   // on a tie the discovery order (JAVA_HOME first).
   const rank = (f) => (f.full ? 1000 : 0) + (f.ea ? 0 : 500) + f.major;
   let best = ok[0];
   for (const f of ok) if (rank(f) > rank(best)) best = f;
-  return best;
+  return { ...best, standard: ok.some((f) => f.standard) };
+}
+
+/** A full JDK has lib/ct.sym (needed to check JDK API against the project's Java release) and src.zip. */
+function hasCtSym(home) {
+  return fs.existsSync(path.join(home, 'lib', 'ct.sym'));
+}
+
+/** Whether jnav can run on this home, without starting it: an unknown version counts as suitable. */
+function suitableJavaHome(home) {
+  const major = majorFromReleaseFile(home);
+  return javaInHome(home) !== null && (major === null || major >= MIN_JAVA);
 }
 
 // Same rules as the core (dev.jnav.util.Dirs.cacheDir).
@@ -237,23 +278,9 @@ function printMcpConfig(args) {
   );
 }
 
-function main() {
-  const args = process.argv.slice(2);
-  if (args[0] === 'mcp-config') return printMcpConfig(args.slice(1));
-  if (args[0] === 'init') {
-    const ctx = { launcher: __filename, instructions: AGENT_INSTRUCTIONS, userPath };
-    return require('./init.js').init(args.slice(1), ctx).catch((e) => fail(`init failed: ${e.message}`));
-  }
+/** The command that runs the core with these arguments on the Java that {@link findJava} gave. */
+function coreCommand(java, args) {
   if (!fs.existsSync(JAR)) fail(`core jar not found at ${JAR}; reinstall the package`);
-
-  const java = findJava();
-  const v = { major: java.major };
-  if (args[0] === 'java') {
-    const kind = `${java.ea ? ', early access' : ''}${java.full === false ? ', JRE without lib/ct.sym' : ''}`;
-    process.stdout.write(`${java.exe} (Java ${java.major}${kind}, from ${java.from})\n`);
-    return;
-  }
-
   const mode = args[0] === 'mcp' ? 'mcp' : 'cli';
   let cds = null;
   if (!process.env.JNAV_NO_CDS) {
@@ -263,13 +290,39 @@ function main() {
       fs.mkdirSync(dir, { recursive: true });
       // The archive is valid only for this exact jar file: key it by path and modification time.
       const id = crypto.createHash('sha1').update(`${JAR}|${fs.statSync(JAR).mtimeMs}|${java.exe}`).digest('hex').slice(0, 12);
-      cds = path.join(dir, `jnav-${VERSION}-java${v.major}-${mode}-${id}.jsa`);
+      cds = path.join(dir, `jnav-${VERSION}-java${java.major}-${mode}-${id}.jsa`);
     } catch (_) {
       // run without the archive
     }
   }
+  return { command: java.exe, args: [...jvmArgs(cds), '-jar', JAR, ...args] };
+}
 
-  const child = spawn(java.exe, [...jvmArgs(cds), '-jar', JAR, ...args], { stdio: 'inherit', windowsHide: true });
+function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === 'mcp-config') return printMcpConfig(args.slice(1));
+  if (args[0] === 'init') {
+    const ctx = {
+      launcher: __filename, instructions: AGENT_INSTRUCTIONS, userPath, findJava, suitableJavaHome, coreCommand,
+      check: require('./check.js').check,
+      terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    };
+    return require('./init.js').init(args.slice(1), ctx).catch((e) => fail(`init failed: ${e.message}`));
+  }
+  if (args[0] === 'trust' && args.includes('--force') && !process.stdin.isTTY) {
+    fail('trust --force works only in a terminal: the user has to run it');
+  }
+
+  const java = findJava();
+  if (java.error) fail(java.error);
+  if (args[0] === 'java') {
+    const kind = `${java.ea ? ', early access' : ''}${java.full === false ? ', JRE without lib/ct.sym' : ''}`;
+    process.stdout.write(`${java.exe} (Java ${java.major}${kind}, from ${java.from})\n`);
+    return;
+  }
+
+  const core = coreCommand(java, args);
+  const child = spawn(core.command, core.args, { stdio: 'inherit', windowsHide: true });
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(sig, () => {
       try { child.kill(sig); } catch (_) { /* already gone */ }
@@ -295,4 +348,4 @@ function jvmArgs(cds) {
 
 if (require.main === module) main();
 
-module.exports = { AGENT_INSTRUCTIONS, jvmArgs };
+module.exports = { AGENT_INSTRUCTIONS, jvmArgs, findJava, suitableJavaHome, userPath };

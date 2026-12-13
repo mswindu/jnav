@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,19 +22,36 @@ public final class BuildDiscovery {
             "node_modules", "build", "target", "out", "bin", "src", "dist", "venv", "__pycache__");
     private static final int MAX_DEPTH = 6;
 
+    /** Folders of a home directory with thousands of directories and no projects of the user. */
+    private static final Set<String> SKIP_IN_HOME = Set.of("AppData", "Library");
+
     private BuildDiscovery() {}
 
     public static List<BuildRoot> discover(Path start) {
         Path s = start.toAbsolutePath().normalize();
         if (hasBuildFiles(s)) return List.of(rootOf(s));
 
-        List<BuildRoot> below = searchBelow(s);
+        List<BuildRoot> below = searchBelow(s, Set.of(), Integer.MAX_VALUE, Long.MAX_VALUE);
         if (!below.isEmpty()) return below;
 
-        for (Path d = s.getParent(); d != null; d = d.getParent()) {
-            if (hasBuildFiles(d)) return List.of(rootOf(d));
+        BuildRoot enclosing = enclosing(s);
+        return enclosing == null ? List.of() : List.of(enclosing);
+    }
+
+    /** Root of the build that {@code dir} is in, or null. Looks at {@code dir} and above it only. */
+    public static BuildRoot enclosing(Path dir) {
+        for (Path d = dir.toAbsolutePath().normalize(); d != null; d = d.getParent()) {
+            if (hasBuildFiles(d)) return rootOf(d);
         }
-        return List.of();
+        return null;
+    }
+
+    /**
+     * A few builds below a directory that may hold everything the user has, to name them as examples: stops after
+     * {@code max} builds or {@code limit}.
+     */
+    public static List<BuildRoot> sample(Path start, int max, Duration limit) {
+        return searchBelow(start.toAbsolutePath().normalize(), SKIP_IN_HOME, max, System.nanoTime() + limit.toNanos());
     }
 
     /** Walks up while parents are part of the same build (Gradle subprojects, Maven modules). */
@@ -43,13 +61,13 @@ public final class BuildDiscovery {
         return new BuildRoot(top, kindOf(top));
     }
 
-    private static List<BuildRoot> searchBelow(Path start) {
+    private static List<BuildRoot> searchBelow(Path start, Set<String> skip, int max, long deadline) {
         List<BuildRoot> found = new ArrayList<>();
         Deque<Path> queue = new ArrayDeque<>();
         Deque<Integer> depth = new ArrayDeque<>();
         queue.add(start);
         depth.add(0);
-        while (!queue.isEmpty()) {
+        while (!queue.isEmpty() && found.size() < max && System.nanoTime() < deadline) {
             Path dir = queue.poll();
             int d = depth.poll();
             if (d > 0 && hasBuildFiles(dir)) {
@@ -60,7 +78,7 @@ public final class BuildDiscovery {
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, Files::isDirectory)) {
                 for (Path child : ds) {
                     String name = child.getFileName().toString();
-                    if (name.startsWith(".") || SKIP_DIRS.contains(name)) continue;
+                    if (name.startsWith(".") || SKIP_DIRS.contains(name) || skip.contains(name)) continue;
                     queue.add(child);
                     depth.add(d + 1);
                 }

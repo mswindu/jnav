@@ -4,8 +4,11 @@
 
 To read a project's classpath, jnav runs the project's own build: Gradle (with a read-only init script) or Maven
 (`maven-dependency-plugin`, and `compile` for multi-module builds whose modules depend on each other). Running a build
-executes the build code of that project, so jnav does it **only in directories the user has trusted explicitly** with
-`jnav trust <dir>`. An agent cannot add trusted directories through MCP.
+executes the build code of that project, so jnav does it **only in directories the user has trusted explicitly**, by
+answering the question of `jnav init` or with `jnav trust <dir>`. Both trust the builds found at that moment, not the folder
+around them, and refuse directories such as the home directory or a whole drive. An agent cannot add trusted directories
+through MCP. An agent that may run shell commands can: it could as well start the build itself, so trust is no barrier
+against it.
 
 A dependency list resolved in a trusted directory is cached and also served to an untrusted copy of that build with
 the same build files (a git worktree, a clone): nothing is run in the copy, and jars inside it (a local repository in
