@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
 ### Fixed
 
 - A method or constructor with very many parameters no longer ends the list of members in `java_lookup`. `Message` of
@@ -267,7 +269,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/mswindu/jnav/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mswindu/jnav/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mswindu/jnav/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mswindu/jnav/compare/v0.2.2...v0.3.0
