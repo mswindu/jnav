@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A method or constructor with very many parameters no longer ends the list of members in `java_lookup`. `Message` of
+  telegrambots has a constructor of 7,800 characters, and 0.5.0 showed no signature of its 328 methods. In a list that would be
+  cut such a line now shows its first parameters and the number of the others, and `Message()` has a line of its own.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

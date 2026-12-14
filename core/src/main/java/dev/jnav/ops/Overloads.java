@@ -14,14 +14,44 @@ import java.util.stream.Collectors;
  * of the longer one: Kotlin compiles default parameter values to such overloads, 40 of them for one method of LiveKit.
  */
 final class Overloads {
-    /** One line. @param count how many overloads it stands for */
-    record Line(Resolver.Method method, String text, int count) {}
+    /** A longer line is an exception: 45 among the methods of 68,000 public classes, one of them of 7,800 characters. */
+    private static final int MAX_LINE_CHARS = 1_000;
+    /** Parameters shown of a line that is too long. */
+    private static final int FEW_PARAMETERS_CHARS = 300;
+
+    /**
+     * One line.
+     *
+     * @param shortened the line with only its first parameters if it is very long, otherwise the same as {@code text}
+     * @param count     how many overloads it stands for
+     */
+    record Line(Resolver.Method method, String text, String shortened, int count) {}
 
     /** What must be equal for one overload to be a shorter form of another. */
     private record Form(ClassModel owner, String head, List<String> params, String tail, String sinceMark) {
         boolean isShorterFormOf(Form longer) {
+            // nobody finds Message() in the line of a constructor with 126 parameters
+            if (longer.isLong() && !isLong()) return false;
             return params.size() < longer.params.size() && owner == longer.owner && head.equals(longer.head) && tail.equals(longer.tail)
                     && sinceMark.equals(longer.sinceMark) && params.equals(longer.params.subList(0, params.size()));
+        }
+
+        boolean isLong() {
+            return params.stream().mapToInt(p -> p.length() + 2).sum() > MAX_LINE_CHARS;
+        }
+
+        Line line(Resolver.Method m, String mark, int count) {
+            String end = tail + mark + sinceMark;
+            String text = head + "(" + String.join(", ", params) + ")" + end;
+            return new Line(m, text, isLong() ? head + "(" + firstParameters() + ")" + end : text, count);
+        }
+
+        private String firstParameters() {
+            int shown = 0;
+            for (int chars = 0; chars + params.get(shown).length() <= FEW_PARAMETERS_CHARS; shown++) chars += params.get(shown).length() + 2;
+            int more = params.size() - shown;
+            return (shown == 0 ? "... " : String.join(", ", params.subList(0, shown)) + ", ... ") + more + (shown == 0 ? "" : " more")
+                    + (more == 1 ? " parameter" : " parameters");
         }
     }
 
@@ -30,7 +60,7 @@ final class Overloads {
     /** A line for each method. */
     static List<Line> each(Resolver rs, List<Resolver.Method> methods) {
         List<Line> out = new ArrayList<>();
-        for (Resolver.Method m : methods) out.add(new Line(m, rs.methodLine(m), 1));
+        for (Resolver.Method m : methods) out.add(form(rs, m).line(m, "", 1));
         return out;
     }
 
@@ -53,7 +83,7 @@ final class Overloads {
             TreeSet<Integer> missing = new TreeSet<>();
             for (Resolver.Method s : withShorter) if (s != m) missing.add(forms.get(m).params.size() - forms.get(s).params.size());
             String mark = missing.isEmpty() ? "" : "   [also without the last " + parameters(missing) + "]";
-            out.add(new Line(m, m.signature() + mark + forms.get(m).sinceMark, withShorter.size()));
+            out.add(forms.get(m).line(m, mark, withShorter.size()));
         });
         return out;
     }

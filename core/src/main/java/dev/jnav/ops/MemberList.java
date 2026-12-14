@@ -16,8 +16,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Members of a class in its outline. A long list folds overloads first, then shows only a few of each name, and is cut only
- * after that, fields before methods; whatever is left out is counted and named, so that no member looks absent.
+ * Members of a class in its outline. A long list folds overloads first, then shortens very long lines, then shows only a few
+ * of each name, and is cut only after that, fields before methods; whatever is left out is counted and named, so that no
+ * member looks absent.
  */
 final class MemberList {
     /** A list up to this size is shown as it is. */
@@ -33,18 +34,18 @@ final class MemberList {
     /** Room for fields and their names after a list of methods that leaves less. */
     private static final int MIN_CHARS_FOR_FIELDS = 1_000;
 
-    private enum Detail { EACH, FOLDED, FEW_OF_A_NAME }
+    private enum Detail { EACH, FOLDED, LONG_LINES_SHORTENED, FEW_OF_A_NAME }
 
     private record Section(String title, String indent, List<Resolver.Method> methods) {}
 
     /**
      * A line about a member, or a title if both {@code method} and {@code field} are null.
      *
-     * @param method        one of the methods the line is about
-     * @param field         name of the field the line is about
-     * @param moreOverloads whether the line stands for overloads that are not shown
+     * @param method     one of the methods the line is about
+     * @param field      name of the field the line is about
+     * @param incomplete whether a lookup of the method shows more: overloads that are not listed, or all parameters
      */
-    private record Row(String text, Resolver.Method method, String field, boolean moreOverloads) {
+    private record Row(String text, Resolver.Method method, String field, boolean incomplete) {
         static Row title(String text) {
             return new Row(text, null, null, false);
         }
@@ -114,6 +115,7 @@ final class MemberList {
 
         // methods before fields now: a class with hundreds of constants must not lose its methods
         int room = Math.max(MIN_CHARS_FOR_NAMES, MAX_CHARS - chars(constantsAndTypes));
+        methods = methodRows(Detail.LONG_LINES_SHORTENED);
         if (chars(methods) > room) methods = methodRows(Detail.FEW_OF_A_NAME);
         int shownMethods = fitting(methods, room);
         append(sb, methods.subList(0, shownMethods));
@@ -213,7 +215,8 @@ final class MemberList {
                 List<Overloads.Line> sameName = byName.get(l.method().node().name);
                 int at = sameName.indexOf(l);
                 if (detail != Detail.FEW_OF_A_NAME || at < FEW || sameName.size() <= Lookup.MAX_OVERLOADS_WITH_CODE) {
-                    out.add(new Row(s.indent() + l.text(), l.method(), null, false));
+                    String text = detail.compareTo(Detail.LONG_LINES_SHORTENED) < 0 ? l.text() : l.shortened();
+                    out.add(new Row(s.indent() + text, l.method(), null, !text.equals(l.text())));
                 } else if (at == FEW) {
                     int more = sameName.subList(FEW, sameName.size()).stream().mapToInt(Overloads.Line::count).sum();
                     out.add(new Row(s.indent() + "... " + more + " more overloads of " + shownName(l.method()), l.method(), null, true));
@@ -225,15 +228,14 @@ final class MemberList {
 
     /** How to see all overloads: one example for methods and one for constructors, whose queries look different. */
     private static void appendOverloadHints(StringBuilder sb, List<Row> rows, ClassRef ref, Style st) {
-        boolean methodHint = false;
+        Resolver.Method constructor = null;
+        Resolver.Method method = null;
         for (Row r : rows) {
-            if (!r.moreOverloads()) continue;
-            if (ClassModel.isConstructor(r.method().node())) {
-                sb.append("All constructors: ").append(st.lookup(methodQuery(r.method(), ref))).append('\n');
-            } else if (!methodHint) {
-                sb.append("All overloads of a method, e.g. ").append(st.lookup(methodQuery(r.method(), ref))).append('\n');
-                methodHint = true;
-            }
+            if (!r.incomplete()) continue;
+            if (ClassModel.isConstructor(r.method().node())) constructor = r.method();
+            else if (method == null) method = r.method();
         }
+        if (constructor != null) sb.append("All constructors: ").append(st.lookup(methodQuery(constructor, ref))).append('\n');
+        if (method != null) sb.append("All overloads and parameters of a method, e.g. ").append(st.lookup(methodQuery(method, ref))).append('\n');
     }
 }

@@ -321,9 +321,7 @@ class LookupOverloadsTest {
 
     @Test
     void aNameCutInTheMiddleOfItsOverloadsIsNamed() throws IOException {
-        StringBuilder wide = new StringBuilder("long p");
-        for (int i = 0; i < 60; i++) wide.append(", ").append(LONG_TYPE).append(" p").append(i);
-        Workspace ws = projectWith(filler(55) + "public void last(int a) {}\npublic void last(" + wide + ") {}\n");
+        Workspace ws = projectWith(filler(78) + "public void last(int a) {}\npublic void last(" + wide(8) + ") {}\n");
         String out = lookup(ws, "Many");
         assertEquals(1, lines(out, "last").size(), out);
         assertTrue(out.lines().anyMatch(l -> l.startsWith("Methods in the lines not shown (1 name): last")), out);
@@ -454,13 +452,115 @@ class LookupOverloadsTest {
 
     @Test
     void theExampleOfAHiddenConstructorIsTheConstructor() throws IOException {
-        // the first lines are cut only if the list starts with constructors that do not fit
-        StringBuilder wide = new StringBuilder("long p");
-        for (int i = 0; i < 105; i++) wide.append(", ").append(LONG_TYPE).append(" p").append(i);
-        Workspace ws = projectWith("public Many(int a) {}\npublic Many(" + wide + ") {}\n" + filler(30));
+        StringBuilder constructors = new StringBuilder();
+        for (String first : List.of("int", "char", "byte", "short", "float")) {
+            constructors.append("public Many(").append(first).append(" first, ").append(wide(8)).append(") {}\n");
+        }
+        Workspace ws = projectWith(constructors + filler(600));
         String out = lookup(ws, "Many");
-        assertTrue(out.contains("Methods in the lines not shown (31 names): Many, filler0, "), out);
+        assertTrue(out.contains(" names): Many, filler0, "), out);
         assertTrue(lookup(ws, exampleOfHidden(out)).startsWith("Constructors of org.o.Many"), out);
+    }
+
+    // ---- lines with very many parameters ----
+
+    /** Parameters of a method: a long and {@code count} of about 110 characters each. */
+    private static String wide(int count) {
+        StringBuilder sb = new StringBuilder("long p");
+        for (int i = 0; i < count; i++) sb.append(", ").append(LONG_TYPE).append(" p").append(i);
+        return sb.toString();
+    }
+
+    /** {@code Message} of telegrambots: a constructor with 126 parameters left no room for any of its 328 methods. */
+    @Test
+    void aVeryLongLineDoesNotEndTheList() throws IOException {
+        Workspace ws = projectWith("public Many() {}\npublic Many(" + wide(105) + ") {}\n" + filler(30));
+        String out = lookup(ws, "Many");
+        for (int i = 0; i < 30; i++) assertEquals(1, lines(out, "filler" + i).size(), "filler" + i + " in:\n" + out);
+        assertFalse(out.contains("not shown"), out);
+        assertTrue(out.contains("  public Many()\n"), out);
+        Matcher m = Pattern.compile("  public Many\\((long.*), \\.\\.\\. (\\d+) more parameters\\)\n").matcher(out);
+        assertTrue(m.find(), out);
+        int shown = 1 + m.group(1).split("ConcurrentHashMap<", -1).length - 1;
+        assertEquals(106, shown + Integer.parseInt(m.group(2)), out);
+
+        Matcher hint = Pattern.compile("All constructors: jnav lookup \"([^\"]+)\"").matcher(out);
+        assertTrue(hint.find(), out);
+        String all = lookup(ws, hint.group(1));
+        assertEquals(106, 1 + all.split("ConcurrentHashMap<", -1).length - 1, all);
+    }
+
+    @Test
+    void aVeryLongLineIsWholeInAListThatFits() throws IOException {
+        String out = lookup(projectWith("public void f(" + wide(40) + ") {}\n" + filler(30)), "Many");
+        assertFalse(out.contains("more parameters"), out);
+    }
+
+    @Test
+    void aMethodWithVeryManyParametersIsShortenedInALongListToo() throws IOException {
+        Workspace ws = projectWith("public void f(int a) throws java.io.IOException {}\npublic void f(" + wide(40) + ") throws java.io.IOException {}\n" + filler(400));
+        String out = lookup(ws, "Many");
+        assertTrue(lines(out, "f").get(1).endsWith(" more parameters) throws java.io.IOException"), out);
+        assertTrue(out.contains("All overloads and parameters of a method, e.g. jnav lookup \"org.o.Many.f\"\n"), out);
+        assertEquals(1, lines(out, "filler20").size(), out);
+    }
+
+    /** {@code name()}, {@code name(p0)} and so on up to {@code name(p0, ..., p39)}: default parameter values of Kotlin. */
+    private static String defaultParameters(String name) {
+        StringBuilder sb = new StringBuilder();
+        for (int params = 40; params >= 0; params--) {
+            String all = "long p" + ", " + wide(params);
+            sb.append("public void ").append(name).append('(').append(params == 0 ? "" : all.substring(all.indexOf("java."))).append(") {}\n");
+        }
+        return sb.toString();
+    }
+
+    @Test
+    void longFormsFoldIntoALongerOne() throws IOException {
+        Workspace ws = projectWith(defaultParameters("f") + filler(200));
+        String all = lookup(ws, "Many.f");
+        assertTrue(all.startsWith("Method org.o.Many.f (41 overloads)"), all);
+        List<String> f = lines(all, "f");
+        assertEquals(2, f.size(), all);
+        assertEquals(41, f.stream().mapToInt(l -> {
+            Matcher m = Pattern.compile("also without the last 1 to (\\d+) parameters").matcher(l);
+            return m.find() ? 1 + Integer.parseInt(m.group(1)) : 1;
+        }).sum(), all);
+        String shortened = lines(lookup(ws, "Many"), "f").stream().filter(l -> l.contains(" more parameters)")).findFirst().orElseThrow();
+        assertTrue(shortened.contains(" more parameters)   [also without the last 1 to "), shortened);
+    }
+
+    @Test
+    void severalLongConstructorsHaveOneHint() throws IOException {
+        String body = "public Many(int a, " + wide(40) + ") {}\npublic Many(char a, " + wide(40) + ") {}\npublic Many(byte a, " + wide(40) + ") {}\n";
+        String out = lookup(projectWith(body + filler(30)), "Many");
+        assertEquals(3, lines(out, "Many").stream().filter(l -> l.endsWith(" more parameters)")).count(), out);
+        assertEquals(1, out.lines().filter(l -> l.startsWith("All constructors: ")).count(), out);
+    }
+
+    @Test
+    void aVeryLongLineDoesNotPushFieldsOut() throws IOException {
+        String out = lookup(projectWith("public Many(" + wide(80) + ") {}\n" + constants(60) + filler(10)), "Many");
+        assertTrue(out.contains(" more parameters)"), out);
+        assertEquals(60, out.lines().filter(l -> l.startsWith("  public static final int LIMIT")).count(), out);
+        assertFalse(out.contains("not shown"), out);
+    }
+
+    @Test
+    void aSingleVeryLongParameterIsCounted() throws IOException {
+        String type = ("java.util.Map<" + LONG_TYPE + ", ").repeat(12) + "String" + ">".repeat(12);
+        String out = lookup(projectWith("public void f(" + type + " a) {}\npublic void g(" + type + " a, " + type + " b) {}\n" + filler(100)), "Many");
+        assertTrue(out.contains("  public void f(... 1 parameter)\n"), out);
+        assertTrue(out.contains("  public void g(... 2 parameters)\n"), out);
+    }
+
+    @Test
+    void shortFormsDoNotHideInAVeryLongLine() throws IOException {
+        Workspace ws = projectWith("public void f() {}\npublic void f(long a) {}\npublic void f(" + wide(40) + ") {}\n" + PADDING.formatted("f"));
+        String out = lookup(ws, "Many.f");
+        assertTrue(out.contains("  public void f(long)   [also without the last parameter]\n"), out);
+        assertEquals(7, lines(out, "f").size(), out);
+        assertFalse(out.contains("more parameters"), out);
     }
 
     @Test
@@ -523,7 +623,7 @@ class LookupOverloadsTest {
     void hintsForAgentsAreToolCalls() throws IOException {
         Workspace ws = projectWith(different("public void convert", 60) + filler(90));
         String out = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "Many", false, Style.MCP);
-        assertTrue(out.contains("All overloads of a method, e.g. java_lookup(\"org.o.Many.convert\")\n"), out);
+        assertTrue(out.contains("All overloads and parameters of a method, e.g. java_lookup(\"org.o.Many.convert\")\n"), out);
         assertFalse(out.contains("jnav lookup"), out);
     }
 
