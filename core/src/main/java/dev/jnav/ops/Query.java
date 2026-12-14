@@ -10,7 +10,8 @@ import java.util.List;
  * {@code Foo.bar}, {@code Foo#bar}, {@code Foo::bar}, {@code Foo.bar(String, int)}, {@code new Foo(..)},
  * generics and parameter names. Returns interpretations in the order they should be tried.
  *
- * @param member null for a class query; {@code <init>} for constructors
+ * @param member null for a class query; {@code <init>} for constructors. {@code init} and {@code constructor} stay as they
+ *               are: they mean constructors only if the class has no method with that name
  * @param params null when parameters were not given
  */
 public record Query(String classPart, String member, List<String> params) {
@@ -77,7 +78,7 @@ public record Query(String classPart, String member, List<String> params) {
 
     private static String memberName(String m) {
         return switch (m) {
-            case "new", "constructor", "<init>", "init" -> "<init>";
+            case "new", "<init>" -> "<init>";
             default -> m;
         };
     }

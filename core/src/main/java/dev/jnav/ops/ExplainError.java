@@ -33,8 +33,10 @@ import java.util.regex.Pattern;
  */
 public final class ExplainError {
     private static final int MAX_PROBLEMS = 8;
+    /** Compilers print shorter lines; the patterns need minutes for a line of some hundred thousand characters. */
+    private static final int MAX_LINE_CHARS = 4_000;
     private static final long MAX_SOURCE_BYTES = 1 << 20;
-    private static final Pattern FILE_LINE = Pattern.compile("([^\\s\\[\\]]+\\.java)(?::(\\d+)|:\\[(\\d+),\\d+\\])");
+    private static final Pattern FILE_LINE = Pattern.compile("(?<![^\\s\\[\\]])([^\\s\\[\\]]+\\.java)(?::(\\d+)|:\\[(\\d+),\\d+\\])");
     /**
      * A path at the start of the line may contain spaces ({@code C:\Users\John Smith\...}); javac and Maven put it there.
      * It must start like a path: a timestamp or a log prefix before it is not part of it.
@@ -132,25 +134,30 @@ public final class ExplainError {
         TypeChoice types = new TypeChoice(rs, ws);
         StringBuilder sb = new StringBuilder();
         int n = 0;
-        for (Problem p : problems) {
-            n++;
-            sb.append('[').append(n).append("] ").append(p.where() == null ? "" : p.where() + "  ").append(p.message()).append('\n');
+        for (Problem p : problems.subList(0, Math.min(MAX_PROBLEMS, problems.size()))) {
+            StringBuilder one = new StringBuilder();
+            one.append('[').append(n + 1).append("] ").append(p.where() == null ? "" : p.where() + "  ").append(p.message()).append('\n');
             try {
-                sb.append(indent(explain(rs, ws, types, p, st)));
+                one.append(indent(explain(rs, ws, types, p, st)));
             } catch (IOException e) {
-                sb.append("    cannot read the class: ").append(e.getMessage()).append('\n');
+                one.append("    cannot read the class: ").append(e.getMessage()).append('\n');
             }
-            sb.append('\n');
+            if (n > 0 && sb.length() + one.length() > Lookup.MAX_CHARS) break;
+            sb.append(Lookup.cap(one.toString(), Lookup.MAX_CHARS)).append('\n');
+            n++;
         }
-        return Lookup.cap(Lookup.withNote(sb.toString().trim(), ws.incompleteNote()));
+        String explained = n == problems.size() ? ""
+                : "Explained: the first " + n + " of " + problems.size() + " different errors. Fix them, build again and pass the new output.\n\n";
+        return Lookup.answer(explained + sb.toString().trim(), ws.incompleteNote());
     }
 
     static List<Problem> parse(String output) {
         String[] lines = Text.lines(withoutPowerShellErrors(output));
+        for (int i = 0; i < lines.length; i++) if (lines[i].length() > MAX_LINE_CHARS) lines[i] = lines[i].substring(0, MAX_LINE_CHARS);
         Map<String, Problem> out = new LinkedHashMap<>();
         String where = null;
         Site site = null;
-        for (int i = 0; i < lines.length && out.size() < MAX_PROBLEMS; i++) {
+        for (int i = 0; i < lines.length; i++) {
             String l = clean(lines[i]);
             Matcher fl = FILE_LINE_START.matcher(l);
             boolean fileLine = fl.find();
@@ -343,7 +350,7 @@ public final class ExplainError {
     }
 
     private static void add(Map<String, Problem> out, Problem p) {
-        out.putIfAbsent(p.kind() + "|" + p.type() + "|" + p.name(), p);
+        out.putIfAbsent(p.kind() + "|" + p.type() + "|" + p.name() + "|" + p.argCount(), p);
     }
 
     /**
@@ -469,7 +476,7 @@ public final class ExplainError {
         StringBuilder sb = new StringBuilder("Methods of the types in the call (without getters and setters), in case one replaces it:\n");
         offered.forEach((type, names) -> sb.append("  ").append(type).append(": ")
                 .append(String.join(", ", names.subList(0, Math.min(MAX_OFFERED_METHODS, names.size()))))
-                .append(names.size() > MAX_OFFERED_METHODS ? ", ..." : "").append('\n'));
+                .append(names.size() > MAX_OFFERED_METHODS ? ", ... and " + (names.size() - MAX_OFFERED_METHODS) + " more" : "").append('\n'));
         sb.append("Details: ").append(st.lookup(offered.keySet().iterator().next())).append('\n');
         return sb.toString();
     }
@@ -543,6 +550,7 @@ public final class ExplainError {
                 sb.append("  import ").append(r.javaName()).append(";   // ").append(rs.where(r))
                         .append(rs.sinceMark(rs.since(r))).append('\n');
             }
+            if (classes.size() > 8) sb.append("  ... and ").append(classes.size() - 8).append(" more classes named '").append(name).append("'\n");
             ClassRef first = rs.ref(classes.get(0));
             String unavailable = rs.unavailable(rs.since(first));
             if (unavailable != null) {
@@ -603,6 +611,7 @@ public final class ExplainError {
                 if (k++ >= 5) break;
                 sb.append("  ").append(rs.index().where(e.getKey())).append("   e.g. ").append(e.getValue().replace('$', '.')).append('\n');
             }
+            if (hits.size() > 5) sb.append("  ... and ").append(hits.size() - 5).append(" more jars\n");
             sb.append(buildAdvice(rs.index(), hits.keySet(), buildOf(ws, file)));
             return sb.toString();
         }

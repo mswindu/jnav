@@ -418,10 +418,10 @@ class ExplainErrorTest {
     }
 
     @Test
-    void atMostEightProblemsAreParsed() {
+    void allProblemsAreParsedSoThatTheOnesLeftOutCanBeCounted() {
         List<String> lines = new ArrayList<>();
         for (int i = 0; i < 10; i++) lines.add("App.java:" + i + ": error: package p" + i + " does not exist");
-        assertEquals(8, ExplainError.parse(String.join("\n", lines)).size());
+        assertEquals(10, ExplainError.parse(String.join("\n", lines)).size());
     }
 
     @Test

@@ -15,6 +15,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -25,6 +26,8 @@ public final class SourceOp {
     private static final int DEFAULT_LINES = 300;
     private static final int MAX_LINES = 400;
     private static final int MAX_RESOURCE_CHARS = 8_000;
+    /** Files listed after the ones whose content is shown. */
+    private static final int MAX_LISTED_FILES = 30;
     private static final Set<String> RESOURCE_EXT = Set.of(
             "xml", "properties", "json", "imports", "factories", "yml", "yaml", "txt", "sql", "mf", "conf",
             "xsd", "dtd", "handlers", "schemas", "list", "html", "md", "toml", "provider", "processor");
@@ -36,7 +39,9 @@ public final class SourceOp {
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return "Empty name. Examples: " + st.source("org.springframework.web.client.RestClient")
                 + ", " + st.source("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports");
-        if (isResource(n)) return Lookup.cap(Lookup.withNote(resource(ix, n, from, to, artifact), note));
+        // files are chosen by artifact, classes are not: LICENSE of a jar is not a class named License
+        List<Hit> files = isResource(n) || artifact != null && !artifact.isBlank() ? files(ix, n, artifact) : List.of();
+        if (isResource(n) || !files.isEmpty()) return Lookup.answer(resource(ix, n, files, from, to, artifact, st), note);
         // file names as jnav prints them: org/x/Foo.java
         n = n.replaceFirst("\\.(java|class)$", "");
 
@@ -46,15 +51,15 @@ public final class SourceOp {
         if (classes.isEmpty() && !n.contains(".") && !LibraryOutline.isCoordinates(n)) classes = rs.findClasses(n);
         if (classes.isEmpty()) {
             String library = LibraryOutline.run(ix, n, note, st);
-            if (library != null) return Lookup.cap(Lookup.withNote(library, note));
+            if (library != null) return Lookup.answer(library, note);
             classes = rs.findClasses(n);
         }
         if (classes.isEmpty()) {
             String redirect = Lookup.projectRedirect(ws, Query.interpretations(n));
             if (redirect != null) return redirect;
-            return Lookup.withNote(Lookup.notFound(rs, n, Query.interpretations(n), note), note);
+            return Lookup.answer(Lookup.notFound(rs, n, Query.interpretations(n), note), note);
         }
-        if (classes.size() > 1) return Lookup.withNote(Lookup.classList(rs, n, classes, st), note);
+        if (classes.size() > 1) return Lookup.answer(Lookup.classList(rs, n, classes, st), note);
         ClassRef ref = rs.ref(classes.get(0));
         SourceProvider.Found found = SourceProvider.find(ref);
         SourceText stx = found.text();
@@ -69,31 +74,49 @@ public final class SourceOp {
                 default -> "No source for " + ref.javaName() + " (" + rs.where(ref)
                         + "): no sources jar and decompilation failed. The structure is available: " + structure;
             };
-            return Lookup.withNote(answer, note);
+            return Lookup.answer(answer, note);
         }
-        String[] lines = stx.lines();
+        String[] lines = withoutLastLineBreak(stx.lines());
         int total = lines.length;
         int a;
         int b;
+        boolean nested = false;
         if (from == null && to == null && ref.binaryName().contains("$")) {
             MemberExtractor.Range r = MemberExtractor.typeRange(stx.cu(), ref.nestedPath());
             a = r != null ? r.startLine() : 1;
             b = r != null ? r.endLine() : DEFAULT_LINES;
+            nested = r != null;
         } else {
             a = from == null ? 1 : from;
             b = to == null ? a + DEFAULT_LINES - 1 : to;
         }
         a = Math.max(1, Math.min(a, total));
         b = Math.max(a, Math.min(b, total));
-        if (b - a + 1 > MAX_LINES) b = a + MAX_LINES - 1;
+        Shown shown = show(lines, a, Math.min(b, a + MAX_LINES - 1), Lookup.MAX_CHARS);
 
         String file = ref.topLevelBinary();
         StringBuilder sb = new StringBuilder();
         sb.append(stx.path).append(" — ").append(stx.originLabel()).append(", from ").append(rs.where(ref)).append('\n');
-        sb.append("Lines ").append(a).append('-').append(b).append(" of ").append(total).append(":\n");
-        sb.append(Text.numbered(lines, a, b));
-        if (b < total) sb.append("More: ").append(st.source(file, b + 1, Math.min(total, b + DEFAULT_LINES))).append('\n');
-        return Lookup.cap(Lookup.withNote(sb.toString(), note));
+        sb.append("Lines ").append(a).append('-').append(shown.last()).append(" of ").append(total).append(":\n");
+        sb.append(shown.text());
+        if (nested && shown.last() == b) sb.append(ref.simpleName()).append(" ends here. The rest of the file: ").append(st.source(file)).append('\n');
+        else if (shown.last() < total) sb.append("More: ").append(st.source(file, shown.last() + 1, Math.min(total, shown.last() + DEFAULT_LINES))).append('\n');
+        return Lookup.answer(sb.toString(), note);
+    }
+
+    /** @param last number of the last line in the text */
+    private record Shown(String text, int last) {}
+
+    /** Lines {@code from..to}, as many as fit: at least one, if need be in part, so that the next call gets further. */
+    private static Shown show(String[] lines, int from, int to, int maxChars) {
+        int numberWidth = String.valueOf(to).length() + 3; // "12| " and the line break
+        int last = from - 1;
+        int chars = 0;
+        while (last < to && chars + lines[last].length() + numberWidth <= maxChars) chars += lines[last++].length() + numberWidth;
+        if (last >= from) return new Shown(Text.numbered(lines, from, last), last);
+        String line = lines[from - 1];
+        return new Shown(from + "| " + line.substring(0, maxChars) + "\n(line " + from + " has " + line.length() + " characters, only the first "
+                + maxChars + " can be shown)\n", from);
     }
 
     static boolean isResource(String n) {
@@ -128,7 +151,13 @@ public final class SourceOp {
 
     private record Hit(Container c, String path) {}
 
-    static String resource(ClassIndex ix, String name, Integer from, Integer to, String artifact) {
+    /** The line break at the end of a file does not start another line. */
+    private static String[] withoutLastLineBreak(String[] lines) {
+        int last = lines.length - 1;
+        return last > 0 && lines[last].isEmpty() ? Arrays.copyOf(lines, last) : lines;
+    }
+
+    private static List<Hit> files(ClassIndex ix, String name, String artifact) {
         String n = name.startsWith("/") ? name.substring(1) : name;
         Pattern p = n.contains("*") || n.contains("?") ? glob(n) : null;
         List<Hit> hits = new ArrayList<>();
@@ -138,9 +167,12 @@ public final class SourceOp {
             for (String r : c.resourceNames()) {
                 boolean match = p != null ? p.matcher(r).matches() : (r.equals(n) || r.endsWith("/" + n));
                 if (match) hits.add(new Hit(c, r));
-                if (hits.size() >= 200) break;
             }
         }
+        return hits;
+    }
+
+    private static String resource(ClassIndex ix, String name, List<Hit> hits, Integer from, Integer to, String artifact, Style st) {
         if (hits.isEmpty()) {
             return "No resource matching '" + name + "' in the dependency jars"
                     + (artifact == null || artifact.isBlank() ? "" : " of artifacts containing '" + artifact + "'") + ".\n";
@@ -149,36 +181,70 @@ public final class SourceOp {
         sb.append(hits.size()).append(hits.size() == 1 ? " file matches" : " files match").append(" '").append(name).append("'.\n");
         int shown = 0;
         for (Hit h : hits) {
-            if (shown >= 3 || sb.length() > 16_000) break;
-            shown++;
-            sb.append("\n== ").append(h.path()).append("  (").append(ix.where(h.c())).append(")\n");
+            // what is left for this file; the list of the other matches needs room too
+            int room = Math.min(MAX_RESOURCE_CHARS, Lookup.MAX_CHARS - 4_000 - sb.length());
+            if (shown >= 3) break;
+            String title = "\n== " + h.path() + "  (" + ix.where(h.c()) + ")\n";
             try {
                 byte[] b = h.c().readResource(h.path());
                 String text = b == null ? null : decodeText(b);
+                String[] lines = text == null ? new String[0] : withoutLastLineBreak(Text.lines(text));
+                int first = from == null ? 1 : Math.max(1, Math.min(from, lines.length));
+                // alone in an answer it would have more room
+                if (shown > 0 && lines.length > 0 && lines[first - 1].length() + 20 > room) break;
+                shown++;
+                sb.append(title);
                 if (text == null) {
                     sb.append("(binary file, ").append(b == null ? 0 : b.length).append(" bytes)\n");
                     continue;
                 }
-                String[] lines = Text.lines(text);
-                int a = from == null ? 1 : Math.max(1, from);
-                int e = to == null ? lines.length : Math.min(lines.length, to);
-                String body = Text.numbered(lines, a, e);
-                if (body.length() > MAX_RESOURCE_CHARS) {
-                    body = body.substring(0, MAX_RESOURCE_CHARS) + "\n... truncated; pass from_line/to_line to read further\n";
+                int total = lines.length;
+                int end = to == null ? total : Math.max(first, Math.min(to, total));
+                Shown part = show(lines, first, end, room);
+                if (first > 1 || part.last() < total) sb.append("Lines ").append(first).append('-').append(part.last()).append(" of ").append(total).append(":\n");
+                sb.append(part.text());
+                if (part.last() < total) {
+                    sb.append("More: ").append(st.source(h.path(), part.last() + 1, Math.min(total, part.last() + DEFAULT_LINES), h.c().label())).append('\n');
                 }
-                sb.append(body);
             } catch (IOException ex) {
-                sb.append("(cannot read: ").append(ex.getMessage()).append(")\n");
+                shown++;
+                sb.append(title).append("(cannot read: ").append(ex.getMessage()).append(")\n");
             }
         }
         if (hits.size() > shown) {
-            sb.append("\nOther matches (narrow with the artifact parameter):\n");
-            for (Hit h : hits.subList(shown, Math.min(hits.size(), shown + 30))) {
+            Hit next = hits.get(shown);
+            int listed = Math.min(hits.size(), shown + MAX_LISTED_FILES);
+            sb.append('\n');
+            if (listed < hits.size()) {
+                sb.append(hits.size() - shown).append(" other matches, the first ").append(MAX_LISTED_FILES).append(" are listed.");
+                String narrower = narrowerSearch(ix, name, hits, hits.get(listed), st);
+                if (narrower != null) sb.append(" To see fewer, narrow the search, e.g. ").append(narrower);
+                sb.append('\n');
+            }
+            sb.append("Other matches, each can be read with its jar, e.g. ")
+                    .append(st.source(next.path(), 1, DEFAULT_LINES, next.c().label())).append(":\n");
+            for (Hit h : hits.subList(shown, listed)) {
                 sb.append("- ").append(h.path()).append("  (").append(h.c().label()).append(")\n");
             }
-            if (hits.size() > shown + 30) sb.append("... and ").append(hits.size() - shown - 30).append(" more\n");
+            if (listed < hits.size()) sb.append("... and ").append(hits.size() - listed).append(" more\n");
         }
         return sb.toString();
+    }
+
+    /**
+     * A call that finds {@code notListed} among fewer files: the same search in its jar or, if that is no narrower, the files
+     * next to it whose names start alike. Null if neither helps: many jars with the same label have the same file.
+     */
+    private static String narrowerSearch(ClassIndex ix, String name, List<Hit> hits, Hit notListed, Style st) {
+        String jar = notListed.c().label();
+        // labels are not unique and one may contain another (1.0 and 1.0.1), so every search is tried before it is advised
+        if (files(ix, name, jar).size() < hits.size()) return st.source(name, jar);
+        String path = notListed.path();
+        for (int end = path.lastIndexOf('/') + 1; end <= path.length(); end++) {
+            String start = path.substring(0, end) + "*";
+            if (files(ix, start, jar).size() <= MAX_LISTED_FILES) return st.source(start, jar);
+        }
+        return null;
     }
 
     private static String decodeText(byte[] b) {

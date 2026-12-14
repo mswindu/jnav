@@ -498,7 +498,7 @@ class LookupDepsTest {
     void answerOverTheHardLimitIsCut() {
         String out = Lookup.cap("a line of an answer\n".repeat(2_000));
         assertTrue(out.length() <= Lookup.HARD_LIMIT, String.valueOf(out.length()));
-        assertTrue(out.contains("... answer cut at 24000 characters."), out.substring(out.length() - 200));
+        assertTrue(out.contains(" of 40000 characters shown."), out.substring(out.length() - 200));
         assertEquals("short", Lookup.cap("short"));
     }
 }
