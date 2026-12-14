@@ -77,8 +77,9 @@ or, without installing first (it asks, then installs jnav globally): `npx -y @ms
    For another client, `jnav mcp-config` prints the entry to paste.
 2. It lists the Gradle/Maven builds of the directory and asks whether jnav may run them: that is how it reads the
    classpath, and it executes the project's build code.
-3. It waits for Gradle/Maven to resolve the dependencies — minutes on the first run with a cold cache. A build that
-   fails is shown with the reason.
+3. It waits for Gradle/Maven to resolve the dependencies — minutes on the first run with a cold cache. The last line
+   shows how many builds are done and which one runs now. A build that fails is shown with what to do about it. A Maven
+   project with a `settings.xml` of its own is resolved with that file; [Maven](#maven) says how to choose another.
 4. It starts the MCP server the way your agents will and looks up one class of your dependencies. `Ready` means it works;
    `Ready except` names what is left to do.
 
@@ -353,7 +354,8 @@ Nothing to configure in the usual case: for every Maven build jnav detects how y
 `jnav trust` and `jnav status`:
 
 - **settings.xml and local repository**, in this order: `jnav maven` options (below), the project's
-  `.mvn/maven.config` (`-s`, `-Dmaven.repo.local=`), `MAVEN_ARGS`, the IntelliJ IDEA project's Maven settings
+  `.mvn/maven.config` (`-s`, `-Dmaven.repo.local=`), `MAVEN_ARGS`, a `settings.xml` that lies in
+  the project (see below), the IntelliJ IDEA project's Maven settings
   (`.idea/workspace.xml`: *User settings file*, *Local repository*), then Maven's defaults (`~/.m2/settings.xml` and
   the installation's `conf/settings.xml`).
 - **Maven itself**: a custom Maven chosen in IntelliJ IDEA, the project's `mvnw`, `mvn` on `PATH`, the Maven bundled
@@ -380,18 +382,20 @@ Without options, `jnav maven <dir>` shows what each build uses and why; `--reset
 Other options: `--global-settings <file>`, `--home <Maven directory>`, `--plugin-version <v>`, `--no-args`,
 `--compile`.
 
-A `settings.xml` that merely lies in the project is not used by itself (plain `mvn` ignores it too). From the
-project root:
+**A `settings.xml` that lies in the project** (in its root, `.mvn/` or `.m2/`; also the only `*settings*.xml` there) is used
+first, although plain `mvn` ignores it. If Maven fails with it (a file for CI, say), jnav tries the settings it would use
+without it. The file's `<localRepository>` is not used: downloads go where they usually go. `jnav status` shows the file.
+To use another one, for a project or a folder of projects:
 
 ```
-jnav maven . --settings settings.xml
-jnav maven .
+jnav maven <dir> --settings ~/.m2/settings.xml
+jnav maven <dir>
 ```
 
-The path is relative to the current directory and stored as an absolute one. The second command should then print
-`settings.xml: <project>/settings.xml (jnav maven ...)`.
+The path is stored as an absolute one. The second command should then print `settings.xml: <file> (jnav maven ...)`;
+`jnav maven <dir> --reset` goes back to the project's file. `-s` in `.mvn/maven.config` or `MAVEN_ARGS` also wins over it.
 
-To make `mvn`, IntelliJ IDEA and CI use it as well, put it into the project's `.mvn/maven.config` instead, on two
+To make `mvn`, IntelliJ IDEA and CI use the project's file as well, put it into the project's `.mvn/maven.config`, on two
 lines (Maven 3.9+ reads each line as one argument; the path is relative to the project root):
 
 ```

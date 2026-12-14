@@ -1,5 +1,6 @@
 package dev.jnav.build;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -21,6 +22,16 @@ public record ResolvedBuild(String root, String key, long timestamp, List<Artifa
     public ResolvedBuild(String root, String key, long timestamp, List<Artifact> artifacts, List<String> failures,
                          String error, List<String> notes, Integer javaRelease, String hint) {
         this(root, key, timestamp, artifacts, failures, error, notes, javaRelease, hint, null, false);
+    }
+
+    ResolvedBuild withNote(String note) {
+        List<String> all = new ArrayList<>(notes);
+        all.add(note);
+        return new ResolvedBuild(root, key, timestamp, artifacts, failures, error, all, javaRelease, hint, realRoot, local);
+    }
+
+    ResolvedBuild withHint(String other) {
+        return new ResolvedBuild(root, key, timestamp, artifacts, failures, error, notes, javaRelease, other, realRoot, local);
     }
 
     /** A build without external dependencies is a valid result; a failed run with nothing found is not. */

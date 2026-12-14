@@ -45,8 +45,28 @@ public final class MavenResolver {
     private MavenResolver() {}
 
     public static ResolvedBuild resolve(BuildRoot root, String key, Path workDir) throws IOException {
-        Files.createDirectories(workDir);
         MavenSetup setup = MavenSetup.detect(root.dir());
+        Resolved first = resolve(root, key, workDir, setup);
+        // The project's file was jnav's idea, not the user's: whatever goes wrong with it, the usual settings get their turn.
+        MavenSetup usual = first.ok() ? null : setup.withoutOwnSettings();
+        if (usual == null) return first.build();
+        String own = setup.settings().value();
+        String other = usual.settings().value();
+        Log.info("maven: failed with " + own + " in " + root.dir() + ", trying " + other);
+        Resolved second = resolve(root, key, workDir.resolve("usual-settings"), usual);
+        if (second.ok() || second.build().artifacts().size() > first.build().artifacts().size()) {
+            return second.build().withNote("used settings.xml " + other + ": Maven failed with the project's own " + own);
+        }
+        if (first.build().hint() == null) return first.build();
+        return first.build().withHint("Maven failed both with the project's " + own + " and with " + other
+                + ". With the project's file: " + first.build().hint());
+    }
+
+    /** {@code ok}: Maven succeeded; a build may have a list without that, with gaps. */
+    private record Resolved(ResolvedBuild build, boolean ok) {}
+
+    private static Resolved resolve(BuildRoot root, String key, Path workDir, MavenSetup setup) throws IOException {
+        Files.createDirectories(workDir);
         Runner run = new Runner(root.dir(), setup, workDir);
         List<String> notes = new ArrayList<>();
 
@@ -92,8 +112,8 @@ public final class MavenResolver {
         } catch (RuntimeException e) {
             Log.warn("cannot read the Java release of " + root.dir(), e);
         }
-        return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error, notes,
-                release, hint);
+        return new Resolved(new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error,
+                notes, release, hint), a.result.ok());
     }
 
     /** A retry with {@code -U} is not repeated for the same failures sooner than this (a partial list is retried every 30 min). */

@@ -51,7 +51,9 @@ public final class InitOps {
 
     private record BroadTrust(String path, String reason) {}
 
-    private record Progress(String dir, String build, String root, String tool, String status, int jars, long sources, String message) {}
+    /** {@code message}: what went wrong in this build; {@code advice}: what to do, often the same for many builds. */
+    private record Progress(String dir, String build, String root, String tool, String status, int jars, long sources,
+                            String message, String advice) {}
 
     /** The query that shows whether the agent can use jnav; {@code from}: the jar's coordinates, null for a JDK class. */
     private record Check(String dir, String query, String from) {}
@@ -125,7 +127,7 @@ public final class InitOps {
             int jars = b.hasResult() ? b.result.artifacts().size() : 0;
             long sources = b.hasResult() ? b.result.artifacts().stream().filter(a -> a.sources() != null).count() : 0;
             line.accept(GSON.toJson(new Progress(ws.dir().toString(), b.name, b.root.dir().toString(), b.root.label(),
-                    now.name().toLowerCase(), jars, sources, message(b, now))));
+                    now.name().toLowerCase(), jars, sources, message(b, now), advice(b, now))));
         }
     }
 
@@ -140,11 +142,20 @@ public final class InitOps {
 
     private static String message(Workspace.BuildState b, Outcome outcome) {
         if (outcome == Outcome.RESOLVING || outcome == Outcome.READY || outcome == Outcome.UNTRUSTED) return null;
-        if (b.stale) return b.message + " (the previous list is used meanwhile)";
-        if (!b.hasResult()) return b.message;
+        if (b.stale) return withoutAdvice(b) + " (the previous list is used meanwhile)";
+        if (!b.hasResult()) return withoutAdvice(b);
         List<String> failures = b.result.failures();
-        return failures.size() + " configuration(s) or module(s) not resolved, e.g. " + failures.get(0)
-                + (b.result.hint() == null ? "" : ". " + b.result.hint());
+        return failures.size() + " configuration(s) or module(s) not resolved, e.g. " + failures.get(0);
+    }
+
+    /** The build tool's own words say little next to the advice ("Plugin x or one of..."): {@code jnav status} has them. */
+    private static String withoutAdvice(Workspace.BuildState b) {
+        return b.advice == null ? b.message : b.root.label() + " failed";
+    }
+
+    private static String advice(Workspace.BuildState b, Outcome outcome) {
+        if (outcome != Outcome.FAILED && outcome != Outcome.INCOMPLETE) return null;
+        return b.stale || !b.hasResult() ? b.advice : b.result.hint();
     }
 
     private static Check check(Path dir, ClassIndex ix) {

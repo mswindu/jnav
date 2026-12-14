@@ -194,6 +194,16 @@ class InitOpsTest {
     }
 
     @Test
+    void theAdviceComesApartFromTheReason() throws IOException {
+        Path f = build("f");
+        WorkspacesAccess.FakeTool noAccess = (root, key) -> new ResolvedBuild(root.toString(), key, System.currentTimeMillis(),
+                List.of(), List.of(), "[ERROR] Plugin x or one of...", List.of(), null, "credentials are missing");
+        JsonObject e = last(warm(noAccess, List.of(f), f));
+        assertEquals("Gradle failed", text(e, "message"));
+        assertEquals("credentials are missing", text(e, "advice"));
+    }
+
+    @Test
     void aListWithGapsIsIncompleteAndAnEmptyOneIsAFailure() throws IOException {
         Path gaps = build("gaps");
         Artifact dep = jar("g", Map.of("a.txt", ""));

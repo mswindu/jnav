@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `jnav init` in a terminal shows a status line while it resolves dependencies: how many builds are done, which one runs now
+  and for how long.
+
+### Changed
+
+- A `settings.xml` that lies in a Maven project is now used first, before IntelliJ IDEA's and `~/.m2/settings.xml`; if Maven
+  fails with it, those are tried. Before, every repository with its own file needed `jnav maven <dir> --settings <file>`.
+  That command, `.mvn/maven.config` and `MAVEN_ARGS` still win: use them to choose another file.
+- `jnav init` prints what to do about a failed build on a line of its own instead of after the raw output of the build tool
+  (`jnav status` has that), and the same advice for several builds only once.
+
 ## [0.5.1] - 2026-12-14
 
 ### Fixed

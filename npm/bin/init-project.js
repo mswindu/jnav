@@ -3,6 +3,7 @@
 // The core finds and resolves the builds (dev.jnav.ops.InitOps); it answers in JSON lines.
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
+const { progress } = require('./progress.js');
 
 const MAX_SHOWN = 10;
 const MANY_BUILDS = 4;
@@ -33,10 +34,10 @@ function probe(core, dirs) {
 /**
  * Shows the builds of each directory.
  * @param folder the directories themselves are to be allowed (--trust-folder), not the builds found now
- * @returns { dirs: with builds to resolve, pending: [{dir, paths}] to be allowed, refused: directories that cannot be }
+ * @returns { dirs: with builds to resolve, builds: how many are in them, pending: [{dir, paths}] to be allowed, refused: directories that cannot be }
  */
 function look(core, dirs, folder, say) {
-  const result = { dirs: [], pending: [], refused: [] };
+  const result = { dirs: [], builds: 0, pending: [], refused: [] };
   for (const p of probe(core, dirs).dirs) {
     if (p.tooBroad) {
       say(`Project: ${p.dir} cannot be allowed as a whole: ${p.tooBroad}.`);
@@ -55,6 +56,7 @@ function look(core, dirs, folder, say) {
     say(`Project: ${p.dir}`);
     showBuilds(p.builds, say);
     result.dirs.push(p.dir);
+    result.builds += p.builds.length;
     for (const b of p.builds.filter((x) => x.tooBroad && !x.trusted)) {
       say(`  ${b.root} cannot be allowed here: ${b.tooBroad}. To allow it anyway: jnav trust "${b.root}" --force`);
       result.refused.push(p.dir);
@@ -84,13 +86,14 @@ function question(pending, folder, say) {
 
 /** The core writes its hints for an agent that passes them on; here the user reads them. */
 function forUser(message) {
-  return message.replace(/(^|[.!?] )Ask the user to (\w)/g, (m, before, c) => before + c.toUpperCase()).replace(/\bask the user to /g, '');
+  return message.replace(/(^|[.!?] )Ask the user to (\w)/g, (m, before, c) => before + c.toUpperCase())
+    .replace(/\bask the user to /g, '').replace(/\bor to (run|allow|download)\b/g, 'or $1');
 }
 
-function describe(e, first) {
+function describe(e) {
   const jars = `${e.jars} jars, ${e.sources} with sources`;
   switch (e.status) {
-    case 'resolving': return `resolving with ${e.tool}...${first ? ' (can take minutes the first time; Ctrl+C stops waiting, not the work)' : ''}`;
+    case 'resolving': return `resolving with ${e.tool}...`;
     case 'ready': return `ready: ${jars}`;
     case 'incomplete': return `ready with gaps: ${jars}; ${forUser(e.message)}`;
     case 'untrusted': return `jnav is not allowed to run ${e.tool}${e.jars ? `; an older list is used (${jars})` : ''}`;
@@ -99,11 +102,28 @@ function describe(e, first) {
 }
 
 /**
+ * The advice of a build's failure, or a reference to the build that had the same one: in a folder of many repositories
+ * they often fail for one reason.
+ * @param given the advice printed so far: text without the build's directory -> build
+ */
+function adviceOf(e, given) {
+  const general = e.advice.split(e.root).join('<build>');
+  const before = given.get(general);
+  if (before === undefined) {
+    given.set(general, e.build);
+    return forUser(e.advice);
+  }
+  return `The same as for ${before}${general === e.advice ? '' : `; its directory is "${e.root}"`}.`;
+}
+
+/**
  * Allows {@code trust} and resolves the builds of {@code dirs}, showing progress. The core runs as a process of its
  * own, which goes on when the user stops waiting (Ctrl+C) or closes the terminal: its result is needed anyway.
+ * @param builds how many builds are in the directories
+ * @param terminal where to show the status line, or null
  * @returns { failed: [build], untrusted: [build], check: what to look up, error: why the core stopped early or could not allow a directory }
  */
-function warm(core, dirs, trust, say) {
+function warm(core, { dirs, builds }, trust, terminal, print) {
   const c = core(['warm', ...trust.flatMap((t) => ['--trust', t]), ...dirs]);
   return new Promise((resolve) => {
     const child = spawn(c.command, c.args, { detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -111,8 +131,12 @@ function warm(core, dirs, trust, say) {
     let done = false;
     let lastDir = null;
     let resolving = false;
+    const advice = new Map();
+    const bar = progress(builds, terminal, print);
+    const { say } = bar;
     const onInterrupt = () => {
-      say('\nStopped waiting. The dependencies go on resolving in the background; `jnav status` shows the result.');
+      bar.stop();
+      print('\nStopped waiting. The dependencies go on resolving in the background; `jnav status` shows the result.');
       process.exit(130);
     };
     process.on('SIGINT', onInterrupt);
@@ -125,8 +149,16 @@ function warm(core, dirs, trust, say) {
       if (!e.status) return;
       if (e.dir !== lastDir) say(`Dependencies of ${e.dir}:`);
       lastDir = e.dir;
-      say(`  ${e.build}  ${describe(e, !resolving)}`);
-      resolving = resolving || e.status === 'resolving';
+      if (e.status === 'resolving') {
+        if (!resolving) say('  The first time can take minutes. Ctrl+C stops waiting, not the work.');
+        resolving = true;
+        bar.start(e.build, e.tool);
+        if (bar.live) return;
+      } else {
+        bar.finish();
+      }
+      say(`  ${e.build}  ${describe(e)}`);
+      if (e.advice) say(`    ${adviceOf(e, advice)}`);
       if (e.status === 'failed' || e.status === 'untrusted') result[e.status].push(e.build);
     };
     let buffered = '';
@@ -138,6 +170,7 @@ function warm(core, dirs, trust, say) {
     });
     const finish = (stopped) => {
       process.off('SIGINT', onInterrupt);
+      bar.stop();
       if (!done) result.error = stopped;
       resolve(result);
     };

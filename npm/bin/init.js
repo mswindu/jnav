@@ -707,7 +707,7 @@ async function setUpProjects(o, ctx, { java, agents, dirs, terminal, user }) {
 
   const trust = [...new Set(allowed.flatMap((p) => p.paths))];
   const resolved = found.dirs.length || trust.length
-    ? await project.warm(core, found.dirs, trust, say)
+    ? await project.warm(core, found, trust, terminal ? process.stdout : null, say)
     : { failed: [], untrusted: [], check: null, error: null };
   if (resolved.error) say(resolved.error);
   if (resolved.failed.length || resolved.error) process.exitCode = 1;
@@ -724,6 +724,7 @@ async function setUpProjects(o, ctx, { java, agents, dirs, terminal, user }) {
   if (resolved.untrusted.length) except.push(`jnav may not run ${resolved.untrusted.join(', ')}`);
   if (agents.missing.length) except.push(`${agents.missing.join(', ')} not set up`);
   if (agents.none) except.push('no agent has jnav yet (`jnav mcp-config` prints the entry)');
+  if (resolved.failed.length) say('`jnav status` shows what the build tool said.');
   if (except.length) say(`Ready except: ${except.join('; ')}. See above, then run \`jnav init\` again.`);
   else say('Ready.');
   if (agents.changed.length) {

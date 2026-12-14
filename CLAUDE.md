@@ -50,8 +50,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     `MavenResolver` (`dependency:list` + sources; one `-U` retry when Maven remembers a failed download; sibling modules
     get empty stand-in jars from `dependency:tree` passed via `maven.repo.local.tail`; `compile` only if allowed;
     launcher and plugin-version fallbacks), `GradleErrors` (failure hints), `MavenSetup` (settings, repo, Maven home,
-    args and env per build: jnav config > `.mvn/maven.config` > `MAVEN_ARGS` > IntelliJ `.idea/workspace.xml` via
-    `IdeaMaven` > defaults; rc files via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
+    args and env per build: jnav config > `.mvn/maven.config` > `MAVEN_ARGS` > `OwnSettings` = a settings.xml lying
+    in the project (the next ones are tried if Maven fails with it) > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
     `ClasspathCache` (jar lists shared across processes and copies of a build, paths moved to the copy, file locks).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
