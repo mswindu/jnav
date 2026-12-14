@@ -58,6 +58,8 @@ public final class Workspace {
         public volatile ResolvedBuild result;
         public volatile String key;
         public volatile String message;
+        /** The last part of {@link #message} when the build tool failed: what the user can do; null if unknown. */
+        public volatile String advice;
         public volatile boolean stale;
         public volatile long startedAt;
         /** When the cache entry for the key last changed, as seen by the last resolution (0: there was none). */
@@ -323,8 +325,10 @@ public final class Workspace {
             return r;
         });
         if (res.usable()) {
+            b.advice = null;
             ready(b, res, false, null);
         } else {
+            b.advice = res.hint();
             String reason = b.root.label() + " failed: " + res.error() + (res.hint() != null ? ". " + res.hint() : "");
             ResolvedBuild last = ClasspathCache.loadLast(b.root);
             if (last != null) {
@@ -339,6 +343,7 @@ public final class Workspace {
 
     private void failed(BuildState b, Throwable e) {
         Log.error("resolution failed for " + b.root.dir(), e);
+        b.advice = null;
         b.message = e instanceof IOException ? b.root.label() + " failed: " + e.getMessage() : "internal error: " + e;
         if (!b.hasResult()) {
             ResolvedBuild last = ClasspathCache.loadLast(b.root);

@@ -28,9 +28,12 @@ import java.util.regex.Pattern;
 /**
  * How jnav runs Maven for one build: which Maven, settings file, local repository and extra
  * arguments, each with where it came from. Detected without any setup, in this order:
- * {@code jnav maven} options, the project's {@code .mvn/maven.config}, {@code MAVEN_ARGS}, the
- * IntelliJ IDEA project's Maven settings, Maven's defaults ({@code ~/.m2/settings.xml}, the
+ * {@code jnav maven} options, the project's {@code .mvn/maven.config}, {@code MAVEN_ARGS}, a settings file that
+ * lies in the project ({@link OwnSettings}; Maven itself ignores it), the IntelliJ IDEA project's Maven settings, Maven's defaults ({@code ~/.m2/settings.xml}, the
  * installation's {@code conf/settings.xml}).
+ *
+ * <p>The settings file in the project may be meant for CI and not work here: {@link MavenResolver} then tries the ones
+ * that would be used without it.
  *
  * <p>Detection runs every few seconds as part of the cache key, so it only reads small files and
  * never throws on odd values (a quoted or invalid path is kept as text).
@@ -71,6 +74,8 @@ public final class MavenSetup {
         }
     }
 
+    /** {@link Value#source} of a settings file that merely lies in the project. */
+    static final String OWN = "found in the project";
     private static final String WIN_TOOL = "mvn.cmd";
     private static final Pattern XML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern ENV_REF = Pattern.compile("\\$\\{env\\.([A-Za-z0-9_.\\-]+)}");
@@ -89,8 +94,10 @@ public final class MavenSetup {
     private List<Launcher> launchers;
     /** Variables the mvn script gets from ~/.mavenrc and friends. */
     private final Map<String, String> rcVars;
+    /** The settings file that lies in the project, if it is used: null if there is none or the user chose another. */
+    private final Path ownSettings;
 
-    private MavenSetup(Path root) {
+    private MavenSetup(Path root, boolean lookForOwnSettings) {
         this.root = root.toAbsolutePath().normalize();
         this.config = MavenConfig.forDir(this.root);
         this.idea = IdeaMaven.of(this.root);
@@ -101,20 +108,39 @@ public final class MavenSetup {
         this.envTokens = splitCommandLine(System.getenv("MAVEN_ARGS"));
         this.envArgs = parseArgs(envTokens, this.root);
         this.rcVars = MavenRc.variables(rcSkipped());
+        Path own = lookForOwnSettings && chosenSettings() == null ? OwnSettings.find(this.root) : null;
+        this.ownSettings = own == null || own.equals(otherSettings().path()) ? null : own;
     }
 
     public static MavenSetup detect(Path root) {
-        return new MavenSetup(root);
+        return new MavenSetup(root, true);
+    }
+
+    /** The same build without the settings file that lies in the project, or null if that one is not used. */
+    MavenSetup withoutOwnSettings() {
+        return ownSettings == null ? null : new MavenSetup(root, false);
     }
 
     // ---- settings, local repository -------------------------------------------------------------------
 
     /** The user settings file Maven uses (may not exist). */
     public Value settings() {
+        Value chosen = chosenSettings();
+        if (chosen != null) return chosen;
+        return ownSettings != null ? new Value(ownSettings.toString(), OWN) : otherSettings();
+    }
+
+    /** The file set for jnav or for every Maven run of the build, or null. */
+    private Value chosenSettings() {
         MavenConfig.Entry c = config.entry();
         if (c.settings() != null) return new Value(abs(c.settings()), "jnav maven (" + config.origin().get("settings") + ")");
         if (projectArgs.containsKey("settings")) return new Value(projectArgs.get("settings"), "project " + rel(mavenConfigFile));
         if (envArgs.containsKey("settings")) return new Value(envArgs.get("settings"), "MAVEN_ARGS");
+        return null;
+    }
+
+    /** The file used when nobody chose one and none lies in the project. */
+    private Value otherSettings() {
         if (idea != null && idea.userSettingsFile() != null && isFile(toPath(idea.userSettingsFile()))) {
             return new Value(abs(idea.userSettingsFile()), ideaSource());
         }
@@ -123,7 +149,7 @@ public final class MavenSetup {
 
     private boolean passSettings() {
         String src = settings().source();
-        return src.startsWith("jnav maven") || src.startsWith("IntelliJ");
+        return ownSettings != null || src.startsWith("jnav maven") || src.startsWith("IntelliJ");
     }
 
     /**
@@ -151,7 +177,8 @@ public final class MavenSetup {
         if (projectArgs.containsKey("repo")) return new Value(projectArgs.get("repo"), "project " + rel(mavenConfigFile));
         if (envArgs.containsKey("repo")) return new Value(envArgs.get("repo"), "MAVEN_ARGS");
         if (idea != null && idea.localRepository() != null) return new Value(abs(idea.localRepository()), ideaSource());
-        Value s = settings();
+        // The project's file does not choose the repository: one meant for CI often puts it inside the project.
+        Value s = ownSettings != null ? otherSettings() : settings();
         String fromSettings = localRepositoryOf(s.path(), this::env);
         if (fromSettings != null) return new Value(fromSettings, "<localRepository> in " + s.value());
         Value g = globalSettings();
@@ -162,7 +189,7 @@ public final class MavenSetup {
 
     private boolean passLocalRepo() {
         String src = localRepo().source();
-        return src.startsWith("jnav maven") || src.startsWith("IntelliJ");
+        return ownSettings != null || src.startsWith("jnav maven") || src.startsWith("IntelliJ");
     }
 
     /** Arguments jnav adds to every Maven run of this build. */
@@ -291,21 +318,24 @@ public final class MavenSetup {
         Map<String, List<String>> out = new LinkedHashMap<>();
         Value g = globalSettings();
         for (Value f : g == null ? List.of(settings()) : List.of(settings(), g)) {
-            Path p = f.path();
-            if (!isFile(p)) continue;
-            String text;
-            try {
-                text = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
-            } catch (IOException | RuntimeException e) {
-                continue;
-            }
-            text = XML_COMMENT.matcher(text).replaceAll("");
-            List<String> names = new ArrayList<>();
-            Matcher m = ENV_REF.matcher(text);
-            while (m.find()) if (!names.contains(m.group(1))) names.add(m.group(1));
+            List<String> names = envNames(f.path());
             if (!names.isEmpty()) out.put(f.value(), names);
         }
         return out;
+    }
+
+    private static List<String> envNames(Path settings) {
+        if (!isFile(settings)) return List.of();
+        String text;
+        try {
+            text = new String(Files.readAllBytes(settings), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        Matcher m = ENV_REF.matcher(XML_COMMENT.matcher(text).replaceAll(""));
+        while (m.find()) if (!names.contains(m.group(1))) names.add(m.group(1));
+        return names;
     }
 
     /** {@code ${env.X}} used in the settings files that nothing sets for Maven, by file. */
@@ -462,6 +492,11 @@ public final class MavenSetup {
      */
     public String fingerprint() {
         Hashing h = new Hashing();
+        if (ownSettings != null) { // tried when the project's file fails
+            Value other = otherSettings();
+            h.add(portable("other=" + other.value())).add(content(other.path()));
+            envNames(other.path()).forEach(n -> h.add(portable("${env." + n + "}=" + env(n))));
+        }
         Value s = settings();
         h.add(portable("settings=" + s.value()));
         h.add(content(s.path()));
@@ -501,7 +536,9 @@ public final class MavenSetup {
         Value s = settings();
         boolean exists = isFile(s.path());
         out.add("settings.xml: " + s.value() + " (" + s.source() + ")"
-                + (exists ? "" : s.source().equals("Maven default") ? " - not present" : " - FILE DOES NOT EXIST"));
+                + (exists ? "" : s.source().equals("Maven default") ? " - not present" : " - FILE DOES NOT EXIST")
+                + (ownSettings == null ? "" : "; if Maven fails with it: " + otherSettings().value()
+                        + "; to use another one: jnav maven \"" + root + "\" --settings <file>"));
         Value g = globalSettings();
         if (g != null) out.add("global settings.xml: " + g.value() + " (" + g.source() + ")" + (isFile(g.path()) ? "" : " - FILE DOES NOT EXIST"));
         Value r = localRepo();

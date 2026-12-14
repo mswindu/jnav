@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { JAVA, WIN, cleanEnv, fakeClaude, launcher, npx, read, root, run, sandbox, write } from './sandbox.mjs';
 
 const require = createRequire(import.meta.url);
+const { line } = require('../npm/bin/progress.js');
 const init = (sb, args, options) => run('init', sb, args, options);
 const quotedNode = JSON.stringify(process.execPath);
 const quotedLauncher = JSON.stringify(launcher);
@@ -639,6 +640,44 @@ test('a build that fails is named with its reason, the exit code is 1; gaps are 
   r = init(sb, ['--yes'], { fakes: { ...p, warm: [event(sb.project, 'two', 'incomplete', { jars: 3, message: '1 configuration(s) not resolved' }), check, DONE] } });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /ready with gaps: 3 jars.*1 configuration/);
+});
+
+test('the advice that many builds share is printed once', () => {
+  const sb = sandbox();
+  const p = twoBuilds(sb);
+  const failed = (build, what) => {
+    const e = event(sb.project, build, 'failed', { message: 'Maven failed' });
+    return { ...e, advice: `${what}. Ask the user to set X, or to run: jnav maven "${e.root}" --settings <path>` };
+  };
+  const r = init(sb, ['--yes'], { fakes: { ...p, warm: [failed('один', 'no access'), failed('two', 'no access'), failed('three', 'bad certificate'), DONE] } });
+  assert.equal(r.out.split('no access').length, 2, r.out);
+  assert.ok(r.out.includes(`один  FAILED: Maven failed\n    no access. Set X, or run: jnav maven "${path.join(sb.project, 'один')}" --settings <path>\n`), r.out);
+  assert.ok(r.out.includes(`two  FAILED: Maven failed\n    The same as for один; its directory is "${path.join(sb.project, 'two')}".\n`), r.out);
+  assert.match(r.out, /bad certificate/);
+  assert.match(r.out, /jnav status` shows what the build tool said/);
+});
+
+test('a terminal gets a status line with the number of builds, other output does not', () => {
+  const sb = sandbox();
+  const p = twoBuilds(sb);
+  let r = init(sb, ['--yes', '--trust', sb.project], { fakes: { ...p, terminal: true } });
+  assert.match(r.out, /\[\.{20}\] 0\/2 {2}0:0\d {2}один: Maven is running, 0:0\d/);
+  assert.match(r.out, /\[#{10}\.{10}\] 1\/2/);
+  assert.match(r.out, /\[#{20}\] 2\/2/);
+  assert.doesNotMatch(r.out, /resolving with/);
+  assert.match(r.out, /\r\x1b\[KCheck: /, 'the status line is erased at the end');
+  r = init(sb, ['--yes', '--trust', sb.project], { fakes: p });
+  assert.match(r.out, /один {2}resolving with Maven\.\.\./);
+  assert.doesNotMatch(r.out, /\x1b|0\/2/);
+});
+
+test('the status line shows hours, and is cut to the width of the terminal', () => {
+  assert.equal(line({ done: 3, total: 12, running: { name: 'billing', tool: 'Maven', ms: 62_000 }, ms: 3_725_000 }, 80),
+    '[#####...............] 3/12  1:02:05  billing: Maven is running, 1:02');
+  assert.equal(line({ done: 0, total: 0, running: null, ms: 0 }, 80), '[....................] 0/0  0:00  working...');
+  assert.equal(line({ done: 3, total: 12, running: null, ms: 0 }, 30).length, 29);
+  const wide = line({ done: 0, total: 1, running: { name: '支付'.repeat(20), tool: 'Maven', ms: 0 }, ms: 0 }, 50);
+  assert.ok(wide.length + (wide.match(/[支付]/g) || []).length < 50, wide);
 });
 
 test('a core that stops before it is done is an error', () => {

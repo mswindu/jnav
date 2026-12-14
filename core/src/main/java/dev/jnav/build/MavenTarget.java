@@ -4,8 +4,10 @@ import dev.jnav.util.Log;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
+import org.xml.sax.helpers.DefaultHandler;
 
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -202,7 +204,9 @@ final class MavenTarget {
         dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         dbf.setExpandEntityReferences(false);
-        return dbf.newDocumentBuilder().parse(f.toFile());
+        DocumentBuilder builder = dbf.newDocumentBuilder();
+        builder.setErrorHandler(new DefaultHandler()); // the default one prints to stderr; errors are thrown either way
+        return builder.parse(f.toFile());
     }
 
     private static Element child(Element e, String name) {
