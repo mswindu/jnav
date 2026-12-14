@@ -375,6 +375,123 @@ class AnswerLimitsTest {
         assertTrue(out.contains("... and 417 more\n"), out);
     }
 
+    private static final Pattern NARROWER = Pattern.compile("To see fewer, narrow the search, e\\.g\\. jnav source \"([^\"]+)\" --artifact \"([^\"]+)\"\n");
+
+    private static Map<String, String> files(String... paths) {
+        Map<String, String> files = new LinkedHashMap<>();
+        for (String p : paths) files.put(p, "x");
+        return files;
+    }
+
+    private static String[] paths(String pattern, int count) {
+        return IntStream.range(0, count).mapToObj(i -> pattern.formatted(i)).toArray(String[]::new);
+    }
+
+    /**
+     * Follows the advice how to see fewer files until an answer names all it found. Every answer must find fewer files than
+     * the one before.
+     */
+    private static String narrowed(Workspace ws, String name, String artifact) {
+        String out = source(ws, name, null, null, artifact);
+        for (int calls = 0; calls < 5; calls++) {
+            Matcher m = NARROWER.matcher(out);
+            if (!m.find()) return out;
+            String next = source(ws, m.group(1), null, null, m.group(2));
+            assertTrue(matches(next) > 0 && matches(next) < matches(out), m.group() + next);
+            out = next;
+        }
+        throw new AssertionError("still not narrow: " + out);
+    }
+
+    private static int matches(String answer) {
+        Matcher m = Pattern.compile("^(\\d+) files? match").matcher(answer);
+        assertTrue(m.find(), answer);
+        return Integer.parseInt(m.group(1));
+    }
+
+    @Test
+    void filesOfManyJarsAreNarrowedToOneJar() throws IOException {
+        List<Map<String, String>> jars = new ArrayList<>();
+        for (int i = 0; i < 60; i++) jars.add(files("META-INF/a.txt", "META-INF/b.txt"));
+        Workspace ws = projectWith(jars);
+        String out = source(ws, "META-INF/*", null, null, null);
+        assertTrue(out.contains("\n117 other matches, the first 30 are listed. To see fewer, narrow the search, "
+                + "e.g. jnav source \"META-INF/*\" --artifact \"org.x:lib16:1.0\"\n"), out);
+        assertTrue(out.contains("... and 87 more\n"), out);
+        assertEquals(2, matches(narrowed(ws, "META-INF/*", null)));
+        // the caller's own artifact fits all jars
+        assertEquals(2, matches(narrowed(ws, "META-INF/?.txt", "org.x")));
+
+        String tool = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "META-INF/*", null, null, null, Style.MCP);
+        assertTrue(tool.contains("e.g. java_source(\"META-INF/*\", artifact=\"org.x:lib16:1.0\")\n"), tool);
+    }
+
+    @Test
+    void filesOfOneJarAreNarrowedByPath() throws IOException {
+        Map<String, String> files = files(paths("conf/a/messages_%03d.properties", 50));
+        files.putAll(files(paths("conf/b/messages_%03d.properties", 50)));
+        files.putAll(files("root.properties", "conf/top.properties"));
+        Workspace ws = projectWith(List.of(files));
+        String out = source(ws, "**.properties", null, null, null);
+        Matcher m = NARROWER.matcher(out);
+        assertTrue(m.find(), out);
+        assertTrue(m.group(1).matches("conf/a/messages_0\\d\\*"), out);
+        String narrowed = narrowed(ws, "**.properties", null);
+        assertTrue(matches(narrowed) <= 30, narrowed);
+        // the files next to the first one that was not named
+        assertTrue(narrowed.contains("conf/a/messages_033.properties"), narrowed);
+        narrowed(ws, "conf/a/*", "lib0");
+    }
+
+    @Test
+    void jarsWithOneNameAreNarrowedByPath() throws IOException {
+        // jars for different platforms, or a version whose number starts like another one
+        Path own = Files.createTempDirectory(dir, "test");
+        List<Artifact> artifacts = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            Path jar = TestBuilds.jar(Files.createDirectories(own.resolve("jar" + i)), "native-" + i, files(paths("lib/f%02d.txt", 40)));
+            artifacts.add(TestBuilds.mainDep("org.x:native:1.0" + ".1".repeat(i), jar));
+        }
+        TestBuilds.build(own.resolve("project"), artifacts.toArray(Artifact[]::new));
+        Workspace ws = new Workspace(own.resolve("project"), false);
+        String narrowed = narrowed(ws, "lib/*", "org.x:native:1.0");
+        assertTrue(matches(narrowed) <= 30, narrowed);
+    }
+
+    @Test
+    void oneFileInManyJarsWithOneNameHasNoAdvice() throws IOException {
+        Path own = Files.createTempDirectory(dir, "test");
+        List<Artifact> artifacts = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            Path jar = TestBuilds.jar(Files.createDirectories(own.resolve("jar" + i)), "native-" + i, files("LICENSE"));
+            artifacts.add(TestBuilds.mainDep("org.x:native:1.0", jar));
+        }
+        TestBuilds.build(own.resolve("project"), artifacts.toArray(Artifact[]::new));
+        String out = source(new Workspace(own.resolve("project"), false), "LICENSE", null, null, "native");
+        assertTrue(out.startsWith("40 files match"), out);
+        assertFalse(out.contains("To see fewer"), out);
+        assertTrue(out.contains("... and 7 more\n"), out);
+    }
+
+    @Test
+    void aCompleteListOfFilesHasNoAdvice() throws IOException {
+        Workspace all = projectWith(List.of(files(paths("data/f%02d.txt", 33))));
+        assertFalse(source(all, "data/*", null, null, null).contains("To see fewer"));
+        Workspace more = projectWith(List.of(files(paths("data/f%02d.txt", 34))));
+        assertTrue(source(more, "data/*", null, null, null).contains("To see fewer"));
+    }
+
+    @Test
+    void theAdviceIsNotCutOffWithTheListOfFiles() throws IOException {
+        Map<String, String> files = new LinkedHashMap<>();
+        for (int i = 0; i < 60; i++) files.put("data/" + "long-name/".repeat(20) + i + ".txt", longLines(200, 90));
+        Workspace ws = projectWith(List.of(files));
+        String out = source(ws, "data/**", null, null, null);
+        String cut = Lookup.answer(out, "results may be incomplete: " + "x".repeat(3_900));
+        assertTrue(cut.contains("answer cut"), "the test needs an answer that is cut");
+        assertTrue(NARROWER.matcher(cut).find(), cut);
+    }
+
     // ---- any answer ----
 
     @Test

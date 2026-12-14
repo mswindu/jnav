@@ -169,7 +169,7 @@ public final class Lookup {
         MemberList members = new MemberList(rs);
         if (whole == null) members.addOwn(cm, all);
         members.addInherited(inherited);
-        members.appendTo(sb, MAX_CHARS - 800 - sb.length(), ref.javaName(), st);
+        members.appendTo(sb, ref, st);
         if (!all && whole == null) sb.append("(public and protected members; private ones with all_members=true)\n");
 
         List<String> sups = new ArrayList<>();

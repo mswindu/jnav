@@ -19,9 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated members (Lombok) and classes that cannot be decompiled quickly are listed by members as before.
 - `java_lookup` folds overloads. An overload that only lacks the last parameters of a longer one is mentioned in its line
   (`[also without the last 1 to 7 parameters]`): Kotlin compiles default parameter values to dozens of such methods, and a
-  class like LiveKit's `EgressServiceClient` was cut before its last methods. In a class whose list would still be cut, a
-  name with many overloads shows three and the number of the others. Methods that do not fit are named. Lists of up to
-  6,000 characters stay as they were.
+  class like LiveKit's `EgressServiceClient` was cut before its last methods. Lists of up to 6,000 characters stay as they
+  were.
+- The list of members of a class in `java_lookup` is limited to about 10,000 characters instead of 19,000. In a longer one
+  fields come after the methods, a name with many overloads shows three and the number of the others if the methods do not
+  fit, and members that are left out are named, with a call that shows one.
+- `java_source` with a pattern that matches many files (`META-INF/*`) gives a narrower search: one jar, or a longer path.
 - `java_lookup` of a method with more than five overloads lists all of them; before, only the first 15 could be seen.
 - Answers that do not show everything say how much is left and which call shows it. `java_lookup` of a member that many
   classes with the same name have (`Builder.build`) counts the classes it does not list and finds an overload by its

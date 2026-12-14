@@ -257,11 +257,11 @@ class LookupOverloadsTest {
 
     @Test
     void differentOverloadsAreCountedWhenTheListWouldBeCut() throws IOException {
-        Workspace ws = projectWith(different("public void convert", 60) + "private void convert(java.util.Locale l) {}\n" + filler(90));
+        Workspace ws = projectWith(different("public void convert", 60) + "private void convert(java.util.Locale l) {}\n" + filler(70));
         String out = lookup(ws, "Many");
         assertEquals(3, lines(out, "convert").size(), out);
         assertTrue(out.contains("... 57 more overloads of convert\n"), out);
-        assertEquals(1, lines(out, "filler89").size(), out);
+        assertEquals(1, lines(out, "filler69").size(), out);
         assertFalse(out.contains("not shown"), out);
         assertTrue(lookup(ws, "Many", true).contains("... 58 more overloads of convert\n"));
 
@@ -271,7 +271,7 @@ class LookupOverloadsTest {
 
     @Test
     void foldedFormsAreCountedAmongTheOverloadsNotShown() throws IOException {
-        Workspace ws = projectWith(pairs("public void convert", 60) + filler(90));
+        Workspace ws = projectWith(pairs("public void convert", 60) + filler(70));
         String out = lookup(ws, "Many");
         assertEquals(3, lines(out, "convert").size(), out);
         assertTrue(out.contains("... 114 more overloads of convert\n"), out);
@@ -282,9 +282,9 @@ class LookupOverloadsTest {
 
     @Test
     void differentOverloadsAreAllShownWhenTheyFit() throws IOException {
-        Workspace ws = projectWith(different("public void convert", 40) + filler(60));
+        Workspace ws = projectWith(different("public void convert", 30) + filler(40));
         String out = lookup(ws, "Many");
-        assertEquals(40, lines(out, "convert").size(), out);
+        assertEquals(30, lines(out, "convert").size(), out);
     }
 
     @Test
@@ -309,10 +309,10 @@ class LookupOverloadsTest {
 
     @Test
     void aListThatIsStillTooLongNamesTheMethodsItLeavesOut() throws IOException {
-        Workspace ws = projectWith(different("public void convert", 60) + filler(600));
+        Workspace ws = projectWith(different("public void convert", 60) + filler(400));
         String out = lookup(ws, "Many");
-        assertTrue(lines(out, "filler599").isEmpty(), out);
-        for (int i = 0; i < 600; i++) {
+        assertTrue(lines(out, "filler399").isEmpty(), out);
+        for (int i = 0; i < 400; i++) {
             assertTrue(Pattern.compile("\\bfiller" + i + "\\b").matcher(out).find(), "filler" + i + " in:\n" + out);
         }
         hintedQuery(out, "org.o.Many.convert");
@@ -323,22 +323,151 @@ class LookupOverloadsTest {
     void aNameCutInTheMiddleOfItsOverloadsIsNamed() throws IOException {
         StringBuilder wide = new StringBuilder("long p");
         for (int i = 0; i < 60; i++) wide.append(", ").append(LONG_TYPE).append(" p").append(i);
-        Workspace ws = projectWith(filler(110) + "public void last(int a) {}\npublic void last(" + wide + ") {}\n");
+        Workspace ws = projectWith(filler(55) + "public void last(int a) {}\npublic void last(" + wide + ") {}\n");
         String out = lookup(ws, "Many");
         assertEquals(1, lines(out, "last").size(), out);
-        assertTrue(out.lines().anyMatch(l -> l.startsWith("Methods in the lines not shown (1): last")), out);
+        assertTrue(out.lines().anyMatch(l -> l.startsWith("Methods in the lines not shown (1 name): last")), out);
     }
 
     @Test
     void namesThatDoNotFitAreCounted() throws IOException {
         Workspace ws = projectWith(filler(700).replace("filler", "aVeryLongNameOfAMethodThatFillsTheAnswer"));
         String out = lookup(ws, "Many");
-        Matcher m = Pattern.compile("Methods in the lines not shown \\((\\d+)\\): (.*), and (\\d+) more").matcher(out);
+        Matcher m = Pattern.compile("Methods in the lines not shown \\((\\d+) names\\): (.*), and (\\d+) more").matcher(out);
         assertTrue(m.find(), out);
         int notShown = Integer.parseInt(m.group(1));
         assertEquals(700, notShown + out.lines().filter(l -> l.startsWith("  public void ")).count(), out);
         assertEquals(notShown, m.group(2).split(", ").length + Integer.parseInt(m.group(3)), out);
         assertTrue(out.length() <= Lookup.MAX_CHARS, "length " + out.length());
+    }
+
+    /** Fields of one line each, about 50 characters of the list. */
+    private static String constants(int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) sb.append("public static final int LIMIT").append(i).append("X = ").append(i).append(";\n");
+        return sb.toString();
+    }
+
+    /** The query of the hint how to see a member that the list leaves out. */
+    private static String exampleOfHidden(String answer) {
+        Matcher m = Pattern.compile("Look up one directly, e\\.g\\. jnav lookup \"([^\"]+)\"").matcher(answer);
+        assertTrue(m.find(), answer);
+        return m.group(1);
+    }
+
+    @Test
+    void aListOfUpTo10000CharactersIsNotCut() throws IOException {
+        String body = filler(80) + "public void x%s() {}\n";
+        String out = lookup(projectWith(body.formatted("")), "Many");
+        int list = out.indexOf("(public and protected") - out.indexOf("Constructors:");
+        assertTrue(list < 10_000, "length " + list);
+        String atTheLimit = lookup(projectWith(body.formatted("x".repeat(10_000 - list))), "Many");
+        assertFalse(atTheLimit.contains("not shown"), atTheLimit);
+        String overTheLimit = lookup(projectWith(body.formatted("x".repeat(10_001 - list))), "Many");
+        assertTrue(overTheLimit.contains("more members not shown"), overTheLimit);
+        assertTrue(overTheLimit.length() < 11_000, "length " + overTheLimit.length());
+        for (int i = 0; i < 80; i++) assertTrue(overTheLimit.contains("filler" + i), "filler" + i + " in:\n" + overTheLimit);
+    }
+
+    @Test
+    void constantsDoNotPushMethodsOut() throws IOException {
+        Workspace ws = projectWith(constants(200) + filler(60));
+        String out = lookup(ws, "Many");
+        for (int i = 0; i < 60; i++) assertEquals(1, lines(out, "filler" + i).size(), "filler" + i + " in:\n" + out);
+        assertFalse(out.contains("Methods in the lines not shown"), out);
+        assertTrue(out.indexOf("Fields:") > out.indexOf("filler59("), out);
+        Matcher m = Pattern.compile("Fields in the lines not shown \\((\\d+) names\\): (.*)").matcher(out);
+        assertTrue(m.find(), out);
+        int shown = (int) out.lines().filter(l -> l.startsWith("  public static final int LIMIT")).count();
+        assertTrue(shown > 0, out);
+        assertEquals(200, shown + Integer.parseInt(m.group(1)), out);
+        for (int i = 0; i < 200; i++) assertTrue(out.contains("LIMIT" + i + "X"), "LIMIT" + i + " in:\n" + out);
+        assertTrue(lookup(ws, exampleOfHidden(out)).startsWith("Field org.o.Many.LIMIT" + shown + "X\n"), out);
+        assertTrue(out.length() < 11_000, "length " + out.length());
+    }
+
+    @Test
+    void fieldsStayBeforeMethodsInACompleteList() throws IOException {
+        String out = lookup(projectWith(constants(20) + filler(60)), "Many");
+        assertTrue(out.indexOf("Fields:") < out.indexOf("Methods ("), out);
+        assertFalse(out.contains("not shown"), out);
+    }
+
+    @Test
+    void fieldsDoNotCostMethodsTheirOverloads() throws IOException {
+        String out = lookup(projectWith(constants(200) + different("public void convert", 20) + filler(20)), "Many");
+        assertEquals(20, lines(out, "convert").size(), out);
+        assertTrue(out.contains("Fields in the lines not shown"), out);
+    }
+
+    @Test
+    void aLongListOfMethodsAndAnotherOfFieldsShareTheLimit() throws IOException {
+        Workspace ws = projectWith(constants(400) + filler(300));
+        String out = lookup(ws, "Many");
+        assertTrue(lines(out, "filler30").size() == 1, out);
+        for (int i = 0; i < 300; i++) assertTrue(Pattern.compile("\\bfiller" + i + "\\b").matcher(out).find(), "filler" + i + " in:\n" + out);
+        Matcher m = Pattern.compile("Fields in the lines not shown \\(400 names\\): (.*), and (\\d+) more").matcher(out);
+        assertTrue(m.find(), out);
+        assertEquals(400, m.group(1).split(", ").length + Integer.parseInt(m.group(2)), out);
+        assertFalse(out.contains("Fields:\n"), "a title without fields in:\n" + out);
+        assertTrue(out.length() < 12_000, "length " + out.length());
+    }
+
+    @Test
+    void nestedTypesAndMethodsShareTheLimit() throws IOException {
+        StringBuilder nested = new StringBuilder();
+        for (int i = 0; i < 300; i++) nested.append("public static class Nested").append(i).append(" {}\n");
+        String out = lookup(projectWith(nested + filler(200)), "Many");
+        Matcher m = Pattern.compile("Nested types: (.*), and (\\d+) more\n").matcher(out);
+        assertTrue(m.find(), out);
+        assertTrue(m.group(1).length() > 3_000, out);
+        assertEquals(300, m.group(1).split(", ").length + Integer.parseInt(m.group(2)), out);
+        assertEquals(1, lines(out, "filler9").size(), out);
+        for (int i = 0; i < 200; i++) assertTrue(Pattern.compile("\\bfiller" + i + "\\b").matcher(out).find(), "filler" + i + " in:\n" + out);
+        assertTrue(out.length() < 11_000, "length " + out.length());
+    }
+
+    @Test
+    void theExampleOfAHiddenMemberOpensIt() throws IOException {
+        String method = exampleOfHidden(lookup(projectWith(filler(120)), "Many"));
+        assertTrue(method.matches("org\\.o\\.Many\\.filler\\d+"), method);
+
+        Workspace child = projectWith(filler(120), "public class Child extends Many {}");
+        String inherited = exampleOfHidden(lookup(child, "Child"));
+        assertTrue(inherited.startsWith("org.o.Child.filler"), inherited);
+        assertTrue(lookup(child, inherited).startsWith("Method org.o.Many.filler"), inherited);
+
+        // size() hides the field size, and "Many.Key" would be the nested class
+        String wide = ("java.util.Map<" + LONG_TYPE + ", ").repeat(10) + "String" + ">".repeat(10);
+        Workspace ws = projectWith(filler(80) + """
+                public int size() { return 0; }
+                public static class Key {}
+                public %s size;
+                public Key Key;
+                """.formatted(wide));
+        String out = lookup(ws, "Many");
+        assertEquals(1, lines(out, "filler79").size(), out);
+        assertTrue(out.contains("Fields in the lines not shown (2 names): size, Key\n"), out);
+        assertFalse(out.contains("Fields:\n"), "a title without fields in:\n" + out);
+        assertTrue(lookup(ws, exampleOfHidden(out)).startsWith("Field org.o.Many.Key\n"), out);
+    }
+
+    @Test
+    void theExampleOfAHiddenConstructorIsTheConstructor() throws IOException {
+        // the first lines are cut only if the list starts with constructors that do not fit
+        StringBuilder wide = new StringBuilder("long p");
+        for (int i = 0; i < 105; i++) wide.append(", ").append(LONG_TYPE).append(" p").append(i);
+        Workspace ws = projectWith("public Many(int a) {}\npublic Many(" + wide + ") {}\n" + filler(30));
+        String out = lookup(ws, "Many");
+        assertTrue(out.contains("Methods in the lines not shown (31 names): Many, filler0, "), out);
+        assertTrue(lookup(ws, exampleOfHidden(out)).startsWith("Constructors of org.o.Many"), out);
+    }
+
+    @Test
+    void theOverloadsOfOneMethodAreNotLimitedLikeTheListOfAClass() throws IOException {
+        String out = lookup(projectWith(different("public void convert", 110)), "Many.convert");
+        assertEquals(110, lines(out, "convert").size(), out);
+        assertTrue(out.length() > 10_000, "length " + out.length());
     }
 
     @Test

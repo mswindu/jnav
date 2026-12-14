@@ -26,6 +26,8 @@ public final class SourceOp {
     private static final int DEFAULT_LINES = 300;
     private static final int MAX_LINES = 400;
     private static final int MAX_RESOURCE_CHARS = 8_000;
+    /** Files listed after the ones whose content is shown. */
+    private static final int MAX_LISTED_FILES = 30;
     private static final Set<String> RESOURCE_EXT = Set.of(
             "xml", "properties", "json", "imports", "factories", "yml", "yaml", "txt", "sql", "mf", "conf",
             "xsd", "dtd", "handlers", "schemas", "list", "html", "md", "toml", "provider", "processor");
@@ -211,14 +213,38 @@ public final class SourceOp {
         }
         if (hits.size() > shown) {
             Hit next = hits.get(shown);
-            sb.append("\nOther matches, each can be read with its jar, e.g. ")
+            int listed = Math.min(hits.size(), shown + MAX_LISTED_FILES);
+            sb.append('\n');
+            if (listed < hits.size()) {
+                sb.append(hits.size() - shown).append(" other matches, the first ").append(MAX_LISTED_FILES).append(" are listed.");
+                String narrower = narrowerSearch(ix, name, hits, hits.get(listed), st);
+                if (narrower != null) sb.append(" To see fewer, narrow the search, e.g. ").append(narrower);
+                sb.append('\n');
+            }
+            sb.append("Other matches, each can be read with its jar, e.g. ")
                     .append(st.source(next.path(), 1, DEFAULT_LINES, next.c().label())).append(":\n");
-            for (Hit h : hits.subList(shown, Math.min(hits.size(), shown + 30))) {
+            for (Hit h : hits.subList(shown, listed)) {
                 sb.append("- ").append(h.path()).append("  (").append(h.c().label()).append(")\n");
             }
-            if (hits.size() > shown + 30) sb.append("... and ").append(hits.size() - shown - 30).append(" more\n");
+            if (listed < hits.size()) sb.append("... and ").append(hits.size() - listed).append(" more\n");
         }
         return sb.toString();
+    }
+
+    /**
+     * A call that finds {@code notListed} among fewer files: the same search in its jar or, if that is no narrower, the files
+     * next to it whose names start alike. Null if neither helps: many jars with the same label have the same file.
+     */
+    private static String narrowerSearch(ClassIndex ix, String name, List<Hit> hits, Hit notListed, Style st) {
+        String jar = notListed.c().label();
+        // labels are not unique and one may contain another (1.0 and 1.0.1), so every search is tried before it is advised
+        if (files(ix, name, jar).size() < hits.size()) return st.source(name, jar);
+        String path = notListed.path();
+        for (int end = path.lastIndexOf('/') + 1; end <= path.length(); end++) {
+            String start = path.substring(0, end) + "*";
+            if (files(ix, start, jar).size() <= MAX_LISTED_FILES) return st.source(start, jar);
+        }
+        return null;
     }
 
     private static String decodeText(byte[] b) {

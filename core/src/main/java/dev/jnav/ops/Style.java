@@ -21,6 +21,11 @@ public enum Style {
                 : source(path, from, to) + " --artifact \"" + artifact + "\"";
     }
 
+    /** Files of the jars whose name contains {@code artifact}. */
+    public String source(String path, String artifact) {
+        return this == MCP ? "java_source(\"" + path + "\", artifact=\"" + artifact + "\")" : source(path) + " --artifact \"" + artifact + "\"";
+    }
+
     public String source(String name) {
         return this == MCP ? "java_source(\"" + name + "\")" : "jnav source \"" + name + "\"";
     }
