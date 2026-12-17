@@ -58,6 +58,8 @@ class MavenUpdateRetryTest {
     }
 
     private Path root;
+    /** The fake Maven ignores jnav's extension, as a Maven that does not load it would: the plugin path is used. */
+    private boolean pluginOnly;
 
     private Path root() throws IOException {
         if (root == null) {
@@ -114,7 +116,7 @@ class MavenUpdateRetryTest {
     }
 
     private Path probe(boolean list) {
-        return dir.resolve(list ? "probe-ready.tsv" : "probe-failed.tsv");
+        return pluginOnly ? null : dir.resolve(list ? "probe-ready.tsv" : "probe-failed.tsv");
     }
 
     private static Path probeOut(Path listOut) {
@@ -123,7 +125,7 @@ class MavenUpdateRetryTest {
 
     private static List<String> windowsBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
         List<String> lines = new ArrayList<>();
-        lines.add("copy /Y \"" + probe + "\" \"" + probeOut + "\" >nul");
+        if (probe != null) lines.add("copy /Y \"" + probe + "\" \"" + probeOut + "\" >nul");
         if (list) lines.add("copy /Y \"" + deps + "\" \"" + out + "\" >nul");
         if (error != null) {
             lines.add("echo " + error);
@@ -135,7 +137,7 @@ class MavenUpdateRetryTest {
     }
 
     private static String unixBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
-        String s = "cp '" + probe + "' '" + probeOut + "'; " + (list ? "cp '" + deps + "' '" + out + "'; " : "");
+        String s = (probe != null ? "cp '" + probe + "' '" + probeOut + "'; " : "") + (list ? "cp '" + deps + "' '" + out + "'; " : "");
         return s + (error != null ? "echo '" + error + "'; exit 1" : "exit 0");
     }
 
@@ -147,6 +149,20 @@ class MavenUpdateRetryTest {
         assertTrue((" " + run.calls().get(1) + " ").contains(" -U "), run.calls().get(1));
         assertEquals(1, run.result().artifacts().size(), run.result().toString());
         assertEquals(List.of(), run.result().failures());
+        assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("-U")), run.result().notes().toString());
+    }
+
+    @Test
+    void theRetryWorksWithThePluginToo() throws IOException {
+        pluginOnly = true;
+        Run run = resolve(Fake.FIXED_BY_U, List.of());
+        // the extension's run, then the plugin without and with -U
+        assertEquals(3, run.calls().size(), run.calls().toString());
+        assertTrue(run.calls().get(1).contains("maven-dependency-plugin") && !(" " + run.calls().get(1) + " ").contains(" -U "),
+                run.calls().get(1));
+        assertTrue(run.calls().get(2).contains("maven-dependency-plugin") && (" " + run.calls().get(2) + " ").contains(" -U "),
+                run.calls().get(2));
+        assertEquals(1, run.result().artifacts().size(), run.result().toString());
         assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("-U")), run.result().notes().toString());
     }
 

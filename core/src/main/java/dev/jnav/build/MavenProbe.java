@@ -52,16 +52,27 @@ final class MavenProbe {
 
     record Output(State state, String crash) {}
 
-    /** The arguments that load the extension and name its file; an extension the build already loads is kept. */
-    static List<String> args(Path jar, Path out, List<String> mavenArgs) {
-        String own = null;
-        for (int i = 0; i < mavenArgs.size(); i++) {
-            String t = mavenArgs.get(i);
-            if (t.equals("-D") && i + 1 < mavenArgs.size()) t = "-D" + mavenArgs.get(i + 1);
-            if (t.startsWith(EXT_CLASS_PATH)) own = t.substring(EXT_CLASS_PATH.length()); // the last one wins in Maven too
-        }
+    /**
+     * The arguments that load the extension and name its file. An extension the build already loads is kept: Maven
+     * reads {@code maven.ext.class.path} from its arguments ({@code mavenArgs}), and only without one there from its
+     * JVM options ({@code .mvn/jvm.config}, {@code MAVEN_OPTS}), which jnav's argument would hide.
+     */
+    static List<String> args(Path jar, Path out, List<String> mavenArgs, List<String> jvmOptions) {
+        String own = extClassPath(mavenArgs);
+        if (own == null) own = extClassPath(jvmOptions);
         String cp = own == null || own.isBlank() ? jar.toString() : own + File.pathSeparator + jar;
         return List.of(EXT_CLASS_PATH + cp, "-D" + OUT_PROPERTY + "=" + out, "validate");
+    }
+
+    /** The last {@code -Dmaven.ext.class.path} among the options (the last one wins in Maven too), or null. */
+    private static String extClassPath(List<String> options) {
+        String found = null;
+        for (int i = 0; i < options.size(); i++) {
+            String t = options.get(i);
+            if (t.equals("-D") && i + 1 < options.size()) t = "-D" + options.get(i + 1);
+            if (t.startsWith(EXT_CLASS_PATH)) found = t.substring(EXT_CLASS_PATH.length());
+        }
+        return found;
     }
 
     static Output parse(Path file, Resolution res, List<String> failures) throws IOException {
@@ -134,7 +145,29 @@ final class MavenProbe {
         } finally {
             Files.deleteIfExists(tmp);
         }
+        removeOthers(dir, jar);
         return jar;
+    }
+
+    /** Jars of other jnav versions not written for a week: another version may still run and use its own. */
+    private static final long KEEP_OTHERS_MS = 7 * 24 * 3600_000L;
+
+    /** Old jars of other jnav versions; one a running Maven still holds open (Windows) stays until next time. */
+    private static void removeOthers(Path dir, Path keep) {
+        long now = System.currentTimeMillis();
+        try (Stream<Path> s = Files.list(dir)) {
+            for (Path p : s.toList()) {
+                String n = p.getFileName().toString();
+                if (p.equals(keep) || !n.startsWith("jnav-maven-ext-") || !n.endsWith(".jar")) continue;
+                try {
+                    if (now - Files.getLastModifiedTime(p).toMillis() > KEEP_OTHERS_MS) Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    // in use
+                }
+            }
+        } catch (IOException e) {
+            // nothing to clean
+        }
     }
 
     /** Files of the extension by their path in its jar, from jnav's jar or, in tests, from the classes folder. */

@@ -127,7 +127,7 @@ class MavenProbeTest {
     void theExtensionIsLoadedAndAskedToWriteItsFile() {
         Path jar = Path.of("ext.jar");
         Path out = Path.of("out.tsv");
-        List<String> args = MavenProbe.args(jar, out, List.of("-s", "settings.xml"));
+        List<String> args = MavenProbe.args(jar, out, List.of("-s", "settings.xml"), List.of("-Xmx1g"));
         assertEquals(List.of("-Dmaven.ext.class.path=" + jar, "-Djnav.probe.out=" + out, "validate"), args);
     }
 
@@ -136,9 +136,14 @@ class MavenProbeTest {
         Path jar = Path.of("ext.jar");
         Path out = Path.of("out.tsv");
         assertEquals("-Dmaven.ext.class.path=a.jar" + File.pathSeparator + jar,
-                MavenProbe.args(jar, out, List.of("-Dmaven.ext.class.path=a.jar")).get(0));
+                MavenProbe.args(jar, out, List.of("-Dmaven.ext.class.path=a.jar"), List.of()).get(0));
         assertEquals("-Dmaven.ext.class.path=b.jar" + File.pathSeparator + jar,
-                MavenProbe.args(jar, out, List.of("-D", "maven.ext.class.path=b.jar")).get(0));
+                MavenProbe.args(jar, out, List.of("-D", "maven.ext.class.path=b.jar"), List.of()).get(0));
+        // from jvm.config or MAVEN_OPTS, which Maven reads only when its arguments have none
+        assertEquals("-Dmaven.ext.class.path=c.jar" + File.pathSeparator + jar,
+                MavenProbe.args(jar, out, List.of(), List.of("-Xmx1g", "-Dmaven.ext.class.path=c.jar")).get(0));
+        assertEquals("-Dmaven.ext.class.path=a.jar" + File.pathSeparator + jar,
+                MavenProbe.args(jar, out, List.of("-Dmaven.ext.class.path=a.jar"), List.of("-Dmaven.ext.class.path=c.jar")).get(0));
     }
 
     @Test
@@ -245,6 +250,23 @@ class MavenProbeTest {
     }
 
     @Test
+    void anUnfinishedAnswerFromAMavenThatSucceededIsNotTrusted() throws IOException {
+        // e.g. the disk was full when the extension wrote its list: "no jars" would read as "nothing on the classpath"
+        Run run = resolveWithFake("probe\t1\n", null);
+        assertEquals(2, run.calls().size(), run.calls().toString());
+        assertEquals(List.of("x:y:1"), run.result().artifacts().stream().map(Artifact::coords).toList());
+        assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("unfinished")), run.result().notes().toString());
+    }
+
+    @Test
+    void whenMavenFailsBeforeLoadingTheExtensionTheNoteSaysSo() throws IOException {
+        Run run = resolveWithFake(null, "[ERROR] Error executing Maven: settings.xml is not well-formed");
+        assertEquals(2, run.calls().size(), run.calls().toString());
+        assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("exited with code 1 before loading it")),
+                run.result().notes().toString());
+    }
+
+    @Test
     void whenMavenCannotReadTheProjectsThePluginIsNotTriedInVain() throws IOException {
         Run run = resolveWithFake("probe\t1\n", "[ERROR] Non-resolvable parent POM for g:app:1: Could not find artifact g:parent:pom:1");
         assertEquals(1, run.calls().size(), run.calls().toString());
@@ -276,12 +298,12 @@ class MavenProbeTest {
 
     /**
      * A build whose module {@code app} depends on its sibling {@code core}, never installed, which depends on a library
-     * in a file repository; {@code app} also has a plugin bound to {@code validate} that exists nowhere. Runs the real
-     * Maven found on this machine (skipped without one), or the one in {@code -Djnav.test.mavenHome}, against an empty
-     * local repository.
+     * in a file repository (and, with {@code missing}, on one that exists nowhere); {@code app} also has a plugin bound
+     * to {@code validate} that exists nowhere. Runs the real Maven found on this machine (skipped without one), or the
+     * one in {@code -Djnav.test.mavenHome}, against an empty local repository, with every repository mirrored to the
+     * file one: no network.
      */
-    @Test
-    void aRealMavenResolvesSiblingsWithoutBuildingThemAndRunsNoPlugin() throws IOException {
+    private ResolvedBuild resolveRealBuild(boolean missing) throws IOException {
         Path root = dir.resolve("build");
         Path repo = dir.resolve("file-repo");
         write(repo.resolve("x/lib/1/lib-1.pom"), "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId>"
@@ -292,23 +314,24 @@ class MavenProbeTest {
         try (Stream<Path> files = Files.list(repo.resolve("x/lib/1"))) {
             for (Path f : files.toList()) Files.writeString(f.resolveSibling(f.getFileName() + ".sha1"), sha1(Files.readAllBytes(f)));
         }
-        String repos = "<repositories><repository><id>files</id><url>" + repo.toUri() + "</url></repository></repositories>";
+        String lib = "<dependency><groupId>x</groupId><artifactId>lib</artifactId><version>1</version></dependency>";
+        String none = missing ? "<dependency><groupId>x</groupId><artifactId>gone</artifactId><version>1</version></dependency>" : "";
         write(root.resolve("pom.xml"), pom("parent", "pom", "<modules><module>core</module><module>app</module></modules>"));
         write(root.resolve("core/pom.xml"), pom("core", "jar", "<parent><groupId>t</groupId><artifactId>parent</artifactId>"
-                + "<version>1.0-SNAPSHOT</version></parent>" + repos
-                + "<dependencies><dependency><groupId>x</groupId><artifactId>lib</artifactId><version>1</version></dependency></dependencies>"));
+                + "<version>1.0-SNAPSHOT</version></parent><dependencies>" + lib + none + "</dependencies>"));
         write(root.resolve("app/pom.xml"), pom("app", "jar", "<parent><groupId>t</groupId><artifactId>parent</artifactId>"
-                + "<version>1.0-SNAPSHOT</version></parent>" + repos
+                + "<version>1.0-SNAPSHOT</version></parent>"
                 + "<dependencies><dependency><groupId>t</groupId><artifactId>core</artifactId><version>1.0-SNAPSHOT</version></dependency></dependencies>"
                 + "<build><plugins><plugin><groupId>nowhere</groupId><artifactId>missing-maven-plugin</artifactId><version>1</version>"
                 + "<executions><execution><phase>validate</phase><goals><goal>fail</goal></goals></execution></executions>"
                 + "</plugin></plugins></build>"));
-        Path settings = write(dir.resolve("settings.xml"), "<settings/>");
+        Path settings = write(dir.resolve("settings.xml"), "<settings><mirrors><mirror><id>files</id><mirrorOf>*</mirrorOf><url>"
+                + repo.toUri() + "</url></mirror></mirrors></settings>");
         String home = System.getProperty("jnav.test.mavenHome");
-        MavenConfig.update(root, new MavenConfig.Entry(settings.toString(), settings.toString(), dir.resolve("m2").toString(),
-                home == null || home.isBlank() ? null : home, null, null, null));
-        MavenSetup setup = MavenSetup.detect(root);
         boolean chosen = home != null && !home.isBlank();
+        MavenConfig.update(root, new MavenConfig.Entry(settings.toString(), settings.toString(), dir.resolve("m2").toString(),
+                chosen ? home : null, null, null, null));
+        MavenSetup setup = MavenSetup.detect(root);
         if (chosen) assertFalse(setup.launchers().isEmpty(), "no Maven in " + home);
         else assumeTrue(!setup.launchers().isEmpty(), "no Maven on this machine");
 
@@ -320,10 +343,6 @@ class MavenProbeTest {
             String name = Path.of(home).getFileName().toString();
             assertTrue(r.notes().stream().anyMatch(n -> n.contains(name)), "not run with " + home + ": " + r.notes());
         }
-        assertEquals(List.of("x:lib:1"), r.artifacts().stream().map(Artifact::coords).toList(), r.toString());
-        assertNotNull(r.artifacts().get(0).sources(), r.toString());
-        assertEquals(List.of(), r.failures());
-        assertEquals(null, r.error());
         try (Stream<Path> s = Files.walk(root)) {
             // Maven 4 itself keeps the reactor's POMs in project-local-repo and makes empty target/ folders, whatever it
             // runs (see the README); no other file may appear, so nothing was compiled or packaged
@@ -331,5 +350,24 @@ class MavenProbeTest {
                     .filter(p -> !p.toString().contains("project-local-repo")).toList();
             assertEquals(List.of(), made, "files written into the project");
         }
+        return r;
+    }
+
+    @Test
+    void aRealMavenResolvesSiblingsWithoutBuildingThemAndRunsNoPlugin() throws IOException {
+        ResolvedBuild r = resolveRealBuild(false);
+        assertEquals(List.of("x:lib:1"), r.artifacts().stream().map(Artifact::coords).toList(), r.toString());
+        assertNotNull(r.artifacts().get(0).sources(), r.toString());
+        assertEquals(List.of(), r.failures());
+        assertEquals(null, r.error());
+    }
+
+    /** Maven must fail (so a settings.xml jnav chose is given up), and what did resolve is kept. */
+    @Test
+    void aRealMavenReportsWhatItCouldNotResolveAndKeepsTheRest() throws IOException {
+        ResolvedBuild r = resolveRealBuild(true);
+        assertEquals(List.of("x:lib:1"), r.artifacts().stream().map(Artifact::coords).toList(), r.toString());
+        assertTrue(r.failures().stream().anyMatch(f -> f.startsWith("module core: ") && f.contains("x:gone")), r.failures().toString());
+        assertNotNull(r.hint(), r.toString());
     }
 }

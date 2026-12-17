@@ -73,13 +73,11 @@ public final class MavenResolver {
         List<String> notes = new ArrayList<>();
 
         Attempt first = run.probe(List.of(), "maven.log");
-        boolean probed = first.probe().state() != MavenProbe.State.NOT_LOADED && first.probe().state() != MavenProbe.State.CRASHED;
+        String noAnswer = noAnswer(first);
+        boolean probed = noAnswer == null;
         if (!probed) {
-            String why = first.probe().state() == MavenProbe.State.CRASHED
-                    ? "failed inside this Maven: " + Text.oneLine(first.probe().crash(), 200)
-                    : "was not loaded by this Maven";
-            Log.info("maven: jnav's Maven extension " + why + ", using maven-dependency-plugin in " + root.dir());
-            notes.add("jnav's Maven extension " + why + "; used maven-dependency-plugin");
+            Log.info("maven: jnav's Maven extension " + noAnswer + ", using maven-dependency-plugin in " + root.dir());
+            notes.add("jnav's Maven extension " + noAnswer + "; used maven-dependency-plugin");
             first = run.list(List.of(), false, "maven-plugin.log");
         }
         Force force = first.result.timedOut() ? Force.NO : shouldForceUpdates(first.result.output(), setup, root.dir());
@@ -168,6 +166,21 @@ public final class MavenResolver {
         } catch (IOException e) {
             Log.warn("cannot remember the -U retry for " + root, e);
         }
+    }
+
+    /**
+     * Why a run with jnav's extension calls for maven-dependency-plugin instead, or null when its answer stands: a list,
+     * or a failure the plugin would share (Maven could not read the projects, or ran out of time: not twice).
+     */
+    private static String noAnswer(Attempt a) {
+        if (a.result.timedOut()) return null;
+        return switch (a.probe().state()) {
+            case DONE -> null;
+            case CRASHED -> "failed inside this Maven: " + Text.oneLine(a.probe().crash(), 200);
+            case PROJECTS_UNREAD -> a.result.ok() ? "left its answer unfinished" : null;
+            case NOT_LOADED -> a.result.ok() ? "was not loaded by this Maven"
+                    : "gave no answer (Maven exited with code " + a.result.exitCode() + " before loading it)";
+        };
     }
 
     /** {@code probe}: how far jnav's extension got, for a run with it; null for a run of the plugin. */
@@ -282,7 +295,7 @@ public final class MavenResolver {
             }
             Proc.Result r = run(p -> {
                 List<String> args = new ArrayList<>(extra);
-                args.addAll(MavenProbe.args(jar, outFile, setup.allArgs()));
+                args.addAll(MavenProbe.args(jar, outFile, setup.allArgs(), setup.jvmOptions()));
                 return args;
             }, outFile, log, false);
             Resolution res = new Resolution();

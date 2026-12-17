@@ -282,6 +282,24 @@ public final class MavenSetup {
     private static final Set<String> SET_BY_MVN = Set.of(
             "MAVEN_PROJECTBASEDIR", "MAVEN_HOME", "MAVEN_CMD_LINE_ARGS", "MAVEN_MAIN_CLASS", "CLASSWORLDS_JAR", "CLASSWORLDS_LAUNCHER");
 
+    /** JVM options Maven starts with: {@code .mvn/jvm.config}, then {@code MAVEN_OPTS} as Maven will see it. */
+    List<String> jvmOptions() {
+        List<String> out = new ArrayList<>();
+        Path jc = mvnDir == null ? null : mvnDir.resolve("jvm.config");
+        if (jc != null && Files.isRegularFile(jc)) {
+            try {
+                // several options may share a line here, unlike in maven.config
+                for (String line : Files.readAllLines(jc, StandardCharsets.UTF_8)) {
+                    if (!line.strip().startsWith("#")) out.addAll(splitCommandLine(line));
+                }
+            } catch (IOException | RuntimeException e) {
+                // unreadable: Maven will say so itself
+            }
+        }
+        out.addAll(splitCommandLine(env("MAVEN_OPTS")));
+        return out;
+    }
+
     /** Every argument Maven gets: {@code .mvn/maven.config} and {@code MAVEN_ARGS} (Maven reads them itself), then jnav's. */
     List<String> allArgs() {
         List<String> all = new ArrayList<>(readTokens(mavenConfigFile));

@@ -113,7 +113,7 @@ Everything runs on your machine. Only Gradle and Maven use the network, to downl
   A full JDK is preferred: its `lib/ct.sym` is used to check JDK API against the project's release (a JRE lacks it).
 - **Node.js 20+** (the `jnav` command is a small Node.js launcher).
 - **Gradle or Maven** for your projects: a wrapper (`gradlew`, `mvnw`) or the command on `PATH`; for Maven, also the
-  one bundled with IntelliJ IDEA. Maven 3.6.3 or newer.
+  one bundled with IntelliJ IDEA. Tested with Maven 3.6.3 to 3.10 and 4.0.
 
 Windows, macOS and Linux are supported.
 
@@ -363,9 +363,9 @@ Nothing to configure in the usual case: for every Maven build jnav detects how y
   the next is used. Without `JAVA_HOME` and `java` on `PATH`, Maven runs on jnav's JDK.
 - **How Maven is asked**: jnav loads its own small Maven extension into Maven (`-Dmaven.ext.class.path`, a jar in
   jnav's cache) and runs the `validate` phase once with the project's plugins switched off; the extension resolves the
-  dependencies (and sources jars) of every module inside Maven. Nothing has to be downloaded for it, and no plugin of the
-  project runs. If a Maven does not load the extension, jnav falls back to **maven-dependency-plugin** (`jnav status`
-  says so): 3.8.1; if your repository does not have it, the version your project uses, then the newest one already in
+  dependencies (and sources jars) of every module inside Maven. Nothing has to be downloaded for it, and no plugin goal
+  of the project runs (its build extensions load, as in any Maven run). If a Maven does not load the extension, jnav
+  falls back to **maven-dependency-plugin** (`jnav status` says so): 3.8.1; if your repository does not have it, the version your project uses, then the newest one already in
   the local repository.
 
 Each build of a workspace gets its own settings, so a workspace may hold applications built with different
@@ -461,8 +461,8 @@ environment](#files-and-environment).
 
 - jnav writes nothing into project directories itself. Gradle and Maven create their usual service directories when
   run (`.gradle/`, `build/` of `buildSrc`).
-- jnav builds nothing: Maven modules that depend on each other are read from their POMs, and no plugin of the project
-  runs. Only if you allow it with `jnav maven <dir> --compile` (needed only when jnav falls back to maven-dependency-plugin
+- jnav builds nothing: Maven modules that depend on each other are read from their POMs, and no plugin goal of the
+  project runs. Only if you allow it with `jnav maven <dir> --compile` (needed only when jnav falls back to maven-dependency-plugin
   with Maven older than 3.9) does it run `mvn compile`, which updates `target/`.
 - Maven 4 itself creates `target/` directories (`project-local-repo`) even when it only reads dependencies.
 - If a Gradle toolchain JDK is not installed, dependencies are resolved for the toolchain's language version without

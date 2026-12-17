@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Maven dependencies are resolved by jnav's own small Maven extension instead of maven-dependency-plugin: one Maven run,
-  no plugin to download (a corporate repository without maven-dependency-plugin no longer matters), and no plugin of the
-  project runs. Modules that depend on each other no longer need to be installed or compiled, with any Maven from 3.6.3
-  on: before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a Maven does not load the extension, jnav falls
+  no plugin to download (a corporate repository without maven-dependency-plugin no longer matters), and no plugin goal of
+  the project runs. Modules that depend on each other no longer need to be installed or compiled, also with Maven older
+  than 3.9 (tested with 3.6.3 to 3.10 and 4.0): before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a Maven does not load the extension, jnav falls
   back to maven-dependency-plugin as before (`jnav status` says so).
 
 ## [0.5.2] - 2026-12-14

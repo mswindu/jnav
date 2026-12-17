@@ -36,10 +36,11 @@ import java.util.Set;
  * jnav's Maven core extension, loaded with {@code -Dmaven.ext.class.path}. Inert unless {@code -Djnav.probe.out} names
  * a file: then it resolves the dependencies of every module of the build inside Maven and writes them there.
  *
- * <p>The modules' build plugins are dropped before anything runs, so the {@code validate} phase jnav asks for executes
- * nothing and nothing is written into the project. Dependencies on other modules of the same build are left out of
- * the resolution: Maven reads their POMs from the build itself, so their own dependencies are still there, and no
- * module has to be installed or compiled first.
+ * <p>The modules' build plugins are dropped once the projects are read, so the {@code validate} phase jnav asks for
+ * executes nothing and nothing is written into the project; the dependencies are resolved when the session ends, after
+ * the build's own extensions have had their say. Dependencies on other modules of the same build are left out of the
+ * resolution: Maven reads their POMs from the build itself, so their own dependencies are still there, and no module
+ * has to be installed or compiled first.
  *
  * <p>The file, one record per line, fields separated by tabs:
  * <pre>
@@ -51,6 +52,7 @@ import java.util.Set;
  * end                                        everything was written
  * </pre>
  * Only {@code probe} means Maven failed before the projects were read (a POM, a parent, a build extension).
+ * The extension is a singleton in Maven's container, and Maven runs one session per process.
  *
  * <p>Compiled for Java 8 against the API of Maven 3.6: it runs inside the user's Maven, on whatever Java that uses.
  */
@@ -72,22 +74,37 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
         }
     }
 
+    /** The projects were read and their plugins removed: the build reached the point where jnav resolves. */
+    private volatile boolean projectsRead;
+
     @Override
-    public void afterProjectsRead(MavenSession session) throws MavenExecutionException {
+    public void afterProjectsRead(MavenSession session) {
+        if (out(session) == null) return;
+        // Before the lifecycle runs: the validate phase then executes no mojo (enforcer, git-commit-id, ...).
+        for (MavenProject p : session.getProjects()) {
+            if (p.getBuild() != null && p.getBuild().getPlugins() != null) p.getBuild().getPlugins().clear();
+        }
+        projectsRead = true;
+    }
+
+    /**
+     * Resolves at the end of the session, not in {@link #afterProjectsRead}: there jnav runs before the build's own
+     * extensions, which may still change the projects (os-maven-plugin sets classifiers, others versions).
+     */
+    @Override
+    public void afterSessionEnd(MavenSession session) throws MavenExecutionException {
         Path out = out(session);
-        if (out == null) return;
+        if (out == null || !projectsRead) return;
         List<String> errors = new ArrayList<String>();
         StringBuilder sb = new StringBuilder("probe\t1\n");
         try {
-            List<MavenProject> projects = session.getProjects();
-            for (MavenProject p : projects) {
-                if (p.getBuild() != null && p.getBuild().getPlugins() != null) p.getBuild().getPlugins().clear();
-            }
             final Set<String> modules = new HashSet<String>();
-            for (MavenProject p : projects) modules.add(gav(p.getGroupId(), p.getArtifactId(), p.getVersion()));
+            List<MavenProject> all = session.getAllProjects() != null ? session.getAllProjects() : session.getProjects();
+            for (MavenProject p : all) modules.add(gav(p.getGroupId(), p.getArtifactId(), p.getVersion()));
 
-            Map<String, ArtifactRequest> sources = new LinkedHashMap<String, ArtifactRequest>();
-            for (MavenProject p : projects) {
+            Set<String> seen = new HashSet<String>();
+            Map<MavenProject, List<ArtifactRequest>> sources = new LinkedHashMap<MavenProject, List<ArtifactRequest>>();
+            for (MavenProject p : session.getProjects()) {
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, session.getRepositorySession());
                 request.setResolutionFilter((node, parents) -> {
                     Dependency d = node.getDependency();
@@ -96,6 +113,7 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
                     return !modules.contains(gav(a.getGroupId(), a.getArtifactId(), a.getBaseVersion()));
                 });
                 DependencyResolutionResult result;
+                ClassLoader before = enterRealm(p);
                 try {
                     result = resolver.resolve(request);
                 } catch (DependencyResolutionException e) {
@@ -104,6 +122,8 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
                     errors.add(message);
                     line(sb, "error", p.getArtifactId(), message);
                     result = e.getResult();
+                } finally {
+                    Thread.currentThread().setContextClassLoader(before);
                 }
                 if (result == null) continue;
                 for (Dependency d : result.getDependencies()) {
@@ -111,18 +131,21 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
                     if (a == null || a.getFile() == null) continue;
                     line(sb, "dep", a.getGroupId(), a.getArtifactId(), a.getClassifier(), a.getBaseVersion(), d.getScope(),
                             a.getFile().getAbsolutePath());
-                    String key = gav(a.getGroupId(), a.getArtifactId(), a.getBaseVersion());
                     if (a.getClassifier().isEmpty() && "jar".equals(a.getExtension()) && !"system".equals(d.getScope())
-                            && !sources.containsKey(key)) {
+                            && seen.add(gav(a.getGroupId(), a.getArtifactId(), a.getBaseVersion()))) {
                         Artifact s = new DefaultArtifact(a.getGroupId(), a.getArtifactId(), "sources", "jar", a.getBaseVersion());
-                        sources.put(key, new ArtifactRequest(s, p.getRemoteProjectRepositories(), null));
+                        List<ArtifactRequest> list = sources.get(p);
+                        if (list == null) sources.put(p, list = new ArrayList<ArtifactRequest>());
+                        list.add(new ArtifactRequest(s, p.getRemoteProjectRepositories(), null));
                     }
                 }
             }
-            for (ArtifactResult r : resolveSources(session, sources.values())) {
-                Artifact a = r.getArtifact();
-                if (a == null || a.getFile() == null) continue;
-                line(sb, "sources", a.getGroupId(), a.getArtifactId(), a.getBaseVersion(), a.getFile().getAbsolutePath());
+            for (Map.Entry<MavenProject, List<ArtifactRequest>> e : sources.entrySet()) {
+                for (ArtifactResult r : resolveSources(session, e.getKey(), e.getValue())) {
+                    Artifact a = r.getArtifact();
+                    if (a == null || a.getFile() == null) continue;
+                    line(sb, "sources", a.getGroupId(), a.getArtifactId(), a.getBaseVersion(), a.getFile().getAbsolutePath());
+                }
             }
             sb.append("end\n");
             write(out, sb.toString());
@@ -134,7 +157,7 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
             try {
                 write(out, crash.toString());
             } catch (IOException ignored) {
-                // jnav sees no answer and falls back all the same
+                // jnav sees an unfinished file from a Maven that succeeded, and falls back all the same
             }
             return;
         }
@@ -142,13 +165,26 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
         if (!errors.isEmpty()) throw new MavenExecutionException(join(errors), (Throwable) null);
     }
 
+    /**
+     * Makes the project's class realm current, as Maven does when it runs the project's mojos: wagons that come from
+     * the project's build extensions (s3://, artifactregistry://) are looked up there. Returns the loader to restore.
+     */
+    private static ClassLoader enterRealm(MavenProject p) {
+        ClassLoader before = Thread.currentThread().getContextClassLoader();
+        if (p.getClassRealm() != null) Thread.currentThread().setContextClassLoader(p.getClassRealm());
+        return before;
+    }
+
     /** Sources jars that exist: a missing one is normal and not an error. */
-    private Collection<ArtifactResult> resolveSources(MavenSession session, Collection<ArtifactRequest> requests) {
+    private Collection<ArtifactResult> resolveSources(MavenSession session, MavenProject p, Collection<ArtifactRequest> requests) {
         if (requests.isEmpty()) return Collections.emptyList();
+        ClassLoader before = enterRealm(p);
         try {
             return repositorySystem.resolveArtifacts(session.getRepositorySession(), requests);
         } catch (ArtifactResolutionException e) {
             return e.getResults();
+        } finally {
+            Thread.currentThread().setContextClassLoader(before);
         }
     }
 
