@@ -18,6 +18,7 @@ import dev.jnav.ops.Style;
 import dev.jnav.util.Deadline;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import dev.jnav.workspace.Workspaces;
 
@@ -139,14 +140,29 @@ public final class McpServer {
             try {
                 el = JsonParser.parseString(line);
             } catch (JsonParseException e) {
+                Log.warn("mcp: a line that is not JSON: " + clip(line), null);
                 sendError(JsonNull.INSTANCE, -32700, "Parse error");
                 continue;
             }
             if (el.isJsonArray()) {
-                for (JsonElement e : el.getAsJsonArray()) if (e.isJsonObject()) safeHandle(e.getAsJsonObject());
+                int ignored = 0;
+                JsonElement firstIgnored = null;
+                for (JsonElement e : el.getAsJsonArray()) {
+                    if (e.isJsonObject()) {
+                        safeHandle(e.getAsJsonObject());
+                    } else if (ignored++ == 0) {
+                        firstIgnored = e;
+                    }
+                }
+                // one line per batch: a long array of numbers must not cost a write per element
+                if (ignored > 0) {
+                    Log.warn("mcp: a batch with " + ignored + " elements that are not requests, ignored; the first: "
+                            + brief(firstIgnored), null);
+                }
             } else if (el.isJsonObject()) {
                 safeHandle(el.getAsJsonObject());
             } else {
+                Log.warn("mcp: a message that is not a request: " + brief(el), null);
                 sendError(JsonNull.INSTANCE, -32600, "Invalid Request");
             }
         }
@@ -158,7 +174,7 @@ public final class McpServer {
         try {
             handle(msg);
         } catch (RuntimeException e) {
-            Log.error("bad message: " + msg, e);
+            Log.error("bad message: " + brief(msg), e);
             JsonElement id = msg.get("id");
             // never answer a response (the client's answer to roots/list)
             if (id != null && !id.isJsonNull() && msg.has("method")) sendError(id, -32600, "Invalid Request: " + e.getMessage());
@@ -173,6 +189,7 @@ public final class McpServer {
             return;
         }
         if (!m.isJsonPrimitive() || !m.getAsJsonPrimitive().isString()) {
+            Log.warn("mcp: 'method' is not a string: " + brief(msg), null);
             if (id != null && !id.isJsonNull()) sendError(id, -32600, "Invalid Request: 'method' must be a string");
             return;
         }
@@ -213,7 +230,11 @@ public final class McpServer {
             case "resources/templates/list" -> reply(id, single("resourceTemplates", new JsonArray()));
             case "prompts/list" -> reply(id, single("prompts", new JsonArray()));
             default -> {
-                if (id != null && !method.startsWith("notifications/")) sendError(id, -32601, "Method not found: " + method);
+                // notifications a server does not know are normal: clients send ones it may ignore
+                if (id != null && !method.startsWith("notifications/")) {
+                    Log.warn("mcp: unknown method: " + brief(new JsonPrimitive(method)), null);
+                    sendError(id, -32601, "Method not found: " + method);
+                }
             }
         }
     }
@@ -483,24 +504,26 @@ public final class McpServer {
     /** @param arrived {@link System#nanoTime} when the call arrived: the time it waited in the queue counts */
     JsonObject callTool(JsonObject params, long arrived) {
         String name = str(params, "name");
-        JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
-                ? snakeCaseNames(params.getAsJsonObject("arguments")) : new JsonObject();
+        JsonElement sent = params.get("arguments");
+        JsonObject args = sent != null && sent.isJsonObject() ? snakeCaseNames(sent.getAsJsonObject()) : new JsonObject();
         String text;
-        boolean isError = false;
+        String outcome = "ok";
         long t0 = System.currentTimeMillis();
         try {
             text = Deadline.call(arrived + REQUEST_BUDGET.toNanos(), () -> runTool(name, args, arrived));
         } catch (BadRequest e) {
             text = e.getMessage();
-            isError = true;
+            outcome = "bad request";
         } catch (Throwable e) {
-            Log.error("tool " + name + " failed", e);
+            Log.error("tool " + oneLine(name) + " failed", e);
             text = "jnav internal error: " + e + ". Details: " + Log.file();
-            isError = true;
+            outcome = "internal error";
         }
         text = Lookup.cap(text);
-        Log.info("tool " + name + " " + args + " -> " + text.length() + " chars in " + (System.currentTimeMillis() - t0)
-                + " ms after " + (System.nanoTime() - arrived) / 1_000_000 + " ms since arrival");
+        // the arguments as the model sent them: the names it guessed wrong are what the log is read for
+        Log.info("tool " + oneLine(name) + " " + (sent == null ? "(no arguments)" : brief(sent)) + " -> " + outcome + ", "
+                + text.length() + " chars in " + (System.currentTimeMillis() - t0) + " ms after "
+                + (System.nanoTime() - arrived) / 1_000_000 + " ms since arrival: " + Text.oneLine(firstLine(text), 120));
         JsonObject r = new JsonObject();
         JsonArray content = new JsonArray();
         JsonObject c = new JsonObject();
@@ -508,8 +531,53 @@ public final class McpServer {
         c.addProperty("text", text);
         content.add(c);
         r.add("content", content);
-        r.addProperty("isError", isError);
+        r.addProperty("isError", !outcome.equals("ok"));
         return r;
+    }
+
+    /** How much of one text the log keeps. */
+    private static final int LOGGED_TEXT = 300;
+    /** How much of one JSON value the log keeps: an array of many short lines is long too. */
+    private static final int LOGGED_JSON = 2000;
+
+    /** For the log: {@code s} cut to {@value #LOGGED_TEXT} chars, saying how long it was. */
+    private static String clip(String s) {
+        return clip(s, LOGGED_TEXT);
+    }
+
+    private static String clip(String s, int max) {
+        if (s == null || s.length() <= max) return s;
+        return Text.cut(s, max) + "... (" + s.length() + " chars)";
+    }
+
+    /** For the log: a name the client sent, on one line (a line break in it would start a forged line of the log). */
+    private static String oneLine(String s) {
+        return s == null ? null : Text.oneLine(clip(s), Integer.MAX_VALUE);
+    }
+
+    /** For the log: JSON with every long string cut, and cut as a whole, so a pasted build output does not fill the log. */
+    static String brief(JsonElement e) {
+        return clip(briefCopy(e).toString(), LOGGED_JSON);
+    }
+
+    private static JsonElement briefCopy(JsonElement e) {
+        if (e.isJsonObject()) {
+            JsonObject o = new JsonObject();
+            for (Map.Entry<String, JsonElement> m : e.getAsJsonObject().entrySet()) o.add(clip(m.getKey()), briefCopy(m.getValue()));
+            return o;
+        }
+        if (e.isJsonArray()) {
+            JsonArray a = new JsonArray();
+            for (JsonElement x : e.getAsJsonArray()) a.add(briefCopy(x));
+            return a;
+        }
+        if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString()) return new JsonPrimitive(clip(e.getAsString()));
+        return e;
+    }
+
+    private static String firstLine(String text) {
+        int end = text.indexOf('\n');
+        return end < 0 ? text : text.substring(0, end);
     }
 
     private String runTool(String name, JsonObject args, long arrived) {

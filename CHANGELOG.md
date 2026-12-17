@@ -11,8 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Maven dependencies are resolved by jnav's own small Maven extension instead of maven-dependency-plugin: one Maven run,
   no plugin to download (a corporate repository without maven-dependency-plugin no longer matters), and no plugin goal of
   the project runs. Modules that depend on each other no longer need to be installed or compiled, also with Maven older
-  than 3.9 (tested with 3.6.3 to 3.10 and 4.0): before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a Maven does not load the extension, jnav falls
-  back to maven-dependency-plugin as before (`jnav status` says so).
+  than 3.9 (tested with 3.6.3 to 3.10 and 4.0): before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a
+  Maven does not load the extension, jnav falls back to maven-dependency-plugin as before (`jnav status` says so).
+- The log of the MCP server says how each tool call ended (`ok` = answered, `bad request`, `internal error`) with the first
+  line of the answer, so "not found" answers can be told apart, and shows the arguments as the model sent them, before
+  jnav corrects names like `projectDir`. Long values, such as a pasted build output, are cut to 300 characters, and all
+  arguments of a call to 2000.
+- Messages the MCP server rejects are now logged too: lines that are not JSON, messages and batch elements that are not
+  requests, requests whose `method` is not a string, unknown methods.
 
 ## [0.5.2] - 2026-12-14
 
