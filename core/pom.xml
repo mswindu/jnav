@@ -29,6 +29,9 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <asm.version>9.11.1</asm.version>
+    <!-- the oldest Maven API jnav's Maven extension (src/maven-ext) is compiled against; it is not shipped -->
+    <maven-ext.maven.version>3.6.3</maven-ext.maven.version>
+    <maven-ext.resolver.version>1.4.1</maven-ext.resolver.version>
   </properties>
 
   <dependencies>
@@ -62,6 +65,34 @@
       <artifactId>gson</artifactId>
       <version>2.15.0</version>
     </dependency>
+    <!-- provided: for compiling src/maven-ext only, Maven itself has them at run time -->
+    <dependency>
+      <groupId>org.apache.maven</groupId>
+      <artifactId>maven-core</artifactId>
+      <version>${maven-ext.maven.version}</version>
+      <scope>provided</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.maven</groupId>
+      <artifactId>maven-model</artifactId>
+      <version>${maven-ext.maven.version}</version>
+      <scope>provided</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.maven</groupId>
+      <artifactId>maven-artifact</artifactId>
+      <version>${maven-ext.maven.version}</version>
+      <scope>provided</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.maven.resolver</groupId>
+      <artifactId>maven-resolver-api</artifactId>
+      <version>${maven-ext.resolver.version}</version>
+      <scope>provided</scope>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -83,12 +114,34 @@
         <filtering>true</filtering>
         <includes><include>jnav/version.properties</include></includes>
       </resource>
+      <!-- jnav's Maven extension: its classes are compiled into the same folder (see maven-compiler-plugin) -->
+      <resource>
+        <directory>src/maven-ext/resources</directory>
+        <targetPath>jnav/maven-ext</targetPath>
+      </resource>
     </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.14.0</version>
+        <executions>
+          <!-- jnav's Maven extension runs inside the user's Maven, possibly on Java 8: a separate compilation into a
+               resource folder, so its classes never mix with jnav's own; MavenProbe turns it into a jar at run time -->
+          <execution>
+            <id>maven-ext</id>
+            <phase>compile</phase>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <release>8</release>
+              <compileSourceRoots>
+                <compileSourceRoot>${project.basedir}/src/maven-ext/java</compileSourceRoot>
+              </compileSourceRoots>
+              <outputDirectory>${project.build.outputDirectory}/jnav/maven-ext</outputDirectory>
+              <compilerArgs><arg>-Xlint:-options</arg></compilerArgs>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

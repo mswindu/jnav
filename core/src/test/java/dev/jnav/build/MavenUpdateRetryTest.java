@@ -75,6 +75,9 @@ class MavenUpdateRetryTest {
         Path jar = Files.write(dir.resolve("y-1.jar"), new byte[0]);
         Path deps = Files.writeString(dir.resolve("deps-ready.txt"),
                 "The following files have been resolved:\n   x:y:jar:1:compile:" + jar + "\n");
+        // jnav's Maven extension writes the same list in its own format; with a failure, no jars and the error
+        Files.writeString(dir.resolve("probe-ready.tsv"), "probe\t1\ndep\tx\ty\t\t1\tcompile\t" + jar + "\nend\n");
+        Files.writeString(dir.resolve("probe-failed.tsv"), "probe\t1\nerror\tapp\tCould not resolve dependencies\nend\n");
         Path log = dir.resolve("calls.log");
         Files.deleteIfExists(log);
         Path home = fakeMaven(fake, deps, work.resolve("deps.txt"), log);
@@ -93,25 +96,34 @@ class MavenUpdateRetryTest {
                     "set U=",
                     "for %%a in (%*) do if \"%%a\"==\"-U\" set U=1",
                     "if \"%U%\"==\"1\" goto forced"));
-            lines.addAll(windowsBranch(fake.listPlain(), fake.errorPlain(), deps, out));
+            lines.addAll(windowsBranch(fake.listPlain(), fake.errorPlain(), deps, out, probe(fake.listPlain()), probeOut(out)));
             lines.add(":forced");
-            lines.addAll(windowsBranch(fake.listForced(), fake.errorForced(), deps, out));
+            lines.addAll(windowsBranch(fake.listForced(), fake.errorForced(), deps, out, probe(fake.listForced()), probeOut(out)));
             Files.writeString(bin.resolve("mvn.cmd"), String.join("\r\n", lines) + "\r\n");
         } else {
             Files.writeString(bin.resolve("mvn"), String.join("\n",
                     "#!/bin/sh",
                     "echo \"$*\" >> '" + log + "'",
                     "case \" $* \" in",
-                    "  *\" -U \"*) " + unixBranch(fake.listForced(), fake.errorForced(), deps, out) + " ;;",
-                    "  *) " + unixBranch(fake.listPlain(), fake.errorPlain(), deps, out) + " ;;",
+                    "  *\" -U \"*) " + unixBranch(fake.listForced(), fake.errorForced(), deps, out, probe(fake.listForced()), probeOut(out)) + " ;;",
+                    "  *) " + unixBranch(fake.listPlain(), fake.errorPlain(), deps, out, probe(fake.listPlain()), probeOut(out)) + " ;;",
                     "esac",
                     ""));
         }
         return bin.getParent();
     }
 
-    private static List<String> windowsBranch(boolean list, String error, Path deps, Path out) {
+    private Path probe(boolean list) {
+        return dir.resolve(list ? "probe-ready.tsv" : "probe-failed.tsv");
+    }
+
+    private static Path probeOut(Path listOut) {
+        return listOut.resolveSibling("probe.tsv");
+    }
+
+    private static List<String> windowsBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
         List<String> lines = new ArrayList<>();
+        lines.add("copy /Y \"" + probe + "\" \"" + probeOut + "\" >nul");
         if (list) lines.add("copy /Y \"" + deps + "\" \"" + out + "\" >nul");
         if (error != null) {
             lines.add("echo " + error);
@@ -122,8 +134,8 @@ class MavenUpdateRetryTest {
         return lines;
     }
 
-    private static String unixBranch(boolean list, String error, Path deps, Path out) {
-        String s = list ? "cp '" + deps + "' '" + out + "'; " : "";
+    private static String unixBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
+        String s = "cp '" + probe + "' '" + probeOut + "'; " + (list ? "cp '" + deps + "' '" + out + "'; " : "");
         return s + (error != null ? "echo '" + error + "'; exit 1" : "exit 0");
     }
 
