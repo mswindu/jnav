@@ -166,6 +166,13 @@ public final class Text {
     public static String oneLine(String s, int max) {
         if (s == null) return "";
         String r = s.replaceAll("\\s+", " ").trim();
-        return r.length() > max ? r.substring(0, max) + "..." : r;
+        return r.length() > max ? cut(r, max) + "..." : r;
+    }
+
+    /** The first {@code max} chars, one fewer if the last would be half a surrogate pair (not valid UTF-8). */
+    public static String cut(String s, int max) {
+        if (s.length() <= max) return s;
+        int end = max > 0 && Character.isHighSurrogate(s.charAt(max - 1)) ? max - 1 : max;
+        return s.substring(0, end);
     }
 }
