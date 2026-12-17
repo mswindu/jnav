@@ -58,6 +58,8 @@ class MavenUpdateRetryTest {
     }
 
     private Path root;
+    /** The fake Maven ignores jnav's extension, as a Maven that does not load it would: the plugin path is used. */
+    private boolean pluginOnly;
 
     private Path root() throws IOException {
         if (root == null) {
@@ -75,6 +77,9 @@ class MavenUpdateRetryTest {
         Path jar = Files.write(dir.resolve("y-1.jar"), new byte[0]);
         Path deps = Files.writeString(dir.resolve("deps-ready.txt"),
                 "The following files have been resolved:\n   x:y:jar:1:compile:" + jar + "\n");
+        // jnav's Maven extension writes the same list in its own format; with a failure, no jars and the error
+        Files.writeString(dir.resolve("probe-ready.tsv"), "probe\t1\ndep\tx\ty\t\t1\tcompile\t" + jar + "\nend\n");
+        Files.writeString(dir.resolve("probe-failed.tsv"), "probe\t1\nerror\tapp\tCould not resolve dependencies\nend\n");
         Path log = dir.resolve("calls.log");
         Files.deleteIfExists(log);
         Path home = fakeMaven(fake, deps, work.resolve("deps.txt"), log);
@@ -93,25 +98,34 @@ class MavenUpdateRetryTest {
                     "set U=",
                     "for %%a in (%*) do if \"%%a\"==\"-U\" set U=1",
                     "if \"%U%\"==\"1\" goto forced"));
-            lines.addAll(windowsBranch(fake.listPlain(), fake.errorPlain(), deps, out));
+            lines.addAll(windowsBranch(fake.listPlain(), fake.errorPlain(), deps, out, probe(fake.listPlain()), probeOut(out)));
             lines.add(":forced");
-            lines.addAll(windowsBranch(fake.listForced(), fake.errorForced(), deps, out));
+            lines.addAll(windowsBranch(fake.listForced(), fake.errorForced(), deps, out, probe(fake.listForced()), probeOut(out)));
             Files.writeString(bin.resolve("mvn.cmd"), String.join("\r\n", lines) + "\r\n");
         } else {
             Files.writeString(bin.resolve("mvn"), String.join("\n",
                     "#!/bin/sh",
                     "echo \"$*\" >> '" + log + "'",
                     "case \" $* \" in",
-                    "  *\" -U \"*) " + unixBranch(fake.listForced(), fake.errorForced(), deps, out) + " ;;",
-                    "  *) " + unixBranch(fake.listPlain(), fake.errorPlain(), deps, out) + " ;;",
+                    "  *\" -U \"*) " + unixBranch(fake.listForced(), fake.errorForced(), deps, out, probe(fake.listForced()), probeOut(out)) + " ;;",
+                    "  *) " + unixBranch(fake.listPlain(), fake.errorPlain(), deps, out, probe(fake.listPlain()), probeOut(out)) + " ;;",
                     "esac",
                     ""));
         }
         return bin.getParent();
     }
 
-    private static List<String> windowsBranch(boolean list, String error, Path deps, Path out) {
+    private Path probe(boolean list) {
+        return pluginOnly ? null : dir.resolve(list ? "probe-ready.tsv" : "probe-failed.tsv");
+    }
+
+    private static Path probeOut(Path listOut) {
+        return listOut.resolveSibling("probe.tsv");
+    }
+
+    private static List<String> windowsBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
         List<String> lines = new ArrayList<>();
+        if (probe != null) lines.add("copy /Y \"" + probe + "\" \"" + probeOut + "\" >nul");
         if (list) lines.add("copy /Y \"" + deps + "\" \"" + out + "\" >nul");
         if (error != null) {
             lines.add("echo " + error);
@@ -122,8 +136,8 @@ class MavenUpdateRetryTest {
         return lines;
     }
 
-    private static String unixBranch(boolean list, String error, Path deps, Path out) {
-        String s = list ? "cp '" + deps + "' '" + out + "'; " : "";
+    private static String unixBranch(boolean list, String error, Path deps, Path out, Path probe, Path probeOut) {
+        String s = (probe != null ? "cp '" + probe + "' '" + probeOut + "'; " : "") + (list ? "cp '" + deps + "' '" + out + "'; " : "");
         return s + (error != null ? "echo '" + error + "'; exit 1" : "exit 0");
     }
 
@@ -135,6 +149,20 @@ class MavenUpdateRetryTest {
         assertTrue((" " + run.calls().get(1) + " ").contains(" -U "), run.calls().get(1));
         assertEquals(1, run.result().artifacts().size(), run.result().toString());
         assertEquals(List.of(), run.result().failures());
+        assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("-U")), run.result().notes().toString());
+    }
+
+    @Test
+    void theRetryWorksWithThePluginToo() throws IOException {
+        pluginOnly = true;
+        Run run = resolve(Fake.FIXED_BY_U, List.of());
+        // the extension's run, then the plugin without and with -U
+        assertEquals(3, run.calls().size(), run.calls().toString());
+        assertTrue(run.calls().get(1).contains("maven-dependency-plugin") && !(" " + run.calls().get(1) + " ").contains(" -U "),
+                run.calls().get(1));
+        assertTrue(run.calls().get(2).contains("maven-dependency-plugin") && (" " + run.calls().get(2) + " ").contains(" -U "),
+                run.calls().get(2));
+        assertEquals(1, run.result().artifacts().size(), run.result().toString());
         assertTrue(run.result().notes().stream().anyMatch(n -> n.contains("-U")), run.result().notes().toString());
     }
 

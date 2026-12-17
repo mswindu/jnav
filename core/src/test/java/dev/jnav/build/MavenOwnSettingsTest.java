@@ -69,6 +69,9 @@ class MavenOwnSettingsTest {
         Path jar = Files.write(dir.resolve("y-1.jar"), new byte[0]);
         Path deps = Files.writeString(dir.resolve("deps-ready.txt"),
                 "The following files have been resolved:\n   x:y:jar:1:compile:" + jar + "\n");
+        // jnav's Maven extension writes the same list in its own format; with a failure, no jars and the error
+        Files.writeString(dir.resolve("probe-ready.tsv"), "probe\t1\ndep\tx\ty\t\t1\tcompile\t" + jar + "\nend\n");
+        Files.writeString(dir.resolve("probe-failed.tsv"), "probe\t1\nerror\tapp\tCould not resolve dependencies\nend\n");
         Path log = dir.resolve("calls.log");
         Files.deleteIfExists(log);
         MavenConfig.update(root, new MavenConfig.Entry(null, null, null, fakeMaven(works, error, deps, log).toString(), "3.8.1", null, null));
@@ -76,7 +79,10 @@ class MavenOwnSettingsTest {
         return new Run(r, Files.readAllLines(log, StandardCharsets.UTF_8).stream().filter(l -> !l.isBlank()).toList());
     }
 
-    /** Writes the list to the file named by -DoutputFile when the settings are the ones that work. */
+    /**
+     * Writes the list to the file named by -DoutputFile (the plugin) or -Djnav.probe.out (jnav's extension) when the
+     * settings are the ones that work.
+     */
     private Path fakeMaven(Works works, String error, Path deps, Path log) throws IOException {
         Path bin = Files.createDirectories(dir.resolve("maven/bin"));
         if (Dirs.isWindows()) {
@@ -85,28 +91,40 @@ class MavenOwnSettingsTest {
                     ">>\"" + log + "\" echo %*",
                     "set S=DEFAULT",
                     "set O=",
+                    "set P=",
                     ":next",
                     "if \"%~1\"==\"\" goto run",
                     "if \"%~1\"==\"-s\" set S=OWN",
                     // cmd splits arguments at '=' too
                     "if \"%~1\"==\"-DoutputFile\" set \"O=%~2\"",
                     "for /f \"tokens=1* delims==\" %%a in (\"%~1\") do if \"%%a\"==\"-DoutputFile\" if not \"%%b\"==\"\" set \"O=%%b\"",
+                    "if \"%~1\"==\"-Djnav.probe.out\" set \"P=%~2\"",
+                    "for /f \"tokens=1* delims==\" %%a in (\"%~1\") do if \"%%a\"==\"-Djnav.probe.out\" if not \"%%b\"==\"\" set \"P=%%b\"",
                     "shift",
                     "goto next",
                     ":run",
                     "if \"%S%\"==\"" + works + "\" goto good",
+                    "if defined P copy /Y \"" + dir.resolve("probe-failed.tsv") + "\" \"%P%\" >nul",
                     "echo " + error,
                     "exit /b 1",
                     ":good",
-                    "copy /Y \"" + deps + "\" \"%O%\" >nul",
+                    "if defined P copy /Y \"" + dir.resolve("probe-ready.tsv") + "\" \"%P%\" >nul",
+                    "if defined O copy /Y \"" + deps + "\" \"%O%\" >nul",
                     "exit /b 0") + "\r\n");
         } else {
             Files.writeString(bin.resolve("mvn"), String.join("\n",
                     "#!/bin/sh",
                     "echo \"$*\" >> '" + log + "'",
                     "S=DEFAULT",
-                    "for a in \"$@\"; do case \"$a\" in -s) S=OWN ;; -DoutputFile=*) O=\"${a#-DoutputFile=}\" ;; esac; done",
-                    "if [ \"$S\" = " + works + " ]; then cp '" + deps + "' \"$O\"; exit 0; fi",
+                    "O=; P=",
+                    "for a in \"$@\"; do case \"$a\" in -s) S=OWN ;; -DoutputFile=*) O=\"${a#-DoutputFile=}\" ;;"
+                            + " -Djnav.probe.out=*) P=\"${a#-Djnav.probe.out=}\" ;; esac; done",
+                    "if [ \"$S\" = " + works + " ]; then",
+                    "  [ -n \"$P\" ] && cp '" + dir.resolve("probe-ready.tsv") + "' \"$P\"",
+                    "  [ -n \"$O\" ] && cp '" + deps + "' \"$O\"",
+                    "  exit 0",
+                    "fi",
+                    "[ -n \"$P\" ] && cp '" + dir.resolve("probe-failed.tsv") + "' \"$P\"",
                     "echo '" + error + "'",
                     "exit 1",
                     ""));

@@ -22,9 +22,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Runs maven-dependency-plugin (list + sources) and parses the resolved file list.
+ * Resolves a Maven build's dependencies with jnav's own Maven extension ({@link MavenProbe}): one Maven run, no plugin,
+ * sibling modules need not be installed. When this Maven does not load it or the extension fails inside it, falls back
+ * to maven-dependency-plugin (list + sources), described below.
  *
- * <p>Modules that depend on sibling modules of the same build cannot be resolved before the siblings are
+ * <p>Modules that depend on sibling modules of the same build cannot be resolved by the plugin before the siblings are
  * installed. Instead of building them, jnav reads the module graph with {@code dependency:tree} (it needs
  * POMs only) and puts empty stand-ins for the sibling jars into a jnav-owned repository chained behind the
  * local one ({@code maven.repo.local.tail}, Maven 3.9+); the siblings' POMs, and so their dependencies,
@@ -70,13 +72,20 @@ public final class MavenResolver {
         Runner run = new Runner(root.dir(), setup, workDir);
         List<String> notes = new ArrayList<>();
 
-        Attempt first = run.list(List.of(), false, "maven.log");
+        Attempt first = run.probe(List.of(), "maven.log");
+        String noAnswer = noAnswer(first);
+        boolean probed = noAnswer == null;
+        if (!probed) {
+            Log.info("maven: jnav's Maven extension " + noAnswer + ", using maven-dependency-plugin in " + root.dir());
+            notes.add("jnav's Maven extension " + noAnswer + "; used maven-dependency-plugin");
+            first = run.list(List.of(), false, "maven-plugin.log");
+        }
         Force force = first.result.timedOut() ? Force.NO : shouldForceUpdates(first.result.output(), setup, root.dir());
         if (force == Force.YES) {
             // Maven would answer from its record of the failure for a day: ask the repositories again, once. Done before
             // the retries for sibling modules: the markers it renews would make those fail the same way.
             Log.info("maven: a failed download was remembered by Maven, retrying with -U in " + root.dir());
-            Attempt forced = run.list(List.of("-U"), false, "maven-update.log");
+            Attempt forced = probed ? run.probe(List.of("-U"), "maven-update.log") : run.list(List.of("-U"), false, "maven-update.log");
             if (!forced.result.ok() || MavenErrors.cachedFailure(forced.result.output())) {
                 rememberForced(root.dir(), first.result.output(), setup); // it did not help: not again today
             }
@@ -86,7 +95,8 @@ public final class MavenResolver {
                 notes.add("Maven had remembered a failed download; jnav ran it again with -U (forced update check)");
             }
         }
-        SiblingRetry retry = withSiblingModules(run, first, notes);
+        // The extension never needs sibling modules installed: only the plugin does.
+        SiblingRetry retry = probed ? new SiblingRetry(first, null) : withSiblingModules(run, first, notes);
         Attempt a = retry.attempt();
         String hint = retry.hint();
 
@@ -105,7 +115,8 @@ public final class MavenResolver {
             String s = MavenErrors.summary(a.result.output(), hint != null ? 200 : 400);
             error = run.notStartedNote() + (s.isEmpty() ? "exit code " + a.result.exitCode() : s);
         }
-        notes.add("ran " + run.launcherLabel() + ", maven-dependency-plugin " + run.pluginLabel());
+        notes.add(probed ? "ran " + run.launcherLabel() + " with jnav's Maven extension (no plugin ran, no module was built)"
+                : "ran " + run.launcherLabel() + ", maven-dependency-plugin " + run.pluginLabel());
         Integer release = null;
         try {
             release = MavenTarget.of(root.dir(), setup.localRepo().path());
@@ -157,7 +168,23 @@ public final class MavenResolver {
         }
     }
 
-    private record Attempt(Proc.Result result, Resolution res, List<String> failures) {}
+    /**
+     * Why a run with jnav's extension calls for maven-dependency-plugin instead, or null when its answer stands: a list,
+     * or a failure the plugin would share (Maven could not read the projects, or ran out of time: not twice).
+     */
+    private static String noAnswer(Attempt a) {
+        if (a.result.timedOut()) return null;
+        return switch (a.probe().state()) {
+            case DONE -> null;
+            case CRASHED -> "failed inside this Maven: " + Text.oneLine(a.probe().crash(), 200);
+            case PROJECTS_UNREAD -> a.result.ok() ? "left its answer unfinished" : null;
+            case NOT_LOADED -> a.result.ok() ? "was not loaded by this Maven"
+                    : "gave no answer (Maven exited with code " + a.result.exitCode() + " before loading it)";
+        };
+    }
+
+    /** {@code probe}: how far jnav's extension got, for a run with it; null for a run of the plugin. */
+    private record Attempt(Proc.Result result, Resolution res, List<String> failures, MavenProbe.Output probe) {}
 
     /** The best attempt, and a hint when dependencies of sibling modules are still missing (else null). */
     private record SiblingRetry(Attempt attempt, String hint) {}
@@ -242,7 +269,7 @@ public final class MavenResolver {
                         "-DoutputFile=" + outFile,
                         "-DappendOutput=true"));
                 return goals;
-            }, outFile, log);
+            }, outFile, log, true);
             Resolution res = new Resolution();
             res.ignoreUnder = ignoreUnder;
             if (Files.isRegularFile(outFile)) parse(Files.readAllLines(outFile, StandardCharsets.UTF_8), res);
@@ -252,18 +279,42 @@ public final class MavenResolver {
                 if (m.find()) failures.add("module " + m.group(1) + ": " + Text.oneLine(m.group(2), 300));
             }
             if (r.timedOut()) failures.add("Maven timed out after " + TIMEOUT.toMinutes() + " min");
-            return new Attempt(r, res, failures);
+            return new Attempt(r, res, failures, null);
+        }
+
+        /** Resolution through jnav's Maven extension: one run of the {@code validate} phase with no plugin in it. */
+        Attempt probe(List<String> extra, String log) throws IOException {
+            Path outFile = work.resolve("probe.tsv");
+            Path jar;
+            try {
+                jar = MavenProbe.jar();
+            } catch (IOException e) {
+                Log.warn("maven: cannot prepare jnav's Maven extension", e);
+                return new Attempt(new Proc.Result(-1, false, ""), new Resolution(), List.of(),
+                        new MavenProbe.Output(MavenProbe.State.CRASHED, "cannot prepare it: " + e.getMessage()));
+            }
+            Proc.Result r = run(p -> {
+                List<String> args = new ArrayList<>(extra);
+                args.addAll(MavenProbe.args(jar, outFile, setup.allArgs(), setup.jvmOptions()));
+                return args;
+            }, outFile, log, false);
+            Resolution res = new Resolution();
+            List<String> failures = new ArrayList<>();
+            MavenProbe.Output probe = MavenProbe.parse(outFile, res, failures);
+            if (r.timedOut()) failures.add("Maven timed out after " + TIMEOUT.toMinutes() + " min");
+            return new Attempt(r, res, failures, probe);
         }
 
         /** The module graph from POMs only, or null if Maven could not produce it. */
         Tree tree() throws IOException {
             Path outFile = work.resolve("tree.txt");
-            run(p -> List.of(p + "tree", "-DoutputFile=" + outFile, "-DappendOutput=true"), outFile, "maven-tree.log");
+            run(p -> List.of(p + "tree", "-DoutputFile=" + outFile, "-DappendOutput=true"), outFile, "maven-tree.log", true);
             if (!Files.isRegularFile(outFile)) return null;
             return parseTree(Files.readAllLines(outFile, StandardCharsets.UTF_8));
         }
 
-        private Proc.Result run(Function<String, List<String>> goals, Path outFile, String log) throws IOException {
+        /** {@code plugin}: the run uses maven-dependency-plugin, whose versions are tried in turn. */
+        private Proc.Result run(Function<String, List<String>> goals, Path outFile, String log, boolean plugin) throws IOException {
             if (launchers.isEmpty()) {
                 throw new IOException("Maven not found: no mvnw in " + dir + ", no mvn on PATH, no IntelliJ IDEA with bundled Maven."
                         + " Ask the user to install Maven or to run: jnav maven \"" + dir + "\" --home <Maven directory>");
@@ -296,6 +347,7 @@ public final class MavenResolver {
                     launcher++;
                     continue;
                 }
+                if (!plugin) return r;
                 if (MavenErrors.pluginUnavailable(r.output()) && version + 1 < versions.size()) {
                     Log.info("maven: maven-dependency-plugin " + pluginLabel() + " cannot be used, trying the next version");
                     version++;
