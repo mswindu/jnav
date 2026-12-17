@@ -30,7 +30,8 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 
 `mcp-smoke.mjs` drives the server over stdio like an agent, fails on any non-JSON line on stdout, and prints the
 size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux and Windows
-with JDK 21 + Node 20 and JDK 25 + Node 24, and on macOS with JDK 25, against the package installed from the `.tgz`;
+with JDK 21 + Node 20 and JDK 25 + Node 24, and on macOS with JDK 25 (not for pull requests: macOS runners are scarce;
+run CI by hand on the branch when macOS code changes), against the package installed from the `.tgz`;
 failures show up as annotations in the run summary; a second run with `--roots` starts the server in an empty
 directory and passes the project through MCP roots. `release.yml` runs the same CI before publishing that package.
 Run the unit tests on JDK 21 too when touching JDK handling: the local default JDK is usually newer and hides

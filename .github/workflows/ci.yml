@@ -34,11 +34,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS arm64 runners are scarce: a macOS job often waits 5-10 min for one, and GitHub may give up after 15 min
+        # ("not acquired by Runner of type hosted even after multiple attempts"), failing the run. Pull requests run
+        # Linux and Windows only; macOS runs on main, in releases (workflow_call keeps the caller's event) and when CI
+        # is started by hand: Actions > CI > Run workflow on the branch of a pull request that touches macOS code
+        # (cache and config dirs in Dirs.java and jnav.js, JDK discovery).
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
         java: [21, 25]
         exclude:
-          # macOS runners are scarce: a second macOS job often waits for a runner until it is cancelled.
-          # macOS-specific code (JDK discovery, paths) does not depend on the JDK version.
+          # A second macOS job would wait for a runner too. macOS-specific code does not depend on the JDK version.
           - os: macos-latest
             java: 21
         include:

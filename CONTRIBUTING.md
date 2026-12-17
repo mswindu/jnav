@@ -48,7 +48,9 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 ```
 
 `mcp-smoke.mjs` talks to the MCP server over stdio as an agent would and fails if anything but JSON-RPC appears on
-stdout. CI runs the same steps on Linux, macOS and Windows.
+stdout. CI runs the same steps on Linux, macOS and Windows; for a pull request only on Linux and Windows, since macOS
+runners often keep a job waiting for 5-15 minutes. If your change touches macOS code (cache and config directories,
+JDK discovery), run CI by hand on your branch: Actions > CI > Run workflow.
 
 ## Project layout
 
