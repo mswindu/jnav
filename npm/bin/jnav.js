@@ -295,7 +295,7 @@ function coreCommand(java, args) {
       // run without the archive
     }
   }
-  return { command: java.exe, args: [...jvmArgs(cds), '-jar', JAR, ...args] };
+  return { command: java.exe, args: [...jvmArgs(cds, java.major), '-jar', JAR, ...args] };
 }
 
 function main() {
@@ -337,12 +337,16 @@ function main() {
  * JVM flags, with the CDS archive file (null: none), the same for the MCP server and one-shot commands. Measured on a 260-jar project: a small
  * initial heap (the default is 1/64 of RAM, while ~100 MB is live) and C1 only (requests are short; C2 compiles cost
  * memory and time without paying back) took the MCP server from ~600 MB to ~300 MB, and it answered faster. No -Xmx:
- * large classpaths must not run out of heap.
+ * large classpaths must not run out of heap. Instead, from JDK 25 on, a full collection shrinks the heap at once to little
+ * more than what is live; the MCP server asks for one when it has much garbage (HeapCleanup). JDK 21 runs a full
+ * collection whenever the old generation is full, so with a tight heap it runs many: 20 lookups took 2.0 s instead of 1.3 s.
+ * JDK 22 to 24 were not measured.
  */
-function jvmArgs(cds) {
+function jvmArgs(cds, major) {
   // JVM log output goes to stdout by default, which would break the MCP protocol: only errors, to stderr.
   const jvm = ['-Xlog:disable', '-Xlog:all=error:stderr', '-XX:+UseSerialGC', '-XX:-UsePerfData', '-Xss4m',
     '-Xms32m', '-XX:TieredStopAtLevel=1'];
+  if (major >= 25) jvm.push('-XX:MinHeapFreeRatio=10', '-XX:MaxHeapFreeRatio=25', '-XX:-ShrinkHeapInSteps');
   if (cds) jvm.push('-XX:+AutoCreateSharedArchive', `-XX:SharedArchiveFile=${cds}`);
   return jvm;
 }

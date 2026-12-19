@@ -82,6 +82,7 @@ public final class McpServer {
     private static final String ROOTS_ID = "jnav-roots-";
 
     private final PrintStream out;
+    private final HeapCleanup heapCleanup;
     /** Where the server was started, or the directory pinned with --project / JNAV_PROJECT_DIR. */
     private final Path startDir;
     /** The start directory was given explicitly: the client's roots do not replace it. */
@@ -113,7 +114,13 @@ public final class McpServer {
     }
 
     McpServer(PrintStream out, Path startDir, boolean pinned, Workspaces workspaces, Duration firstWait, Duration rootsWait) {
+        this(out, startDir, pinned, workspaces, firstWait, rootsWait, new HeapCleanup());
+    }
+
+    McpServer(PrintStream out, Path startDir, boolean pinned, Workspaces workspaces, Duration firstWait, Duration rootsWait,
+              HeapCleanup heapCleanup) {
         this.out = out;
+        this.heapCleanup = heapCleanup;
         this.startDir = startDir;
         this.pinned = pinned;
         this.workspaces = workspaces;
@@ -207,7 +214,14 @@ public final class McpServer {
             case "tools/list" -> reply(id, toolsList());
             case "tools/call" -> {
                 long arrived = System.nanoTime();
-                worker.execute(() -> reply(id, callTool(params, arrived)));
+                heapCleanup.callArrived();
+                worker.execute(() -> {
+                    try {
+                        reply(id, callTool(params, arrived));
+                    } finally {
+                        heapCleanup.callAnswered();
+                    }
+                });
             }
             case "resources/list" -> reply(id, single("resources", new JsonArray()));
             case "resources/templates/list" -> reply(id, single("resourceTemplates", new JsonArray()));
