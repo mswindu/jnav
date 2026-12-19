@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Changed
 
 - Maven dependencies are resolved by jnav's own small Maven extension instead of maven-dependency-plugin: one Maven run,
@@ -321,7 +323,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/mswindu/jnav/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/mswindu/jnav/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/mswindu/jnav/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mswindu/jnav/compare/v0.4.0...v0.5.0
