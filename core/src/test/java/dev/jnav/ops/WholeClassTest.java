@@ -9,14 +9,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -126,11 +122,8 @@ class WholeClassTest {
     void aClassWithMethodsThatItsSourceDoesNotHaveIsListedByMembers() throws IOException {
         Path jar = TestBuilds.jar(dir, "lib-1.0", Map.of("org/lib/Chat.java",
                 "package org.lib; public class Chat { private String id; public String getId() { return id; } }"));
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(dir.resolve("lib-1.0-sources.jar")))) {
-            out.putNextEntry(new JarEntry("org/lib/Chat.java"));
-            out.write("package org.lib; @lombok.Getter public class Chat { private String id; }".getBytes(StandardCharsets.UTF_8));
-            out.closeEntry();
-        }
+        TestBuilds.sourcesJar(dir, "lib-1.0", Map.of("org/lib/Chat.java",
+                "package org.lib; @lombok.Getter public class Chat { private String id; }"));
         String out = lookup(jar, "Chat");
         assertTrue(out.contains("public String getId()"), out);
         assertMemberList(out);

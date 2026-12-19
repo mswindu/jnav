@@ -3,7 +3,7 @@ package dev.jnav.ops;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
 import dev.jnav.index.Container;
-import dev.jnav.source.MemberExtractor;
+import dev.jnav.source.Members;
 import dev.jnav.source.SourceProvider;
 import dev.jnav.source.SourceText;
 import dev.jnav.util.Text;
@@ -35,7 +35,7 @@ public final class SourceOp {
     private SourceOp() {}
 
     public static String run(ClassIndex ix, Workspace ws, String name, Integer from, Integer to, String artifact, Style st) {
-        String note = ws.incompleteNote();
+        String note = ws.incompleteNote(ix);
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return "Empty name. Examples: " + st.source("org.springframework.web.client.RestClient")
                 + ", " + st.source("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports");
@@ -82,7 +82,7 @@ public final class SourceOp {
         int b;
         boolean nested = false;
         if (from == null && to == null && ref.binaryName().contains("$")) {
-            MemberExtractor.Range r = MemberExtractor.typeRange(stx.cu(), ref.nestedPath());
+            Members.Range r = stx.members().type(ref.nestedPath());
             a = r != null ? r.startLine() : 1;
             b = r != null ? r.endLine() : DEFAULT_LINES;
             nested = r != null;

@@ -17,7 +17,6 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -105,12 +104,15 @@ public final class Resolver {
         return ranked(ci);
     }
 
+    /** @param distance from the name asked for, less is better */
+    private record Similar(String name, int distance, int penalty) {}
+
     /** Similar class names for "did you mean". */
     public List<String> fuzzy(String raw, int limit) {
         String q = Text.lastSegment(Text.stripGenerics(raw).replaceAll("\\s+", "")).toLowerCase(Locale.ROOT);
         if (q.length() < 2) return List.of();
         int maxDist = q.length() <= 4 ? 1 : q.length() <= 8 ? 2 : 3;
-        List<String[]> scored = new ArrayList<>();
+        List<Similar> similar = new ArrayList<>();
         for (String simple : ix.simpleNames()) {
             int lenDiff = Math.abs(simple.length() - q.length());
             // "Mapper" -> ObjectMapper; "ObjectMappers" -> ObjectMapper, but not "ObjectMapper" -> Object
@@ -121,18 +123,15 @@ public final class Resolver {
             if (contains) score = Math.min(dist, 3 + lenDiff / 3); // partial name: "Mapper" -> ObjectMapper
             else if (dist <= maxDist) score = dist;                // typo: "ObjectMaper" -> ObjectMapper
             else continue;
-            for (String b : ix.bySimpleName(simple)) scored.add(new String[] {b, String.valueOf(score)});
+            for (String b : ix.bySimpleName(simple)) {
+                int penalty = penalty(b);
+                if (penalty < 5) similar.add(new Similar(b, score, penalty)); // JDK internals and shaded copies are never what the agent wants
+            }
         }
-        scored.sort(Comparator.<String[]>comparingInt(s -> Integer.parseInt(s[1]))
-                .thenComparingInt(s -> penalty(s[0]))
-                .thenComparingInt(s -> s[0].length()));
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        for (String[] s : scored) {
-            if (penalty(s[0]) >= 5) continue; // JDK internals and shaded copies are never what the agent wants
-            out.add(s[0]);
-            if (out.size() >= limit) break;
-        }
-        return new ArrayList<>(out);
+        similar.sort(Comparator.comparingInt(Similar::distance)
+                .thenComparingInt(Similar::penalty)
+                .thenComparingInt(s -> s.name().length()));
+        return similar.stream().limit(limit).map(Similar::name).toList();
     }
 
     private List<String> ranked(List<String> names) {

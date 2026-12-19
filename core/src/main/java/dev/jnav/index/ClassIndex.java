@@ -2,10 +2,12 @@ package dev.jnav.index;
 
 import dev.jnav.build.Artifact;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,11 +18,15 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Names of all classes of a workspace (L0): JDK first, then dependency jars in classpath order; and which builds of
  * the workspace use each jar. Not changed after it is built (returned lists must not be modified either): a workspace
- * builds a new index when its builds change.
+ * builds a new index when its builds change. Workspaces with the same jars and builds share one: agents pass the module
+ * directories of a build as project_dir, and an index takes tens of megabytes.
  */
 public final class ClassIndex {
     /** Builds named in full in an answer; the rest are counted. */
     private static final int MAX_BUILD_NAMES = 6;
+
+    /** The indexes in use. */
+    private static final List<WeakReference<ClassIndex>> SHARED = new ArrayList<>();
 
     private final List<Container> containers;
     private final Map<Container, List<Container.Use>> uses;
@@ -46,6 +52,8 @@ public final class ClassIndex {
         containers.parallelStream().forEach(c -> listed.put(c, c.classNames()));
         Map<Container, List<Container.Use>> byContainer = new HashMap<>();
         uses.forEach((c, us) -> byContainer.put(c, bestPerBuild(us)));
+        ClassIndex shared = shared(containers, byContainer, listed);
+        if (shared != null) return shared;
         ClassIndex ix = new ClassIndex(List.copyOf(containers), Map.copyOf(byContainer), Map.copyOf(listed));
         for (Container c : containers) {
             for (String internal : listed.get(c)) {
@@ -60,7 +68,28 @@ public final class ClassIndex {
                 refs.add(new ClassRef(bin, c));
             }
         }
-        return ix;
+        synchronized (SHARED) {
+            // built without the lock, other workspaces must not wait for it: an equal one may be there by now
+            ClassIndex same = shared(containers, byContainer, listed);
+            if (same != null) return same;
+            SHARED.add(new WeakReference<>(ix));
+            return ix;
+        }
+    }
+
+    /** The index built before from the same class lists for the same builds, or null. */
+    private static ClassIndex shared(List<Container> containers, Map<Container, List<Container.Use>> uses,
+                                     Map<Container, List<String>> listed) {
+        synchronized (SHARED) {
+            for (Iterator<WeakReference<ClassIndex>> it = SHARED.iterator(); it.hasNext(); ) {
+                ClassIndex ix = it.next().get();
+                if (ix == null) it.remove();
+                // by reference: a jar that was re-read has a new list, see isCurrent
+                else if (ix.containers.equals(containers) && ix.uses.equals(uses)
+                        && containers.stream().allMatch(c -> ix.listed.get(c) == listed.get(c))) return ix;
+            }
+            return null;
+        }
     }
 
     /** One use per build directory, the one with the best rank; sorted by build name. */

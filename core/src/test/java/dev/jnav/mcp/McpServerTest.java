@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -67,7 +68,7 @@ class McpServerTest {
     }
 
     /** The server's output as JSON messages, one per line, as a client reads them. */
-    private static final class Replies extends OutputStream {
+    private static class Replies extends OutputStream {
         final BlockingQueue<JsonObject> queue = new LinkedBlockingQueue<>();
         private final Map<Integer, JsonObject> received = new ConcurrentHashMap<>();
         private final ByteArrayOutputStream line = new ByteArrayOutputStream();
@@ -114,6 +115,49 @@ class McpServerTest {
 
     private static String lookup(Path projectDir) {
         return "{\"query\": \"Greeter\", \"project_dir\": " + json(projectDir) + "}";
+    }
+
+    @Test
+    void garbageIsCollectedAfterTheReplyOnceNoCallRuns() throws Exception {
+        BlockingQueue<Integer> repliesBeforeCollection = new LinkedBlockingQueue<>();
+        AtomicInteger sent = new AtomicInteger();
+        Replies replies = new Replies() {
+            @Override
+            public synchronized void write(int b) {
+                super.write(b);
+                if (b == '\n') sent.incrementAndGet();
+            }
+        };
+        long[] used = {Long.MAX_VALUE / 4};
+        HeapCleanup cleanup = new HeapCleanup(() -> used[0], () -> {
+            repliesBeforeCollection.add(sent.get());
+            used[0] = 0;
+        });
+        McpServer server = new McpServer(new PrintStream(replies, true, StandardCharsets.UTF_8), dir, false,
+                new Workspaces(false), Duration.ofSeconds(30), Duration.ZERO, cleanup);
+
+        JsonObject withoutId = request(0, "java_lookup", lookup(project));
+        withoutId.remove("id"); // not answered
+        List<JsonObject> calls = List.of(request(1, "java_lookup", lookup(project)), request(2, "no_such_tool", "{}"), withoutId,
+                request(3, "java_lookup", lookup(project)));
+        List<Integer> expected = List.of(1, 2, 2, 3);
+        for (int i = 0; i < calls.size(); i++) {
+            synchronized (cleanup) {
+                used[0] = Long.MAX_VALUE / 4;
+            }
+            server.handle(calls.get(i));
+            assertEquals(expected.get(i), repliesBeforeCollection.poll(10, TimeUnit.SECONDS), "call " + i);
+        }
+
+        cleanup.callArrived(); // another call runs
+        synchronized (cleanup) {
+            used[0] = Long.MAX_VALUE / 4;
+        }
+        server.handle(request(4, "java_lookup", lookup(project)));
+        assertTrue(replies.await(4, 10) != null);
+        assertEquals(null, repliesBeforeCollection.poll(300, TimeUnit.MILLISECONDS));
+        cleanup.callAnswered();
+        assertEquals(4, repliesBeforeCollection.poll(10, TimeUnit.SECONDS));
     }
 
     @Test
@@ -495,6 +539,7 @@ class McpServerTest {
         String line = onlyLine(logged(m));
         assertTrue(line.contains("tool java_lookup"), line);
     }
+
     @Test
     void argumentsThatAreNotAnObjectAreLoggedAsSent() throws IOException {
         String m = marker();
