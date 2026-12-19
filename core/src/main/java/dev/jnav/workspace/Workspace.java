@@ -20,10 +20,12 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,6 +40,13 @@ public final class Workspace {
 
     /** Build files and jars are checked for changes at most this often (a cheap hash and a few stats). */
     static final long RECHECK_MS = 2_000;
+    /**
+     * Looking for new builds takes at most this part of the time: a millisecond for a project, but many seconds for a
+     * home directory.
+     */
+    private static final int DISCOVERY_SHARE = 20;
+    /** A search that took longer is not repeated, each would hold a call: new builds there need a restart of the server. */
+    private static final long MAX_DISCOVERY_MS = 5_000;
     private static final long RETRY_FAILED_MS = 120_000;
     /** {@link #awaitAll}: how soon the start of a build tool is noticed. */
     private static final long AWAIT_POLL_MS = 300;
@@ -91,7 +100,10 @@ public final class Workspace {
     }
 
     private final Path start;
-    private final List<BuildState> builds = new ArrayList<>();
+    /** Replaced as a whole when builds appear or disappear: read it once per use. */
+    private volatile List<BuildState> builds;
+    /** Those of {@link #builds} that the last search did not find: kept, but their build files are not looked at. */
+    private volatile List<BuildState> missing = List.of();
     private final boolean verbose;
     private final ExecutorService exec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "jnav-resolver");
@@ -103,6 +115,7 @@ public final class Workspace {
     private volatile ProjectClasses projectClasses;
     private volatile boolean started;
     private volatile long lastCheck;
+    private volatile long nextDiscovery;
     /** Lists with gaps resolved before this time are not taken from the cache, see {@link #retryIncompleteLists}. */
     private volatile long completeSince;
     private final ReentrantLock checking = new ReentrantLock();
@@ -120,7 +133,22 @@ public final class Workspace {
         this.start = start.toAbsolutePath().normalize();
         this.verbose = verbose;
         this.tools = tools;
-        for (BuildRoot r : BuildDiscovery.discover(this.start)) builds.add(new BuildState(r, displayName(r)));
+        this.builds = List.copyOf(discover(List.of()));
+    }
+
+    /** The builds below (or around) the start directory now; those already known keep their state and list. */
+    private List<BuildState> discover(List<BuildState> known) {
+        long t0 = System.currentTimeMillis();
+        Map<BuildRoot, BuildState> byRoot = new HashMap<>();
+        for (BuildState b : known) byRoot.put(b.root, b);
+        List<BuildState> found = new ArrayList<>();
+        for (BuildRoot r : BuildDiscovery.discover(start)) {
+            BuildState b = byRoot.get(r);
+            found.add(b != null ? b : new BuildState(r, displayName(r)));
+        }
+        long end = System.currentTimeMillis();
+        nextDiscovery = end - t0 > MAX_DISCOVERY_MS ? Long.MAX_VALUE : end + DISCOVERY_SHARE * (end - t0);
+        return found;
     }
 
     private String displayName(BuildRoot r) {
@@ -161,6 +189,7 @@ public final class Workspace {
      */
     private void resolveAll() {
         long t0 = System.nanoTime();
+        List<BuildState> builds = this.builds; // those added meanwhile have a task of their own
         List<BuildState> settledHere = new ArrayList<>();
         try {
             for (BuildState b : builds) {
@@ -195,9 +224,9 @@ public final class Workspace {
      * whose build files changed, until their list is in the index; background retries keep serving the current list.
      */
     public ClassIndex index(Duration maxWait) {
+        long deadline = System.currentTimeMillis() + maxWait.toMillis();
         start();
         recheckIfChanged();
-        long deadline = System.currentTimeMillis() + maxWait.toMillis();
         synchronized (settled) {
             while (waiting() && System.currentTimeMillis() < deadline) {
                 try {
@@ -260,6 +289,7 @@ public final class Workspace {
 
     /** Resolves one build: from the cache if it can, else with Gradle or Maven. */
     private void resolve(BuildState b) {
+        if (!builds.contains(b)) return; // deleted while it was queued
         try {
             b.status = Status.RESOLVING;
             b.startedAt = System.currentTimeMillis();
@@ -372,7 +402,8 @@ public final class Workspace {
      */
     private boolean indexOutdated() {
         Map<BuildState, ResolvedBuild> in = indexed;
-        if (index == null) return true;
+        List<BuildState> builds = this.builds;
+        if (index == null || !in.keySet().equals(Set.copyOf(builds))) return true;
         for (BuildState b : builds) {
             if (b.result != in.get(b)) return true;
         }
@@ -392,14 +423,14 @@ public final class Workspace {
         ProjectClasses pc = projectClasses;
         if (pc == null) {
             synchronized (this) {
-                if (projectClasses == null) projectClasses = ProjectClasses.scan(roots());
+                if (projectClasses == null) projectClasses = ProjectClasses.scan(roots(builds));
                 pc = projectClasses;
             }
         }
         return pc;
     }
 
-    private List<BuildRoot> roots() {
+    private static List<BuildRoot> roots(List<BuildState> builds) {
         List<BuildRoot> out = new ArrayList<>();
         for (BuildState b : builds) out.add(b.root);
         return out;
@@ -408,6 +439,7 @@ public final class Workspace {
     /** Tests: the next call checks the builds at once. */
     void forgetLastCheck() {
         lastCheck = 0;
+        nextDiscovery = 0;
     }
 
     int indexBuilds() {
@@ -416,7 +448,8 @@ public final class Workspace {
 
     private synchronized void rebuildIndex() {
         indexBuilds.incrementAndGet();
-        projectClasses = ProjectClasses.scan(roots());
+        List<BuildState> builds = this.builds;
+        projectClasses = ProjectClasses.scan(roots(builds));
         List<Container> cs = new ArrayList<>();
         cs.add(JdkContainer.get());
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
@@ -455,6 +488,7 @@ public final class Workspace {
     }
 
     /**
+     * Finds builds that were added (a repository cloned into the folder) or deleted since the last check.
      * Re-resolves builds whose build files changed (calls then wait for the new list), that became
      * trusted, whose failure is old enough to retry, or whose partial list is old enough to retry
      * (in the background). Re-reads jars that changed on disk.
@@ -474,9 +508,10 @@ public final class Workspace {
         long now = System.currentTimeMillis();
         if (now - lastCheck < RECHECK_MS) return;
         lastCheck = now;
+        boolean outdated = now >= nextDiscovery && updateBuilds(now);
         for (BuildState b : builds) {
             // by the flag, not the status: the status is final before the previous resolution has cleared its flags
-            if (b.queued) continue;
+            if (b.queued || missing.contains(b)) continue;
             boolean again;
             boolean wait = false;
             if (b.status == Status.UNTRUSTED) {
@@ -506,20 +541,54 @@ public final class Workspace {
                 exec.submit(() -> resolve(b));
             }
         }
-        boolean jarsChanged = false;
         ClassIndex ix = index;
         if (ix != null) {
             for (Container c : ix.containers()) {
                 if (c instanceof JarContainer j && j.refreshIfChanged()) {
                     Log.info("jar changed on disk, re-reading: " + j.jar());
-                    jarsChanged = true;
+                    outdated = true;
                 } else if (!ix.isCurrent(c)) {
                     Log.info("jar re-read by another workspace, rebuilding the index: " + c.label());
-                    jarsChanged = true;
+                    outdated = true;
                 }
             }
         }
-        if (jarsChanged) rebuildIndex();
+        if (outdated) rebuildIndex();
+    }
+
+    /**
+     * Resolves builds that appeared, calls wait for them as at the start, and drops those that are gone.
+     * True if the index has classes of dropped builds.
+     */
+    private boolean updateBuilds(long now) {
+        List<BuildState> before = builds;
+        List<BuildState> found = discover(before);
+        List<BuildState> lost = new ArrayList<>(before);
+        lost.removeAll(found);
+        // Missed once is not deleted yet: git checkout and some editors delete a build file and write it again. Without the
+        // root's build file every module looks like a build, and the build tool would run in each.
+        lost.removeIf(b -> missing.contains(b) && gone(b, found));
+        missing = List.copyOf(lost);
+        found.removeIf(f -> !before.contains(f) && lost.stream().anyMatch(b -> f.root.dir().startsWith(b.root.dir())));
+        found.addAll(lost);
+        found.sort(Comparator.comparing(b -> b.root.dir().toString()));
+        if (found.equals(before)) return false;
+
+        Log.info("builds of " + start + " changed: " + before.size() + " before, " + found.size() + " now");
+        builds = List.copyOf(found);
+        for (BuildState b : found) {
+            if (before.contains(b)) continue;
+            b.startedAt = now;
+            exec.submit(() -> resolve(b));
+        }
+        return !found.containsAll(before);
+    }
+
+    /** Deleted, or another build took its place; not when its folder cannot be read (a network share that is away). */
+    private static boolean gone(BuildState b, List<BuildState> found) {
+        Path dir = b.root.dir();
+        return BuildDiscovery.hasNoBuildFiles(dir)
+                || found.stream().anyMatch(f -> dir.startsWith(f.root.dir()) || f.root.dir().startsWith(dir));
     }
 
     /**
@@ -574,6 +643,13 @@ public final class Workspace {
         if (!b.stale && b.result != null && b.result.hint() != null) notes.add(b.name + ": " + b.result.hint());
     }
 
+    /** Like {@link #incompleteNote()} for an answer from this index, which a build settled meanwhile may have replaced. */
+    public String incompleteNote(ClassIndex used) {
+        String note = incompleteNote();
+        if (note != null || used == index) return note;
+        return "Note: results may be incomplete:\n- the dependencies changed during this call; repeat it";
+    }
+
     /** Human-readable reasons why search results may be incomplete, or null if coverage is complete. */
     public String incompleteNote() {
         List<String> notes = new ArrayList<>();
@@ -582,6 +658,10 @@ public final class Workspace {
                     + "; only JDK classes were searched (pass project_dir with the project path)");
         }
         long now = System.currentTimeMillis();
+        for (BuildState b : missing) {
+            notes.add(b.name + ": the last search for builds did not find it (deleted, replaced, or its folder cannot be read "
+                    + "now); this answer still uses its dependencies");
+        }
         for (BuildState b : builds) {
             // awaited: index() gave up waiting before the list reached the index, whatever the status says
             Status status = b.awaited ? Status.RESOLVING : b.status;

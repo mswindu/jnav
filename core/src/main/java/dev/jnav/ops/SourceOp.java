@@ -35,7 +35,7 @@ public final class SourceOp {
     private SourceOp() {}
 
     public static String run(ClassIndex ix, Workspace ws, String name, Integer from, Integer to, String artifact, Style st) {
-        String note = ws.incompleteNote();
+        String note = ws.incompleteNote(ix);
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return "Empty name. Examples: " + st.source("org.springframework.web.client.RestClient")
                 + ", " + st.source("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports");

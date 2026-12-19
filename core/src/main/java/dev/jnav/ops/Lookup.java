@@ -41,7 +41,7 @@ public final class Lookup {
             return "Empty query. Examples: " + st.lookup("RestClient") + ", " + st.lookup("RestClient.Builder.baseUrl");
         }
         Resolver rs = new Resolver(ix, ws.javaReleases());
-        String note = ws.incompleteNote();
+        String note = ws.incompleteNote(ix);
         if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(ix, query, note, st), note);
         // Exact case for every reading first: "RestClient.builder" is the method builder(), not RestClient.Builder.
         String found = tryInterpretations(rs, ws, qs, all, st, false);
