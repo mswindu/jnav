@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Maven dependencies are resolved by jnav's own small Maven extension instead of maven-dependency-plugin: one Maven run,
   no plugin to download (a corporate repository without maven-dependency-plugin no longer matters), and no plugin goal of
   the project runs. Modules that depend on each other no longer need to be installed or compiled, also with Maven older
-  than 3.9 (tested with 3.6.3 to 3.10 and 4.0): before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a Maven does not load the extension, jnav falls
-  back to maven-dependency-plugin as before (`jnav status` says so).
+  than 3.9 (tested with 3.6.3 to 3.10 and 4.0): before, this needed Maven 3.9+ or `jnav maven <dir> --compile`. If a
+  Maven does not load the extension, jnav falls back to maven-dependency-plugin as before (`jnav status` says so).
 - The MCP server remembers where the members of a class are instead of its whole syntax tree: after lookups in 20 large JDK
   classes its Java heap holds about 100 MB instead of 350 MB. The first lookup in a large class is faster too, most of all in one
   with much documentation (`Character`: 0.15 s instead of 0.9 s).
@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   470 MB from run to run.
 - Similar names for a class that was not found come faster when thousands of classes match (`Builder`).
 - Module directories of one build passed as `project_dir` share one index instead of about 30 MB each (300 jars).
+- The log of the MCP server says how each tool call ended (`ok` = answered, `bad request`, `internal error`) with the first
+  line of the answer, so "not found" answers can be told apart, and shows the arguments as the model sent them, before
+  jnav corrects names like `projectDir`. Long values, such as a pasted build output, are cut to 300 characters, and all
+  arguments of a call to 2000.
+- Messages the MCP server rejects or ignores are now logged too: lines that are not JSON, messages and batch elements that
+  are not requests, a `method` that is missing, not a string or unknown.
 
 ### Fixed
 

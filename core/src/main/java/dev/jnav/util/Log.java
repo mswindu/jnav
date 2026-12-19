@@ -51,7 +51,8 @@ public final class Log {
                 if (Files.exists(f) && Files.size(f) > MAX_SIZE) {
                     Files.move(f, f.resolveSibling("jnav.log.1"), StandardCopyOption.REPLACE_EXISTING);
                 }
-                Files.writeString(f, sb, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                // not writeString: it refuses text with half a surrogate pair, and the line would be lost
+                Files.write(f, sb.toString().getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             } catch (IOException | RuntimeException ignored) {
                 // logging must never break the tool
             }

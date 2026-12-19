@@ -11,6 +11,8 @@ import dev.jnav.index.JdkContainer;
 import dev.jnav.index.ZipsAccess;
 import dev.jnav.source.DecompilerAccess;
 import dev.jnav.util.Dirs;
+import dev.jnav.util.Log;
+import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspaces;
 import dev.jnav.workspace.WorkspacesAccess;
 import org.junit.jupiter.api.AfterEach;
@@ -30,13 +32,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.time.Duration;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -437,5 +443,179 @@ class McpServerTest {
         assertFalse(isError(r), text(r));
         assertTrue(text(r).contains("has no member 'helo'"), text(r));
         assertTrue(text(r).contains("All members: java_lookup(\"org.lib.Greeter\")"), text(r));
+    }
+
+    /**
+     * Lines of the log that contain {@code marker}; the log is shared by all tests, so each test uses its own marker.
+     * The current file first: if another thread rotates the log meanwhile, the line is then found in the old one (once).
+     */
+    private static List<String> logged(String marker) throws IOException {
+        Set<String> out = new LinkedHashSet<>();
+        for (Path f : List.of(Log.file(), Log.file().resolveSibling("jnav.log.1"))) {
+            if (!Files.isRegularFile(f)) continue;
+            try (Stream<String> lines = Files.lines(f, StandardCharsets.UTF_8)) {
+                lines.filter(l -> l.contains(marker)).forEach(out::add);
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    private static String marker() {
+        return "m" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static String onlyLine(List<String> lines) {
+        assertEquals(1, lines.size(), String.join("\n", lines));
+        return lines.get(0);
+    }
+
+    /** The log is where we learn how models get the tools wrong: it has to show what they sent and what they got. */
+    @Test
+    void aRejectedCallIsLoggedWithTheArgumentNamesAsSentAndTheError() throws IOException {
+        String m = marker();
+        JsonObject r = call("java_lookup", "{\"queryText\": \"" + m + "\", \"allMembers\": true, \"extra\": 1}");
+        assertTrue(isError(r), text(r));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.contains("\"queryText\":\"" + m + "\""), line);
+        assertTrue(line.contains("\"allMembers\":true"), line);
+        assertTrue(line.contains("-> bad request"), line);
+        assertTrue(line.contains("Missing 'query'."), line);
+    }
+
+    @Test
+    void anAnsweredCallIsLoggedWithTheFirstLineOfTheAnswer() throws IOException {
+        String m = marker();
+        JsonObject r = call("java_lookup", "{\"query\": \"" + m + "\", \"project_dir\": " + json(project) + "}");
+        assertFalse(isError(r), text(r));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.contains("-> ok"), line);
+        String firstLine = text(r).lines().findFirst().orElseThrow();
+        assertTrue(text(r).lines().count() > 1, text(r));
+        assertTrue(line.endsWith(": " + Text.oneLine(firstLine, 120)), line + "\n" + firstLine);
+    }
+
+    @Test
+    void longArgumentsAreCutInTheLog() throws IOException {
+        String m = marker();
+        String output = m + "x".repeat(5000);
+        call("java_explain_error", "{\"compiler_output\": \"" + output + "\", \"project_dir\": " + json(project) + "}");
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.length() < 1500, line.length() + ": " + line);
+        assertTrue(line.contains("(" + output.length() + " chars)"), line);
+    }
+
+    /** Models send the output of a build as an array of lines too: each is short, all of them are not. */
+    @Test
+    void manyShortArgumentsAreCutInTheLogToo() throws IOException {
+        String m = marker();
+        JsonArray lines = new JsonArray();
+        lines.add(m);
+        for (int i = 0; i < 2000; i++) lines.add("App.java:" + i + ": error: cannot find symbol");
+        call("java_explain_error", "{\"compiler_output\": " + lines + ", \"project_dir\": " + json(project) + "}");
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.length() < 3000, line.length() + ": " + line.substring(0, 200));
+    }
+
+    /** Half a surrogate pair is not valid UTF-8: the log would drop the whole line. */
+    @Test
+    void anArgumentCutInTheMiddleOfAnEmojiIsStillLogged() throws IOException {
+        String m = marker();
+        String output = m + "x".repeat(299 - m.length()) + "\uD83D\uDE00" + "y".repeat(100);
+        call("java_explain_error", "{\"compiler_output\": \"" + output + "\", \"project_dir\": " + json(project) + "}");
+
+        onlyLine(logged(m));
+    }
+
+    /** Broken text is just what the log is for: a character that UTF-8 cannot hold must not cost the line. */
+    @Test
+    void anArgumentWithHalfACharacterIsStillLogged() throws IOException {
+        String m = marker();
+        call("java_lookup", "{\"query\": \"" + m + "\\ud83d\", \"project_dir\": " + json(project) + "}");
+
+        assertTrue(onlyLine(logged(m)).contains("-> ok"));
+    }
+
+    @Test
+    void anInternalErrorIsAnErrorForTheClientAndInTheLog() throws IOException {
+        String m = marker();
+        McpServer broken = new McpServer(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), dir, null,
+                Duration.ofSeconds(1)); // without workspaces every call fails
+        JsonObject r = broken.callTool(params("java_lookup\n" + m, "{\"query\": \"Greeter\"}"));
+        assertTrue(isError(r), text(r));
+        assertTrue(text(r).startsWith("jnav internal error: "), text(r));
+
+        List<String> lines = logged(m); // the error with its stack trace, then the call
+        assertEquals(2, lines.size(), String.join("\n", lines));
+        assertTrue(lines.get(0).contains("ERROR tool java_lookup " + m + " failed"), lines.get(0));
+        assertTrue(lines.get(1).contains("-> internal error"), lines.get(1));
+    }
+
+    @Test
+    void aLineBreakInTheToolNameDoesNotStartALineOfItsOwnInTheLog() throws IOException {
+        String m = marker();
+        JsonObject r = call("java_lookup\n" + m, "{}");
+        assertTrue(isError(r), text(r));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.contains("tool java_lookup"), line);
+    }
+
+    @Test
+    void argumentsThatAreNotAnObjectAreLoggedAsSent() throws IOException {
+        String m = marker();
+        JsonObject params = new JsonObject();
+        params.addProperty("name", "java_lookup");
+        params.addProperty("arguments", "{\"query\": \"" + m + "\"}"); // a JSON string instead of an object
+        JsonObject r = server(new ByteArrayOutputStream()).callTool(params);
+        assertTrue(isError(r), text(r));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.contains("-> bad request"), line);
+    }
+
+    @Test
+    void messagesTheServerRejectsAreLogged() throws IOException {
+        String m = marker();
+        String in = String.join("\n",
+                "not json " + m + "a",
+                "[\"" + m + "b\", 1, 2]",
+                "\"" + m + "c\"",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":{\"name\":\"" + m + "d\"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools\\n" + m + "e\"}",
+                "{\"id\":3,\"name\":\"java_lookup\",\"arguments\":{\"query\":\"" + m + "g\"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"x\":\"" + m + "h\"}}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/" + m + "f\"}");
+        server(new ByteArrayOutputStream()).loop(new BufferedReader(new StringReader(in)));
+
+        for (String s : List.of("a", "b", "c", "d", "e", "g")) assertTrue(onlyLine(logged(m + s)).contains(" WARN mcp: "), s);
+        // one line for the whole batch, not one per element
+        assertTrue(onlyLine(logged(m + "b")).contains("3 elements that are not requests"), logged(m + "b").toString());
+        // a notification the server does not know is normal: clients send ones a server may ignore
+        assertEquals(List.of(), logged(m + "f"));
+        assertEquals(List.of(), logged(m + "h")); // nor is a late answer to a request of the server
+    }
+
+    @Test
+    void aLongClientInfoIsCutInTheLog() throws IOException {
+        String m = marker();
+        String in = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"" + m + "x".repeat(100_000) + "\"}}}";
+        server(new ByteArrayOutputStream()).loop(new BufferedReader(new StringReader(in)));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.length() < 1500, line.length() + ": " + line.substring(0, 200));
+    }
+
+    @Test
+    void aLongRejectedLineIsCutInTheLog() throws IOException {
+        String m = marker();
+        String in = "not json " + m + "x".repeat(100_000);
+        server(new ByteArrayOutputStream()).loop(new BufferedReader(new StringReader(in)));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.length() < 1500, line.length() + ": " + line.substring(0, 200));
     }
 }
