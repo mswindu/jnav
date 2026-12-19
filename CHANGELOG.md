@@ -17,9 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classes its Java heap holds about 100 MB instead of 350 MB. The first lookup in a large class is faster too, most of all in one
   with much documentation (`Character`: 0.15 s instead of 0.9 s).
 - Similar names for a class that was not found come faster when thousands of classes match (`Builder`).
+- Module directories of one build passed as `project_dir` share one index instead of about 30 MB each (300 jars).
 
 ### Fixed
 
+- The MCP server notices builds that appear while it runs: a repository cloned into the workspace folder (before, answers said
+  that its classes do not exist, without a word about the missing build), a project created in an empty folder. Both needed a
+  restart of the server. A build that moved from Gradle to Maven, modules that got a parent build and deleted builds are
+  noticed too.
+- An answer that was being prepared while a build finished resolving says that it may be incomplete.
 - The code of a member starts at its documentation also when there is another comment below or beside it (Markdown
   documentation too), and no longer at a comment that belongs to the end of the line before.
 - An overload is no longer shown with the code of a generic one that comes before it: `Assertions.assertThat(String)` of

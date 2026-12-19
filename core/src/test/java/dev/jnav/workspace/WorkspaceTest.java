@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Build states and the "results may be incomplete" note that makes negative answers trustworthy. */
@@ -605,5 +608,331 @@ class WorkspaceTest {
         String note = wb.incompleteNote();
         assertTrue(note != null && note.contains("using an outdated dependency list"), note);
     }
-}
 
+    // ---- builds that appear or disappear while the server runs ----
+
+    /** The next call looks for builds again, as it does two seconds after the last one. */
+    private static Workspace later(Workspace ws) {
+        ws.forgetLastCheck();
+        return ws;
+    }
+
+    private static List<String> names(Workspace ws) {
+        return ws.builds().stream().map(b -> b.name).toList();
+    }
+
+    @Test
+    void aBuildAddedToTheFolderIsFound() throws IOException {
+        cached("a");
+        Workspace ws = resolved(dir);
+        assertFalse(found(ws, "b"));
+
+        cached("b"); // an agent cloned a repository
+        assertTrue(found(later(ws), "b"));
+        assertTrue(found(ws, "a"));
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aBuildCreatedInAFolderWithoutBuildsIsFound() throws IOException {
+        Path project = Files.createDirectories(dir.resolve("project"));
+        Workspace ws = resolved(project);
+        assertTrue(ws.incompleteNote().contains("no Gradle or Maven build found in"), ws.incompleteNote());
+
+        TestBuilds.build(project, dep("fresh"));
+        assertTrue(found(later(ws), "fresh"));
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void anAddedBuildThatMayNotRunIsNamedInAnswers() throws IOException {
+        cached("a");
+        Workspace ws = resolved(dir);
+
+        Path u = Files.createDirectories(dir.resolve("u"));
+        TestBuilds.settingsGradle(u, "");
+        Path own = Files.createDirectories(u.resolve("src/main/java/com/own")).resolve("Mine.java");
+        Files.writeString(own, "package com.own; class Mine {}");
+
+        String out = lookup(later(ws), "org.u.C");
+        assertTrue(out.startsWith("Nothing named 'org.u.C' was found"), out);
+        assertTrue(out.contains("u: dependencies are not resolved because jnav is not allowed to run Gradle there. "
+                + "Ask the user to run in a terminal: jnav init \"" + u), out);
+        // without a dependency list its own classes are known all the same
+        assertTrue(lookup(ws, "com.own.Mine").contains("is a class of this project, not a library"), lookup(ws, "com.own.Mine"));
+    }
+
+    @Test
+    void theBuildToolRunsOnlyForTheAddedBuild() throws IOException {
+        Artifact addedDep = dep("added");
+        Path first = trusted("first");
+        Path added = dir.resolve("added");
+        List<String> runs = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch release = new CountDownLatch(1);
+        Workspace ws = new Workspace(dir, false, (root, key, work) -> {
+            runs.add(root.dir().getFileName().toString());
+            if (!root.dir().equals(added)) return failure(root.dir(), key);
+            try {
+                release.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return list(root.dir(), key, addedDep);
+        });
+        try {
+            ws.index(Duration.ofSeconds(10));
+            trusted("added");
+
+            assertFalse(found(later(ws), "added", Duration.ZERO));
+            String note = ws.incompleteNote();
+            assertTrue(note.contains("added: dependencies are still being resolved by Gradle"), note);
+            release.countDown();
+            assertTrue(found(ws, "added"));
+            assertEquals(List.of("first", "added"), runs);
+        } finally {
+            release.countDown();
+            ws.index(Duration.ofSeconds(10)); // let the resolver finish before the temp dir goes away
+            untrustAll(List.of(first, added));
+        }
+    }
+
+    /** One check that does not find a build may have come in the middle of a git checkout: the second one decides. */
+    @Test
+    void aDeletedBuildIsNoLongerSearched() throws IOException {
+        cached("a");
+        cached("b");
+        Workspace ws = resolved(dir);
+
+        Files.delete(dir.resolve("b/settings.gradle"));
+        assertTrue(found(later(ws), "b"));
+        assertTrue(ws.incompleteNote().contains("b: the last search for builds did not find it"), ws.incompleteNote());
+        assertFalse(found(later(ws), "b"));
+        assertNull(ws.incompleteNote());
+        assertTrue(found(ws, "a"));
+    }
+
+    @Test
+    void aBuildFileGoneForAMomentChangesNothing() throws IOException {
+        Path project = modules("project");
+        AtomicInteger runs = new AtomicInteger();
+        Trust.add(project);
+        try {
+            Workspace ws = new Workspace(project, false, (root, key, work) -> {
+                runs.incrementAndGet();
+                return failure(root.dir(), key);
+            });
+            assertTrue(found(ws, "project"));
+            List<Workspace.BuildState> builds = ws.builds();
+
+            Path pom = project.resolve("pom.xml");
+            String content = Files.readString(pom);
+            Files.delete(pom);
+            assertTrue(found(later(ws), "project"), "its modules look like builds of their own now");
+            Files.writeString(pom, content);
+            assertTrue(found(later(ws), "project"));
+            assertEquals(builds, ws.builds());
+            assertNull(ws.incompleteNote());
+            assertEquals(0, runs.get());
+        } finally {
+            Trust.remove(project);
+        }
+    }
+
+    /** As on a network share that is away: the search does not find the build, but nothing says that it was deleted. */
+    @Test
+    void aBuildThatIsNotCertainlyGoneIsKept() throws IOException {
+        cached("a");
+        Workspace ws = resolved(dir);
+
+        Path settings = dir.resolve("a/settings.gradle");
+        String content = Files.readString(settings);
+        Files.delete(settings);
+        Files.createDirectory(settings); // neither a build file nor absent, on every system
+        for (int i = 0; i < 3; i++) assertTrue(found(later(ws), "a"));
+        assertTrue(ws.incompleteNote().contains("a: the last search for builds did not find it"), ws.incompleteNote());
+
+        Files.delete(settings);
+        Files.writeString(settings, content);
+        assertTrue(found(later(ws), "a"));
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aBuildCreatedBelowAFolderOfAnotherBuildIsSearchedInstead() throws IOException {
+        TestBuilds.build(dir.resolve("around"), dep("around"));
+        Path docs = Files.createDirectories(dir.resolve("around/docs"));
+        Workspace ws = resolved(docs);
+        assertTrue(found(ws, "around"));
+
+        TestBuilds.build(docs.resolve("sample"), dep("sample"));
+        later(ws).index(Duration.ofSeconds(10));
+        assertTrue(found(later(ws), "sample"));
+        assertEquals(List.of("sample"), names(ws)); // as after a restart
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aBuildFileAboveTheModulesMakesThemOneBuild() throws IOException {
+        Path project = dir.resolve("project");
+        TestBuilds.build(project.resolve("m1"), dep("m1"));
+        TestBuilds.build(project.resolve("m2"), dep("m2"));
+        Workspace ws = resolved(project);
+        assertEquals(List.of("m1", "m2"), names(ws));
+
+        TestBuilds.build(project, dep("whole"));
+        assertTrue(found(later(ws), "whole"));
+        assertFalse(found(later(ws), "m1"));
+        assertEquals(List.of("project"), names(ws));
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aBuildThatMovesFromGradleToMavenIsAMavenBuild() throws IOException {
+        cached("a");
+        Workspace ws = resolved(dir);
+        assertEquals(BuildRoot.Kind.GRADLE, only(ws).root.kind());
+
+        Files.delete(dir.resolve("a/settings.gradle"));
+        Files.writeString(dir.resolve("a/pom.xml"), "<project/>\n");
+        TestBuilds.build(dir.resolve("a"), dep("maven"));
+        later(ws).index(Duration.ofSeconds(10));
+        assertTrue(found(later(ws), "maven"));
+        assertEquals(BuildRoot.Kind.MAVEN, only(ws).root.kind());
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aBuildDeletedWhileItWaitsForTheResolverIsNotRun() throws Exception {
+        Path slow = trusted("a-slow");
+        Path gone = trusted("gone");
+        List<String> runs = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch release = new CountDownLatch(1);
+        Workspace ws = new Workspace(dir, false, (root, key, work) -> {
+            runs.add(root.dir().getFileName().toString());
+            try {
+                release.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return failure(root.dir(), key);
+        });
+        try {
+            ws.start();
+            while (runs.isEmpty()) Thread.sleep(20);
+            Files.delete(gone.resolve("settings.gradle"));
+            later(ws).index(Duration.ZERO);
+            later(ws).index(Duration.ZERO);
+            assertEquals(List.of("a-slow"), names(ws));
+            release.countDown();
+            ws.index(Duration.ofSeconds(10));
+            cached("last"); // resolved after everything queued before it
+            assertTrue(found(later(ws), "last"));
+            assertEquals(List.of("a-slow"), runs);
+        } finally {
+            release.countDown();
+            untrustAll(List.of(slow, gone));
+        }
+    }
+
+    @Test
+    void anAnswerFromAnIndexReplacedMeanwhileSaysSo() throws IOException {
+        cached("a");
+        Workspace ws = resolved(dir);
+        ClassIndex old = ws.index(Duration.ZERO);
+        assertNull(ws.incompleteNote(old));
+
+        cached("b");
+        assertTrue(found(later(ws), "b"));
+        String out = Lookup.run(old, ws, cls("b"), false, Style.CLI);
+        assertTrue(out.contains("the dependencies changed during this call; repeat it"), out);
+    }
+
+    @Test
+    void aCheckThatFindsTheSameBuildsChangesNothing() throws IOException {
+        cached("a");
+        Path f = trusted("f");
+        AtomicInteger runs = new AtomicInteger();
+        try {
+            Workspace ws = new Workspace(dir, false, (root, key, work) -> {
+                runs.incrementAndGet();
+                return failure(root.dir(), key);
+            });
+            ClassIndex before = ws.index(Duration.ofSeconds(10));
+            List<Workspace.BuildState> builds = List.copyOf(ws.builds());
+
+            assertSame(before, later(ws).index(Duration.ofSeconds(10)));
+            assertEquals(builds, ws.builds());
+            assertEquals(1, ws.indexBuilds());
+            assertEquals(1, runs.get(), "a failed build must not run again at every check");
+        } finally {
+            Trust.remove(f);
+        }
+    }
+
+    // ---- one index for the module directories of a build ----
+
+    /** A Maven build with modules m1 and m2 whose only dependency is the jar of {@code name}. */
+    private Path modules(String name) throws IOException {
+        Path project = dir.resolve(name);
+        for (String p : List.of("", "m1", "m2")) {
+            Files.writeString(Files.createDirectories(project.resolve(p)).resolve("pom.xml"), "<project/>\n");
+        }
+        TestBuilds.build(project, dep(name));
+        return project;
+    }
+
+    @Test
+    void moduleDirectoriesOfABuildShareItsIndex() throws Exception {
+        Path project = modules("shared");
+        ClassIndex whole = resolved(project).index(Duration.ZERO);
+        assertSame(whole, resolved(project.resolve("m1")).index(Duration.ZERO));
+
+        // calls for several modules usually arrive together
+        Path other = modules("together");
+        CyclicBarrier together = new CyclicBarrier(3);
+        List<CompletableFuture<ClassIndex>> calls = new ArrayList<>();
+        for (String p : List.of("", "m1", "m2")) {
+            calls.add(CompletableFuture.supplyAsync(() -> {
+                try {
+                    together.await(10, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return new Workspace(other.resolve(p), false).index(Duration.ofSeconds(10));
+            }, r -> new Thread(r).start()));
+        }
+        assertSame(calls.get(0).get(), calls.get(1).get());
+        assertSame(calls.get(0).get(), calls.get(2).get());
+        assertNotSame(whole, calls.get(0).get());
+    }
+
+    /** Answers name the build: "a" in its own directory is "repositories/a" in the folder above. */
+    @Test
+    void aBuildUnderAnotherNameHasItsOwnIndex() throws IOException {
+        Path x = TestBuilds.toolJar(dir.resolve("repo"));
+        TestBuilds.build(dir.resolve("repositories/a"), TestBuilds.mainDep(TestBuilds.TOOL, x));
+        assertEquals("From: org.x:x:1 (build: repositories/a)", from(resolved(dir), "org.x.Tool"));
+        assertEquals("From: org.x:x:1 (build: a)", from(resolved(dir.resolve("repositories/a")), "org.x.Tool"));
+    }
+
+    @Test
+    void aJarChangedOnDiskGivesAllModulesANewIndex() throws IOException {
+        String tool = "package org.x; public class Tool {}";
+        Path x = TestBuilds.jarWithSources(Files.createDirectories(dir.resolve("repo")), "x-1", Map.of(
+                "org/x/Tool.java", tool, "org/x/Gone.java", "package org.x; public class Gone {}"));
+        Path project = modules("changing");
+        TestBuilds.build(project, TestBuilds.mainDep(TestBuilds.TOOL, x));
+        Workspace m1 = resolved(project.resolve("m1"));
+        Workspace m2 = resolved(project.resolve("m2"));
+        ClassIndex old = m1.index(Duration.ZERO);
+        assertSame(old, m2.index(Duration.ZERO));
+
+        TestBuilds.replaceJar(x, Map.of("org/x/Tool.java", tool, "org/x/Added.java", "package org.x; public class Added {}"));
+        for (Workspace ws : List.of(m1, m2)) {
+            assertTrue(lookup(later(ws), "org.x.Added").contains("Full name: org.x.Added"));
+            assertTrue(lookup(ws, "org.x.Gone").startsWith("Nothing named 'org.x.Gone' was found"));
+        }
+        assertNotSame(old, m1.index(Duration.ZERO));
+        assertSame(m1.index(Duration.ZERO), m2.index(Duration.ZERO));
+    }
+}

@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Finds Gradle/Maven builds for a start directory:
@@ -92,6 +93,12 @@ public final class BuildDiscovery {
 
     static boolean hasBuildFiles(Path d) {
         return isGradle(d) || Files.isRegularFile(d.resolve("pom.xml"));
+    }
+
+    /** Certainly none: false also when the directory cannot be read. */
+    public static boolean hasNoBuildFiles(Path d) {
+        return Stream.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml")
+                .allMatch(f -> Files.notExists(d.resolve(f)));
     }
 
     static boolean isGradle(Path d) {

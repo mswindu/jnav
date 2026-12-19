@@ -148,7 +148,7 @@ public final class ExplainError {
         }
         String explained = n == problems.size() ? ""
                 : "Explained: the first " + n + " of " + problems.size() + " different errors. Fix them, build again and pass the new output.\n\n";
-        return Lookup.answer(explained + sb.toString().trim(), ws.incompleteNote());
+        return Lookup.answer(explained + sb.toString().trim(), ws.incompleteNote(ix));
     }
 
     static List<Problem> parse(String output) {
