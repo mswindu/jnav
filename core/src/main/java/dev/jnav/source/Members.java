@@ -96,7 +96,7 @@ public final class Members {
 
     /**
      * A method or constructor whose erased simple parameter types are {@code erased}; null if the source has none.
-     * Type variables in source match any erased type. With {@code unambiguous} (the bytecode has no other
+     * Type variables in source match any erased type, if no overload has the exact types. With {@code unambiguous} (the bytecode has no other
      * overload with this parameter count), a single source candidate with that count is accepted even if
      * its types are written differently; otherwise the types must match, so that a method missing from the
      * source (enum valueOf(String), Lombok) is never shown with the code of another overload.
@@ -109,8 +109,11 @@ public final class Members {
         List<Callable> sameCount = new ArrayList<>();
         for (Callable c : t.callables()) {
             if (!c.name().equals(name) || c.params().size() != erased.size()) continue;
-            if (matches(c.params(), erased)) return c.range();
+            if (matches(c.params(), erased) && !c.params().contains(ANY_TYPE)) return c.range();
             sameCount.add(c);
+        }
+        for (Callable c : sameCount) {
+            if (matches(c.params(), erased)) return c.range();
         }
         return unambiguous && sameCount.size() == 1 ? sameCount.get(0).range() : null;
     }
