@@ -1,9 +1,5 @@
 package dev.jnav.source;
 
-import com.github.javaparser.JavaParser;
-import com.github.javaparser.ParseResult;
-import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.ast.CompilationUnit;
 import dev.jnav.util.Text;
 
 /** Source text of a top-level class with its origin. */
@@ -17,8 +13,7 @@ public final class SourceText {
     /** Path of the file inside the sources archive, e.g. {@code org/x/Foo.java}. */
     public final String path;
     private String[] lines;
-    private CompilationUnit cu;
-    private boolean parsed;
+    private Members members;
 
     public SourceText(String text, Origin origin, String detail, String path) {
         this.text = text;
@@ -32,20 +27,10 @@ public final class SourceText {
         return lines;
     }
 
-    /** Parsed tree, or null if the text cannot be parsed. */
-    public synchronized CompilationUnit cu() {
-        if (!parsed) {
-            parsed = true;
-            try {
-                ParserConfiguration cfg = new ParserConfiguration()
-                        .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-                ParseResult<CompilationUnit> r = new JavaParser(cfg).parse(text);
-                cu = r.getResult().orElse(null);
-            } catch (RuntimeException | StackOverflowError e) {
-                cu = null;
-            }
-        }
-        return cu;
+    /** Where the types and members are in the text. */
+    public synchronized Members members() {
+        if (members == null) members = Members.parse(text);
+        return members;
     }
 
     public String originLabel() {

@@ -1,10 +1,8 @@
 package dev.jnav.ops;
 
-import com.github.javaparser.ast.CompilationUnit;
-import com.github.javaparser.ast.ImportDeclaration;
 import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassRef;
-import dev.jnav.source.MemberExtractor;
+import dev.jnav.source.Members;
 import dev.jnav.source.SourceProvider;
 import dev.jnav.source.SourceText;
 import dev.jnav.util.Deadline;
@@ -36,12 +34,13 @@ record WholeClass(String origin, String code) {
         // members of JDK classes are marked with the Java release they need, which the code does not say
         if (ref.container().isJdk() || classBytes(ref.topLevel()) > MAX_CLASS_BYTES) return null;
         SourceText source = Deadline.call(System.nanoTime() + MAX_WAIT.toNanos(), () -> SourceProvider.find(ref)).text();
-        CompilationUnit cu = source == null ? null : source.cu();
-        MemberExtractor.Range range = MemberExtractor.typeRange(cu, ref.nestedPath());
-        if (range == null || !showsAllMembers(cu, cm)) return null;
+        if (source == null || !source.members().complete()) return null;
+        Members members = source.members();
+        Members.Range range = members.type(ref.nestedPath());
+        if (range == null || !showsAllMembers(members, cm)) return null;
 
         StringBuilder sb = new StringBuilder();
-        for (ImportDeclaration i : cu.getImports()) sb.append(i.getTokenRange().map(Object::toString).orElse("")).append('\n');
+        for (String i : members.imports()) sb.append(i).append('\n');
         sb.append("// ").append(source.path).append(", lines ").append(range.startLine()).append('-').append(range.endLine()).append('\n');
         List<String> lines = List.of(source.lines()).subList(range.startLine() - 1, range.endLine());
         for (String l : Lookup.dedent(lines)) sb.append(l).append('\n');
@@ -66,15 +65,13 @@ record WholeClass(String origin, String code) {
      * False if the bytecode has public or protected members the code does not: Lombok and annotation processors add them
      * while compiling, and the code alone would say that they do not exist.
      */
-    private static boolean showsAllMembers(CompilationUnit cu, ClassModel cm) {
+    private static boolean showsAllMembers(Members members, ClassModel cm) {
         List<String> path = cm.ref.nestedPath();
         for (FieldNode f : cm.fields(false)) {
-            if (MemberExtractor.field(cu, path, f.name) == null) return false;
+            if (members.field(path, f.name) == null) return false;
         }
         for (MethodNode m : cm.methods(false)) {
-            boolean ctor = ClassModel.isConstructor(m);
-            boolean inCode = MemberExtractor.method(cu, path, m.name, ctor, cm.erasedParams(m),
-                    Lookup.sameArity(cm, m) == 1) != null;
+            boolean inCode = members.method(path, m.name, cm.erasedParams(m), Lookup.sameArity(cm, m) == 1) != null;
             if (!inCode && !impliedByTheLanguage(cm, m)) return false;
         }
         return true;

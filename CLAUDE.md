@@ -56,8 +56,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
   - `bytecode/ClassModel` — class structure from bytecode (ASM), rendered as Java.
-  - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `MemberExtractor`
-    (member ranges via JavaParser).
+  - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `Members`
+    (lines of types and members via JavaParser; the syntax tree is not kept).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
     `Lookup`, `SourceOp`, `ExplainError` (`TypeChoice`: which class a simple name in javac output means),
     `StatusOp`, `TrustOp`, `InitOps` (hidden commands `init-probe` and `warm`: JSON lines for `jnav init`).

@@ -101,12 +101,17 @@ public final class TestBuilds {
     /** Like {@link #jar}, plus {@code dir/name-sources.jar} with the {@code .java} files, as Maven and Gradle place it. */
     public static Path jarWithSources(Path dir, String name, Map<String, String> files) throws IOException {
         Path jar = jar(dir, name, files);
+        sourcesJar(dir, name, files);
+        return jar;
+    }
+
+    /** Writes {@code dir/name-sources.jar}. Other sources than the jar was compiled from: what Lombok or a wrong upload leaves. */
+    public static void sourcesJar(Path dir, String name, Map<String, String> files) throws IOException {
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(dir.resolve(name + "-sources.jar")))) {
             for (Map.Entry<String, String> e : files.entrySet()) {
                 if (e.getKey().endsWith(".java")) put(out, e.getKey(), e.getValue().getBytes(StandardCharsets.UTF_8));
             }
         }
-        return jar;
     }
 
     /**
