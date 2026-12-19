@@ -192,6 +192,8 @@ public final class McpServer {
         JsonElement m = msg.get("method");
         JsonElement id = msg.get("id");
         if (m == null) {
+            // such as the arguments of a tool without the request around them
+            if (!msg.has("result") && !msg.has("error")) Log.warn("mcp: a message without a method: " + brief(msg), null);
             response(msg);
             return;
         }
@@ -293,7 +295,7 @@ public final class McpServer {
                 ? params.getAsJsonObject("capabilities") : new JsonObject();
         clientRoots = !pinned && caps.has("roots") && caps.get("roots").isJsonObject();
         JsonElement info = params.get("clientInfo");
-        Log.info("mcp client " + (info == null ? "?" : info) + ", roots: " + caps.has("roots") + (pinned ? " (directory pinned)" : ""));
+        Log.info("mcp client " + (info == null ? "?" : brief(info)) + ", roots: " + caps.has("roots") + (pinned ? " (directory pinned)" : ""));
         if (!clientRoots) return;
         CompletableFuture<Path> f = new CompletableFuture<>();
         f.completeOnTimeout(startDir, rootsWait.toNanos(), TimeUnit.NANOSECONDS);
@@ -327,9 +329,9 @@ public final class McpServer {
         Path chosen = null;
         try {
             if (msg.has("result") && msg.get("result").isJsonObject()) chosen = chooseRoot(msg.getAsJsonObject("result"), startDir);
-            else Log.info("mcp client gave no roots: " + msg.get("error"));
+            else Log.info("mcp client gave no roots: " + brief(msg));
         } catch (RuntimeException e) {
-            Log.warn("cannot read the client's roots: " + msg, e);
+            Log.warn("cannot read the client's roots: " + brief(msg), e);
         }
         Path dir = chosen == null ? startDir : chosen;
         if (!id.equals(rootsRequest)) return; // the roots changed again meanwhile: the newer answer decides
@@ -529,15 +531,15 @@ public final class McpServer {
             text = e.getMessage();
             outcome = "bad request";
         } catch (Throwable e) {
-            Log.error("tool " + oneLine(name) + " failed", e);
+            Log.error("tool " + Text.oneLine(name, LOGGED_TEXT) + " failed", e);
             text = "jnav internal error: " + e + ". Details: " + Log.file();
             outcome = "internal error";
         }
         text = Lookup.cap(text);
         // the arguments as the model sent them: the names it guessed wrong are what the log is read for
-        Log.info("tool " + oneLine(name) + " " + (sent == null ? "(no arguments)" : brief(sent)) + " -> " + outcome + ", "
+        Log.info("tool " + Text.oneLine(name, LOGGED_TEXT) + " " + (sent == null ? "(no arguments)" : brief(sent)) + " -> " + outcome + ", "
                 + text.length() + " chars in " + (System.currentTimeMillis() - t0) + " ms after "
-                + (System.nanoTime() - arrived) / 1_000_000 + " ms since arrival: " + Text.oneLine(firstLine(text), 120));
+                + (System.nanoTime() - arrived) / 1_000_000 + " ms since arrival: " + Text.oneLine(text.lines().findFirst().orElse(""), 120));
         JsonObject r = new JsonObject();
         JsonArray content = new JsonArray();
         JsonObject c = new JsonObject();
@@ -560,13 +562,7 @@ public final class McpServer {
     }
 
     private static String clip(String s, int max) {
-        if (s == null || s.length() <= max) return s;
-        return Text.cut(s, max) + "... (" + s.length() + " chars)";
-    }
-
-    /** For the log: a name the client sent, on one line (a line break in it would start a forged line of the log). */
-    private static String oneLine(String s) {
-        return s == null ? null : Text.oneLine(clip(s), Integer.MAX_VALUE);
+        return s.length() <= max ? s : s.substring(0, max) + "... (" + s.length() + " chars)";
     }
 
     /** For the log: JSON with every long string cut, and cut as a whole, so a pasted build output does not fill the log. */
@@ -587,11 +583,6 @@ public final class McpServer {
         }
         if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString()) return new JsonPrimitive(clip(e.getAsString()));
         return e;
-    }
-
-    private static String firstLine(String text) {
-        int end = text.indexOf('\n');
-        return end < 0 ? text : text.substring(0, end);
     }
 
     private String runTool(String name, JsonObject args, long arrived) {

@@ -530,6 +530,30 @@ class McpServerTest {
         onlyLine(logged(m));
     }
 
+    /** Broken text is just what the log is for: a character that UTF-8 cannot hold must not cost the line. */
+    @Test
+    void anArgumentWithHalfACharacterIsStillLogged() throws IOException {
+        String m = marker();
+        call("java_lookup", "{\"query\": \"" + m + "\\ud83d\", \"project_dir\": " + json(project) + "}");
+
+        assertTrue(onlyLine(logged(m)).contains("-> ok"));
+    }
+
+    @Test
+    void anInternalErrorIsAnErrorForTheClientAndInTheLog() throws IOException {
+        String m = marker();
+        McpServer broken = new McpServer(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), dir, null,
+                Duration.ofSeconds(1)); // without workspaces every call fails
+        JsonObject r = broken.callTool(params("java_lookup\n" + m, "{\"query\": \"Greeter\"}"));
+        assertTrue(isError(r), text(r));
+        assertTrue(text(r).startsWith("jnav internal error: "), text(r));
+
+        List<String> lines = logged(m); // the error with its stack trace, then the call
+        assertEquals(2, lines.size(), String.join("\n", lines));
+        assertTrue(lines.get(0).contains("ERROR tool java_lookup " + m + " failed"), lines.get(0));
+        assertTrue(lines.get(1).contains("-> internal error"), lines.get(1));
+    }
+
     @Test
     void aLineBreakInTheToolNameDoesNotStartALineOfItsOwnInTheLog() throws IOException {
         String m = marker();
@@ -561,15 +585,28 @@ class McpServerTest {
                 "[\"" + m + "b\", 1, 2]",
                 "\"" + m + "c\"",
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":{\"name\":\"" + m + "d\"}}",
-                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/" + m + "e\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools\\n" + m + "e\"}",
+                "{\"id\":3,\"name\":\"java_lookup\",\"arguments\":{\"query\":\"" + m + "g\"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"x\":\"" + m + "h\"}}",
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/" + m + "f\"}");
         server(new ByteArrayOutputStream()).loop(new BufferedReader(new StringReader(in)));
 
-        for (String s : List.of("a", "b", "c", "d", "e")) onlyLine(logged(m + s));
+        for (String s : List.of("a", "b", "c", "d", "e", "g")) assertTrue(onlyLine(logged(m + s)).contains(" WARN mcp: "), s);
         // one line for the whole batch, not one per element
         assertTrue(onlyLine(logged(m + "b")).contains("3 elements that are not requests"), logged(m + "b").toString());
         // a notification the server does not know is normal: clients send ones a server may ignore
         assertEquals(List.of(), logged(m + "f"));
+        assertEquals(List.of(), logged(m + "h")); // nor is a late answer to a request of the server
+    }
+
+    @Test
+    void aLongClientInfoIsCutInTheLog() throws IOException {
+        String m = marker();
+        String in = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"" + m + "x".repeat(100_000) + "\"}}}";
+        server(new ByteArrayOutputStream()).loop(new BufferedReader(new StringReader(in)));
+
+        String line = onlyLine(logged(m));
+        assertTrue(line.length() < 1500, line.length() + ": " + line.substring(0, 200));
     }
 
     @Test

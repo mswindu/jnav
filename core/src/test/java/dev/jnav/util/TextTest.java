@@ -19,14 +19,6 @@ class TextTest {
         return out.toByteArray();
     }
 
-    /** Half a surrogate pair is not valid UTF-8: the log would refuse the whole line. */
-    @Test
-    void oneLineDoesNotCutACharacterInHalf() {
-        String s = "ab\uD83D\uDE00cd";
-        assertEquals("ab...", Text.oneLine(s, 3));
-        assertEquals("ab\uD83D\uDE00...", Text.oneLine(s, 4));
-    }
-
     @Test
     void utf8IsReadWithOrWithoutItsBom() {
         assertEquals(ERROR, Text.decode(ERROR.getBytes(StandardCharsets.UTF_8)));

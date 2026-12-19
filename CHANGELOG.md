@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line of the answer, so "not found" answers can be told apart, and shows the arguments as the model sent them, before
   jnav corrects names like `projectDir`. Long values, such as a pasted build output, are cut to 300 characters, and all
   arguments of a call to 2000.
-- Messages the MCP server rejects are now logged too: lines that are not JSON, messages and batch elements that are not
-  requests, requests whose `method` is not a string, unknown methods.
+- Messages the MCP server rejects or ignores are now logged too: lines that are not JSON, messages and batch elements that
+  are not requests, a `method` that is missing, not a string or unknown.
 
 ### Fixed
 
