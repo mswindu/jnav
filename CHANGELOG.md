@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MCP server remembers where the members of a class are instead of its whole syntax tree: after lookups in 20 large JDK
   classes its Java heap holds about 100 MB instead of 350 MB. The first lookup in a large class is faster too, most of all in one
   with much documentation (`Character`: 0.15 s instead of 0.9 s).
+- The MCP server collects garbage after an answer if there is much of it. On JDK 25 and newer the memory goes back to the
+  system: with 300 jars, after lookups in 20 large classes, the server takes about 265 MB; before, between 270 and
+  470 MB from run to run.
 - Similar names for a class that was not found come faster when thousands of classes match (`Builder`).
 - Module directories of one build passed as `project_dir` share one index instead of about 30 MB each (300 jars).
 
