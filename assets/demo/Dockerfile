@@ -12,5 +12,5 @@ ENV PATH=/opt/java/openjdk/bin:/usr/share/maven/bin:$PATH
 RUN npm install -g @mswindu/jnav@latest
 COPY pom.xml /shop/
 COPY src /shop/src
-# Everything is downloaded and resolved here, so the recording has no pauses. The build fails on purpose.
-RUN cd /shop && (mvn -q compile || true) && jnav trust . && jnav status && jnav lookup ObjectMapper > /dev/null
+# Everything is downloaded and resolved here, so the recording has no pauses.
+RUN cd /shop && mvn -q compile && jnav trust . && jnav status && jnav lookup RestClient > /dev/null

@@ -3,5 +3,5 @@ package shop;
 import org.springframework.web.client.RestClient;
 
 class Orders {
-    RestClient client = RestClient.builder().baseUri("https://shop.example").build();
+    RestClient client = RestClient.builder().baseUrl("https://shop.example").build();
 }

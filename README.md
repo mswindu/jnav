@@ -16,19 +16,24 @@ No IDE, no network service: everything runs locally.
 [Changelog](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [Русская версия](https://github.com/mswindu/jnav/blob/main/README.ru.md)
 
-![The build fails on RestClient.Builder.baseUri, which does not exist; jnav explain-error shows baseUrl; the build passes](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
+![jnav lookup shows the methods of RestClient.Builder, the code of RestClient.create, and that List.reversed is not available in Java 17](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
 
 ## Example
 
-The build fails on a method that does not exist. jnav shows the ones that do:
+Before it writes code, an agent looks up the real method, in the version the project uses:
 
 ```
-$ jnav explain-error build.log
-[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
-    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
-      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
-      ...
-    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+$ jnav lookup "RestClient.create(String)"
+Method org.springframework.web.client.RestClient.create (4 overloads)
+From: org.springframework:spring-web:7.0.10 (build: shop)
+
+Code: source (sources.jar)
+// org/springframework/web/client/RestClient.java, lines 153-161
+...
+static RestClient create(String baseUrl) {
+	return new DefaultRestClientBuilder().baseUrl(baseUrl).build();
+}
+...
 ```
 
 A JDK method is newer than the Java release of the project:
@@ -44,7 +49,18 @@ WARNING: reversed appeared in Java 21 and is NOT available in Java 17, which thi
 ...
 ```
 
-An agent gets the same answers through MCP, before it writes the code.
+The build fails on a method that does not exist. jnav shows the ones that do:
+
+```
+$ jnav explain-error build.log
+[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
+    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
+      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
+      ...
+    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+```
+
+An agent gets the same answers through MCP.
 
 ## Why
 

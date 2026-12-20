@@ -16,19 +16,24 @@ jnav — [MCP](https://modelcontextprotocol.io)-сервер и CLI. Агент 
 [Список изменений](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [English version](https://github.com/mswindu/jnav/blob/main/README.md)
 
-![Сборка падает на несуществующем RestClient.Builder.baseUri; jnav explain-error показывает baseUrl; сборка проходит](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
+![jnav lookup показывает методы RestClient.Builder, код RestClient.create и то, что List.reversed недоступен в Java 17](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
 
 ## Пример
 
-Сборка падает на методе, которого нет. jnav показывает те, что есть:
+Прежде чем писать код, агент смотрит настоящий метод — в той версии, что подключена к проекту:
 
 ```
-$ jnav explain-error build.log
-[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
-    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
-      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
-      ...
-    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+$ jnav lookup "RestClient.create(String)"
+Method org.springframework.web.client.RestClient.create (4 overloads)
+From: org.springframework:spring-web:7.0.10 (build: shop)
+
+Code: source (sources.jar)
+// org/springframework/web/client/RestClient.java, lines 153-161
+...
+static RestClient create(String baseUrl) {
+	return new DefaultRestClientBuilder().baseUrl(baseUrl).build();
+}
+...
 ```
 
 Метод JDK новее, чем версия Java в проекте:
@@ -44,7 +49,18 @@ WARNING: reversed appeared in Java 21 and is NOT available in Java 17, which thi
 ...
 ```
 
-Агент получает такие же ответы через MCP, ещё до того, как напишет код.
+Сборка падает на методе, которого нет. jnav показывает те, что есть:
+
+```
+$ jnav explain-error build.log
+[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
+    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
+      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
+      ...
+    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+```
+
+Агент получает такие же ответы через MCP.
 
 ## Зачем
 

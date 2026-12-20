@@ -1,12 +1,12 @@
-# The GIF of the READMEs. How to record it: see Dockerfile.
+# The GIF of the READMEs: what agents ask jnav most, before they write code. How to record it: see Dockerfile.
 Output demo.gif
 Set Shell bash
 Set FontSize 20
 Set Width 1280
-Set Height 560
+Set Height 600
 Set Padding 24
 Set Theme "Catppuccin Mocha"
-Set TypingSpeed 45ms
+Set TypingSpeed 40ms
 Set Framerate 12
 
 Hide
@@ -15,16 +15,28 @@ Enter
 Sleep 500ms
 Show
 
-Type "# The agent wrote RestClient.builder().baseUri(...) from memory"
+Type "# Which methods does this builder really have?"
 Enter
-Type "mvn -q compile 2>&1 | head -4"
+Type "jnav lookup RestClient.Builder | head -13"
 Enter
-Sleep 4s
-Type "mvn -q compile 2>&1 | jnav explain-error"
+Sleep 5s
+Hide
+Type "clear"
+Enter
+Show
+
+Type "# What does this one do, in the version my project uses?"
+Enter
+Type `jnav lookup "RestClient.create(String)"`
 Enter
 Sleep 6s
-Type "sed -i 's/baseUri/baseUrl/' src/main/java/shop/Orders.java"
+Hide
+Type "clear"
 Enter
-Type "mvn -q compile && echo It compiles."
+Show
+
+Type "# May I use this JDK method here?"
 Enter
-Sleep 4s
+Type "jnav lookup List.reversed | head -5"
+Enter
+Sleep 5s
