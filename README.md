@@ -11,7 +11,8 @@ all. With jnav the agent looks instead of guessing: one call returns the real si
 the very jars your Gradle or Maven build uses, also when there are no sources.
 
 jnav is an [MCP](https://modelcontextprotocol.io) server for Claude Code, Codex, Cursor and others, and a command line tool.
-Everything runs locally, without an IDE.
+Everything runs locally, without an IDE. Install it once if your agent writes Java with internal or fast-changing libraries:
+the agent calls jnav by itself.
 
 [Quick start](#quick-start) · [Documentation](#documentation) ·
 [Troubleshooting](https://github.com/mswindu/jnav/blob/main/docs/troubleshooting.md) ·
@@ -24,10 +25,10 @@ Everything runs locally, without an IDE.
 
 | The agent needs | Without jnav | With jnav |
 |---|---|---|
-| a class of your internal library | it cannot know it: it guesses, or unpacks jars | `java_lookup "BillingClient"`: its methods and code, decompiled if there are no sources |
-| a method of Spring, Jackson, ... | it writes what it remembers, maybe from another version | `java_lookup "RestClient.create(String)"`: signature, documentation and code from the version in your build |
+| a class of your internal library | it cannot know it: it guesses, or unpacks jars | `java_lookup "BillingClient"`: its methods; a short class with its whole code, decompiled if there are no sources |
+| a method of Spring, Jackson, ... | it often writes from memory, maybe for another version | `java_lookup "RestClient.create(String)"`: signature, documentation and code from the version in your build |
 | a JDK method | it may take one that is newer than the Java of the project | `java_lookup "List.reversed"`: "NOT available in Java 17, which this project compiles for" |
-| a configuration file inside a jar | it looks for the jar and unpacks it | `java_source "META-INF/spring/*.imports"`: the file |
+| a configuration file inside a jar | it looks for the jar and unpacks it | `java_source "META-INF/spring/*.imports"`: up to three matching files with their text, the others as a list |
 
 ## Tools
 
@@ -37,19 +38,12 @@ The agent calls it before it writes code that uses a library. The query can be i
 parameter types, a library, a package.
 
 - **Class** → its methods and fields; a short class → its whole code.
-- **Method or field** → its code and documentation.
-- **Library or package** → the classes in it.
+- **Method or field** → its code, and its documentation if there are sources; many overloads → their signatures.
+- **Library or package** → its classes; a large library → its packages.
 
-For example, the agent has to use `billing-client`, an internal library without sources. These are the same answers in a
-terminal:
+For example, the agent has to use `billing-client`, an internal library without sources. The same in a terminal:
 
 ```
-$ jnav lookup billing-client
-Library com.acme:billing-client:3.2.0 (build: shop)
-Code: no sources, classes are decompiled on request
-5 classes (nested ones not counted):
-com.acme.billing: BillingClient, BillingGateway, ChargeRequest, Money, Receipt
-
 $ jnav lookup BillingClient.charge
 Method com.acme.billing.BillingClient.charge
 From: com.acme:billing-client:3.2.0 (build: shop)
@@ -125,6 +119,8 @@ the Vineflower decompiler. More: [How it works](https://github.com/mswindu/jnav/
 ## Limits
 
 - Only libraries and the JDK: for a class of your own project jnav answers with the path to its source file.
+- The code of JDK classes comes from the JDK that jnav runs on. API newer than the Java release of the project is marked
+  `NOT available in Java N`.
 - Libraries written in Kotlin or another JVM language are shown decompiled to Java, even if their sources are published.
 - `Note: results may be incomplete` in an answer means that some dependencies are not resolved. "Not found" **without** this
   note means that the class is not on the project's classpath, with these exceptions: Android libraries (`.aar`),
