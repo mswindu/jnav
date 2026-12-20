@@ -20,6 +20,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -202,6 +203,18 @@ public final class TestBuilds {
     public static Path settingsGradle(Path dir, String content) throws IOException {
         Files.createDirectories(dir);
         return Files.writeString(dir.resolve("settings.gradle"), content + "\n// " + dir.toAbsolutePath() + "\n");
+    }
+
+    /** Every file below {@code dir} with its content, to show that jnav changed nothing in a project. */
+    public static Map<String, String> files(Path dir) throws IOException {
+        Map<String, String> out = new TreeMap<>();
+        try (Stream<Path> all = Files.walk(dir)) {
+            for (Path p : all.toList()) {
+                String name = dir.relativize(p).toString().replace('\\', '/');
+                out.put(name, Files.isDirectory(p) ? "(directory)" : new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1));
+            }
+        }
+        return out;
     }
 
     private static void compile(Path classes, List<String> sources) {

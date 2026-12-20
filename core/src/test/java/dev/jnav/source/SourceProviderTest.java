@@ -285,4 +285,21 @@ class SourceProviderTest {
             assertEquals(1, files.count(), "the code is cached");
         }
     }
+
+    /** Each CLI command and each agent is a process of its own: they share the decompiled code through the disk. */
+    @Test
+    void anotherProcessReadsTheDecompiledCodeFromTheDisk() throws Exception {
+        ClassRef ref = classWithoutSources("Stored");
+        assertEquals(SourceProvider.Status.TEXT, SourceProvider.find(ref).status());
+        synchronized (SourceProvider.CACHE) {
+            SourceProvider.CACHE.clear();
+        }
+        DecompilerAccess.use((container, top) -> {
+            throw new IllegalStateException("decompiled again");
+        });
+        SourceProvider.Found again = SourceProvider.find(ref);
+        assertEquals(SourceProvider.Status.TEXT, again.status());
+        assertTrue(again.text().text.contains("class Stored"), again.text().text);
+        assertEquals(SourceText.Origin.DECOMPILED, again.text().origin);
+    }
 }

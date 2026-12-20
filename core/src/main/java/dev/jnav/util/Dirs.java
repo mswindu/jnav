@@ -8,6 +8,7 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /** Per-user directories for cache and config, following each OS's conventions. */
 public final class Dirs {
@@ -23,9 +24,13 @@ public final class Dirs {
         return OS.contains("mac");
     }
 
-    static String env(String name) {
-        String v = System.getenv(name);
-        return v == null || v.isBlank() ? null : v;
+    private static String env(String name) {
+        return value(System::getenv, name);
+    }
+
+    private static String value(UnaryOperator<String> env, String name) {
+        String v = env.apply(name);
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     /**
@@ -45,19 +50,24 @@ public final class Dirs {
         return Path.of(System.getProperty("user.home"));
     }
 
+    /** The launcher has the same rules (cacheDir in npm/bin/jnav.js): cache-dirs.json of the tests holds both to them. */
     public static Path cacheDir() {
-        String v = env("JNAV_CACHE_DIR");
+        return cacheDir(System::getenv, home());
+    }
+
+    static Path cacheDir(UnaryOperator<String> env, Path home) {
+        String v = value(env, "JNAV_CACHE_DIR");
         if (v != null) return Path.of(v);
-        v = env("JNAV_HOME");
+        v = value(env, "JNAV_HOME");
         if (v != null) return Path.of(v, "cache");
         if (isWindows()) {
-            String local = env("LOCALAPPDATA");
-            Path base = local != null ? Path.of(local) : home().resolve("AppData").resolve("Local");
+            String local = value(env, "LOCALAPPDATA");
+            Path base = local != null ? Path.of(local) : home.resolve("AppData").resolve("Local");
             return base.resolve("jnav").resolve("cache");
         }
-        if (isMac()) return home().resolve("Library").resolve("Caches").resolve("jnav");
-        String xdg = env("XDG_CACHE_HOME");
-        return (xdg != null ? Path.of(xdg) : home().resolve(".cache")).resolve("jnav");
+        if (isMac()) return home.resolve("Library").resolve("Caches").resolve("jnav");
+        String xdg = value(env, "XDG_CACHE_HOME");
+        return (xdg != null ? Path.of(xdg) : home.resolve(".cache")).resolve("jnav");
     }
 
     /**

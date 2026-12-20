@@ -18,6 +18,7 @@ node --test tools/docs.test.mjs         # user docs: links, both languages alike
 node tools/regress.mjs                  # compares this tree's answers with those of the commit where it left origin/main
 node tools/regress.mjs v0.6.0           # the same against a release; two refs compare two versions
 node --test tools/regress.test.mjs      # tests of that comparison, no JVM
+node tools/coverage.mjs                 # which lines no test runs, core and launcher (Node.js 22.5+); core only: mvn test -Pcoverage
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -38,7 +39,8 @@ size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs ex
 with JDK 21 + Node 20 and JDK 25 + Node 24, and on macOS with JDK 25, against the package installed from the `.tgz`;
 failures show up as annotations in the run summary; a second run with `--roots` starts the server in an empty
 directory and passes the project through MCP roots. `regress.yml` runs `tools/regress.mjs` for every pull request and
-every push to `main`, with the report in the run summary. `release.yml` runs the same CI before publishing that package.
+every push to `main`, with the report in the run summary; `coverage.yml` does the same with `tools/coverage.mjs` and, on `main`, pushes the number of the
+README badge to the branch `badges` (no threshold: write a test for a risk, not for the number). `release.yml` runs the same CI before publishing that package.
 Run the unit tests on JDK 21 too when touching JDK handling: the local default JDK is usually newer and hides
 release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
 
@@ -82,7 +84,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   `init-harness.cjs`, which fakes Java and the core), `check.test.mjs`, `launcher.test.mjs` (JVM flags, choice of Java),
   `docs.test.mjs` (README and `docs/`), `regress.mjs` (two versions of jnav answer the same ~9,500 questions; `regress/questions.mjs`
   = what is asked, `invented.txt` = invented methods, `answers.mjs` = reading answers, `compare.mjs` = judging and the report;
-  `regress.test.mjs`).
+  `regress.test.mjs`), `coverage.mjs` (JaCoCo and Node reports as one table, the badge; `coverage.test.mjs`).
   `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog, toolchain 17, extra source set) and
   multi-module Maven with an uninstalled sibling module. `testprojects/libraries/` — the pinned libraries `regress.mjs` asks about.
 

@@ -1,0 +1,14 @@
+[
+  {"os": ["windows"], "home": "C:\\Users\\me", "env": {}, "cache": "C:\\Users\\me\\AppData\\Local\\jnav\\cache"},
+  {"os": ["windows"], "home": "C:\\Users\\me", "env": {"LOCALAPPDATA": "D:\\local", "XDG_CACHE_HOME": "D:\\xdg"}, "cache": "D:\\local\\jnav\\cache"},
+  {"os": ["windows"], "home": "C:\\Users\\me", "env": {"JNAV_HOME": "D:\\my jnav", "LOCALAPPDATA": "D:\\local"}, "cache": "D:\\my jnav\\cache"},
+  {"os": ["windows"], "home": "C:\\Users\\me", "env": {"JNAV_HOME": "D:\\jnav", "JNAV_CACHE_DIR": "E:\\cache"}, "cache": "E:\\cache"},
+  {"os": ["windows"], "home": "C:\\Users\\me", "env": {"JNAV_HOME": " D:\\jnav ", "JNAV_CACHE_DIR": "  "}, "cache": "D:\\jnav\\cache"},
+  {"os": ["mac"], "home": "/Users/me", "env": {"XDG_CACHE_HOME": "/xdg"}, "cache": "/Users/me/Library/Caches/jnav"},
+  {"os": ["linux"], "home": "/home/me", "env": {}, "cache": "/home/me/.cache/jnav"},
+  {"os": ["linux"], "home": "/home/me", "env": {"XDG_CACHE_HOME": "/xdg", "LOCALAPPDATA": "/local"}, "cache": "/xdg/jnav"},
+  {"os": ["linux"], "home": "/home/me", "env": {"XDG_CACHE_HOME": ""}, "cache": "/home/me/.cache/jnav"},
+  {"os": ["mac", "linux"], "home": "/home/me", "env": {"JNAV_HOME": "/my jnav", "XDG_CACHE_HOME": "/xdg"}, "cache": "/my jnav/cache"},
+  {"os": ["mac", "linux"], "home": "/home/me", "env": {"JNAV_HOME": "/jnav", "JNAV_CACHE_DIR": "/cache"}, "cache": "/cache"},
+  {"os": ["mac", "linux"], "home": "/home/me", "env": {"JNAV_HOME": " /jnav ", "JNAV_CACHE_DIR": "  "}, "cache": "/jnav/cache"}
+]

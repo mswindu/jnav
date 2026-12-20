@@ -138,7 +138,7 @@ class LookupDepsTest {
         String publicOnly = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.big.Big", false, Style.CLI);
         String all = Lookup.run(ws.index(Duration.ofSeconds(10)), ws, "org.big.Big", true, Style.CLI);
         assertFalse(publicOnly.contains("secret()"), publicOnly);
-        assertTrue(publicOnly.contains("(public and protected members; private ones with all_members=true)"), publicOnly);
+        assertTrue(publicOnly.contains("(public and protected members; private ones with --all)"), publicOnly);
         assertTrue(all.contains("private int secret()"), all);
     }
 

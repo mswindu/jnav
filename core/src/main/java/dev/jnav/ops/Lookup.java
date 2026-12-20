@@ -165,7 +165,7 @@ public final class Lookup {
         if (whole == null) members.addOwn(cm, all);
         members.addInherited(inherited);
         members.appendTo(sb, ref, st);
-        if (!all && whole == null) sb.append("(public and protected members; private ones with all_members=true)\n");
+        if (!all && whole == null) sb.append("(public and protected members; private ones with ").append(st.allMembers()).append(")\n");
 
         List<String> sups = new ArrayList<>();
         for (String s : cm.supertypes()) if (!s.equals("java.lang.Object")) sups.add(s.replace('$', '.'));

@@ -1,5 +1,8 @@
 package dev.jnav.build;
 
+import dev.jnav.TestBuilds;
+import dev.jnav.build.FakeTool.Rule;
+import dev.jnav.util.Dirs;
 import dev.jnav.util.Proc;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -8,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -256,5 +260,96 @@ class GradleResolverTest {
                 + line("FILE", file("x-sources.jar").toString()) + line("FILE", file("x-javadoc.jar").toString())
                 + line("FILE", file("native.dll").toString()) + line("FILE", file("X.JAR").toString()));
         assertEquals(List.of("X.JAR"), res.artifacts().stream().map(Artifact::coords).toList());
+    }
+
+    // ---- a run that Gradle does not finish as it should ----
+
+    private FakeTool gradle;
+
+    /** Resolves a project whose wrapper is a fake with these rules; the project must stay as it was. */
+    private ResolvedBuild resolve(Rule... rules) throws IOException {
+        Path root = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(root.resolve("settings.gradle"), "");
+        gradle = new FakeTool(dir.resolve("fake"));
+        gradle.script(root.resolve(Dirs.isWindows() ? "gradlew.bat" : "gradlew"), rules);
+        Map<String, String> before = TestBuilds.files(root);
+        ResolvedBuild b = GradleResolver.resolve(new BuildRoot(root, BuildRoot.Kind.GRADLE), "key", dir.resolve("work"));
+        assertEquals(before, TestBuilds.files(root), "jnav changed the project");
+        return b;
+    }
+
+    private Path projectFile() {
+        return dir.resolve("work/out/root.tsv");
+    }
+
+    private String jars(String... names) throws IOException {
+        StringBuilder sb = new StringBuilder(line("PROJECT", ":") + line("CONF", "compileClasspath"));
+        for (String n : names) sb.append(line("ART", "g:" + n + ":1", file(n + "-1.jar").toString()));
+        return sb.toString();
+    }
+
+    private static List<String> coords(ResolvedBuild b) {
+        return b.artifacts().stream().map(Artifact::coords).toList();
+    }
+
+    private static final String NO_TOOLCHAIN = line("FAIL", "compileClasspath",
+            "Cannot find a Java installation on your machine matching this tasks requirements: {languageVersion=11}");
+
+    @Test
+    void gradleWithoutTheConfigurationCacheOptionIsRunWithoutIt() throws IOException {
+        ResolvedBuild b = resolve(
+                Rule.fails("--no-configuration-cache", "\nFAILURE: Build failed with an exception.\n\n* What went wrong:\n"
+                        + "Problem configuring task ':jnavDeps' from command line.\n> Unknown command-line option '--no-configuration-cache'.\n"),
+                Rule.writes("", projectFile(), jars("lib")));
+        assertEquals(List.of("g:lib:1"), coords(b));
+        assertEquals(List.of(), b.failures());
+        assertEquals(2, gradle.calls().size(), gradle.calls().toString());
+    }
+
+    @Test
+    void withoutTheJdkOfTheToolchainTheListIsReadForItsVersion() throws IOException {
+        ResolvedBuild b = resolve(
+                Rule.writes("-PjnavJvm=" + Runtime.version().feature(), projectFile(), jars("lib")),
+                Rule.writes("", projectFile(), jars() + NO_TOOLCHAIN));
+        assertEquals(List.of("g:lib:1"), coords(b));
+        assertEquals(List.of(), b.failures());
+        assertTrue(b.notes().stream().anyMatch(n -> n.contains("toolchain JDK is not installed")), b.notes().toString());
+    }
+
+    @Test
+    void aSecondRunThatMissesTheToolchainTooIsNotTaken() throws IOException {
+        ResolvedBuild b = resolve(
+                Rule.writes("-PjnavJvm=", projectFile(), jars() + line("FAIL", "compileClasspath", "No matching toolchains found")),
+                Rule.writes("", projectFile(), jars() + NO_TOOLCHAIN));
+        assertEquals(2, gradle.calls().size(), gradle.calls().toString());
+        assertTrue(b.failures().get(0).contains("languageVersion=11"), b.failures().toString());
+        assertTrue(b.hint().contains("(toolchain) is not installed"), b.hint());
+        assertEquals(List.of(), b.notes());
+    }
+
+    @Test
+    void whatIsLeftToFixWithoutTheToolchainIsReported() throws IOException {
+        ResolvedBuild b = resolve(
+                Rule.writes("-PjnavJvm=", projectFile(), jars() + line("FAIL", "compileClasspath", "Could not GET 'https://repo.example/x.pom'. Connection refused")),
+                Rule.writes("", projectFile(), jars() + NO_TOOLCHAIN));
+        assertTrue(b.failures().get(0).contains("Connection refused"), b.failures().toString());
+        assertTrue(b.hint().contains("could not reach a repository"), b.hint());
+    }
+
+    @Test
+    void theJarsOfAFailedRunAreKeptAndTheListIsIncomplete() throws IOException {
+        ResolvedBuild b = resolve(new Rule("", Map.of(projectFile(), jars("lib")),
+                "FAILURE: Build failed with an exception.\n\n* What went wrong:\nA problem occurred evaluating project ':app'.\n\n* Try:\n> Run with --stacktrace\n", 1));
+        assertEquals(List.of("g:lib:1"), coords(b));
+        assertTrue(b.partial() && b.usable(), b.toString());
+        assertEquals(List.of("Gradle finished with errors: A problem occurred evaluating project ':app'."), b.failures());
+    }
+
+    @Test
+    void theReasonIsWhatGradleSaysWentWrongOrItsLastLines() {
+        assertEquals("Could not compile settings file.", GradleResolver.gradleError(
+                new Proc.Result(1, false, "x\n* What went wrong:\nCould not compile settings file.\n* Try:\nsomething")));
+        assertEquals("two | three", GradleResolver.gradleError(new Proc.Result(1, false, "two\n\nthree\n")));
+        assertEquals("exit code 7", GradleResolver.gradleError(new Proc.Result(7, false, "")));
     }
 }

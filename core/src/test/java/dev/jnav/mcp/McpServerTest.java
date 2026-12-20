@@ -642,4 +642,69 @@ class McpServerTest {
         String line = onlyLine(logged(m));
         assertTrue(line.length() < 1500, line.length() + ": " + line.substring(0, 200));
     }
+
+    private String answer(String message) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        server(bytes).loop(new BufferedReader(new StringReader(message)));
+        return bytes.toString(StandardCharsets.UTF_8).strip();
+    }
+
+    /** Some clients ask for everything, whatever the server's capabilities say, and give up on an error. */
+    @Test
+    void theServerHasNoResourcesAndNoPrompts() throws IOException {
+        Map<String, String> lists = Map.of("resources/list", "resources", "resources/templates/list", "resourceTemplates", "prompts/list", "prompts");
+        for (Map.Entry<String, String> e : lists.entrySet()) {
+            assertEquals("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"" + e.getValue() + "\":[]}}",
+                    answer("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + e.getKey() + "\"}"));
+        }
+        assertTrue(answer("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/guess\"}").contains("-32601"));
+        assertEquals("", answer("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/guess\"}"));
+        assertEquals("", answer("{\"jsonrpc\":\"2.0\",\"method\":\"tools/guess\"}"));
+    }
+
+    @Test
+    void aProjectDirThatIsNoPathIsExplained() {
+        JsonObject r = call("java_lookup", "{\"query\": \"Greeter\", \"project_dir\": \"bad\\u0000dir\"}");
+        assertTrue(isError(r));
+        assertTrue(text(r).startsWith("project_dir is not a valid path: "), text(r));
+        r = call("java_lookup", "{\"query\": \"Greeter\", \"project_dir\": \"file:\"}");
+        assertTrue(isError(r));
+        assertTrue(text(r).startsWith("project_dir is not a directory path or file: URI: "), text(r));
+    }
+
+    /** The project may have brought the link: following it would log in to that computer. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aLinkInTheProjectToAnotherComputerIsNotFollowed() throws IOException {
+        String local = Files.createDirectories(dir.resolve("far")).toAbsolutePath().toString();
+        Path link = dir.resolve("link");
+        try {
+            Files.createSymbolicLink(link, Path.of("\\\\localhost\\" + local.charAt(0) + "$" + local.substring(2)));
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "this user may not create links: " + e);
+        }
+        JsonObject r = call("java_lookup", "{\"query\": \"TimeUnit\", \"project_dir\": " + json(link) + "}");
+        assertTrue(isError(r), text(r));
+        assertTrue(text(r).startsWith("project_dir is a link to another computer: "), text(r));
+    }
+
+    /** Models send numbers and flags as text too. */
+    @Test
+    void numbersAndFlagsAreReadInTheFormsModelsSend() {
+        String source = "{\"name\": \"org.lib.Greeter\", \"from_line\": %s, \"to_line\": %s, \"project_dir\": " + json(project) + "}";
+        for (String[] lines : new String[][] {{"2", "4"}, {"\"2\"", "\"4\""}, {"2.0", "4.0"}, {"\" 2 \"", "4"}}) {
+            assertTrue(text(call("java_source", source.formatted(lines[0], lines[1]))).contains("Lines 2-4 of "), lines[0]);
+        }
+        JsonObject ignored = call("java_source", source.formatted("\"first\"", "null"));
+        assertFalse(isError(ignored), text(ignored));
+        assertTrue(text(ignored).contains("Lines 1-"), text(ignored));
+
+        String all = "{\"query\": \"java.util.ArrayList\", \"all_members\": %s, \"project_dir\": " + json(project) + "}";
+        for (String yes : List.of("true", "\"true\"", "\"Yes\"", "1")) {
+            assertFalse(text(call("java_lookup", all.formatted(yes))).contains("private ones with all_members=true"), yes);
+        }
+        for (String no : List.of("false", "\"no\"", "0", "null")) {
+            assertTrue(text(call("java_lookup", all.formatted(no))).contains("private ones with all_members=true"), no);
+        }
+    }
 }

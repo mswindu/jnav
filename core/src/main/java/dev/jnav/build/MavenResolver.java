@@ -114,6 +114,11 @@ public final class MavenResolver {
             // With a hint the raw text is only evidence: keep it short so the hint stays visible.
             String s = MavenErrors.summary(a.result.output(), hint != null ? 200 : 400);
             error = run.notStartedNote() + (s.isEmpty() ? "exit code " + a.result.exitCode() : s);
+        } else if (!a.result.ok() && !probed && res.failures.isEmpty()) {
+            // Maven broke off (out of memory, killed) without naming a module: the list it left has gaps. The extension
+            // writes its list whole or not at all.
+            String s = MavenErrors.summary(a.result.output(), 400);
+            res.failure("Maven finished with errors: " + (s.isEmpty() ? "exit code " + a.result.exitCode() : s));
         }
         notes.add(probed ? "ran " + run.launcherLabel() + " with jnav's Maven extension (no plugin ran, no module was built)"
                 : "ran " + run.launcherLabel() + ", maven-dependency-plugin " + run.pluginLabel());
@@ -246,12 +251,18 @@ public final class MavenResolver {
         private int launcher;
         private int version;
         private final List<String> notStarted = new ArrayList<>();
+        /** A plugin version was passed over because a repository could not be reached. */
+        private boolean networkDown;
 
         Runner(Path dir, MavenSetup setup, Path work) {
+            this(dir, setup, work, setup.launchers());
+        }
+
+        Runner(Path dir, MavenSetup setup, Path work, List<MavenSetup.Launcher> launchers) {
             this.dir = dir;
             this.setup = setup;
             this.work = work;
-            this.launchers = setup.launchers();
+            this.launchers = launchers;
             this.versions = pluginVersions(setup, dir);
         }
 
@@ -360,12 +371,15 @@ public final class MavenResolver {
                 if (!plugin) return r;
                 if (MavenErrors.pluginUnavailable(r.output()) && version + 1 < versions.size()) {
                     Log.info("maven: maven-dependency-plugin " + pluginLabel() + " cannot be used, trying the next version");
+                    networkDown |= MavenErrors.network(r.output());
                     version++;
                     continue;
                 }
-                // Remember only a version that worked in a healthy run: one picked while the repository was down
+                // The project's own version ("") is always a good choice: in a closed network it is there every time.
+                // Otherwise remember only a version that worked in a healthy run: one picked while the repository was down
                 // (e.g. an old copy in the local repository) would otherwise stay first after the network is back.
-                if (r.ok() || !MavenErrors.notStarted(r) && !MavenErrors.pluginUnavailable(r.output()) && !MavenErrors.network(r.output())) {
+                if ((!networkDown || v.isEmpty()) && (r.ok() || !MavenErrors.notStarted(r) && !MavenErrors.pluginUnavailable(r.output())
+                        && !MavenErrors.network(r.output()))) {
                     rememberPluginVersion(dir, v);
                 }
                 return r;

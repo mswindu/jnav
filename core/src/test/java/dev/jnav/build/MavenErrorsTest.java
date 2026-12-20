@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,5 +47,48 @@ class MavenErrorsTest {
         assertTrue(MavenErrors.notStarted(new Proc.Result(9009, false, "'mvn' is not recognized as an internal or external command")));
         assertFalse(MavenErrors.notStarted(new Proc.Result(1, false, "[ERROR] Failed to execute goal")));
         assertFalse(MavenErrors.notStarted(new Proc.Result(0, false, "")));
+    }
+
+    @Test
+    void everyWayToSayThatThePluginIsMissingIsRecognised() {
+        String plugin = "[ERROR] Plugin org.apache.maven.plugins:maven-dependency-plugin:3.8.1 ";
+        for (String line : new String[] {plugin + "or one of its dependencies could not be resolved",
+                plugin + "requires Maven version 3.6.3", plugin + "not found in any plugin repository: plugin not found",
+                "[ERROR] Error resolving version for plugin 'org.apache.maven.plugins:maven-dependency-plugin' from the repositories",
+                "[ERROR] No plugin found for prefix 'dependency' in the current project", plugin + ": unable to load the mojo 'list'",
+                plugin + ": Failed to read artifact descriptor", "[ERROR] Could not find goal 'list' in plugin org.apache.maven.plugins:maven-dependency-plugin:2.1"}) {
+            assertTrue(MavenErrors.pluginUnavailable("[INFO] x\n" + line + "\n"), line);
+        }
+        assertFalse(MavenErrors.pluginUnavailable("[ERROR] Plugin org.acme:other-plugin:1 or one of its dependencies could not be resolved"));
+    }
+
+    @Test
+    void theSummaryHoldsTheErrorsWithoutMavensAdviceAndPasswords() {
+        String out = """
+                [INFO] Scanning for projects...
+                [WARNING] something old
+                WARNING: A restricted method in java.lang.System has been called
+
+                [ERROR] Non-resolvable parent POM: http://bob:S3cret@repo.example/x
+                [ERROR] second
+                [ERROR]
+                [ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+                [ERROR] Re-run Maven using the -X switch to enable full debug logging.
+                [ERROR] For more information about the errors and possible solutions, please read the following articles:
+                [ERROR] [Help 1] http://cwiki.apache.org/confluence/x
+                [ERROR] -> [Help 1]
+                """;
+        assertEquals("[ERROR] Non-resolvable parent POM: http://***@repo.example/x | [ERROR] second", MavenErrors.summary(out, 400));
+        assertEquals("", MavenErrors.summary("[INFO] fine\n", 400));
+        assertTrue(MavenErrors.summary("[ERROR] " + "x".repeat(500), 100).length() <= 103);
+    }
+
+    @Test
+    void aMissingSettingsFileAndAMissingParentHaveHintsOfTheirOwn() {
+        MavenSetup s = MavenSetup.detect(dir);
+        assertTrue(MavenErrors.hint("[ERROR] Error executing Maven.\n[ERROR] The specified user settings file does not exist: /x/settings.xml", s)
+                .startsWith("the settings.xml Maven was given does not exist"));
+        assertTrue(MavenErrors.hint("[ERROR] Non-resolvable parent POM for g:a:1: Could not find artifact g:p:pom:1", s)
+                .startsWith("a parent or BOM POM could not be downloaded"));
     }
 }

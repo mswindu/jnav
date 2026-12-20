@@ -36,4 +36,15 @@ class ProjectClassesTest {
         assertEquals(List.of("g.dto.PageQuery"), pc.find("PageQuery.page"));
         assertTrue(pc.find("RestClient").isEmpty());
     }
+
+    /** POMs are read before the user trusts the project. */
+    @Test
+    void aPomWithADoctypeIsNotRead() throws IOException {
+        Path file = Files.writeString(root.resolve("secret.txt"), "secret");
+        Files.writeString(root.resolve("pom.xml"), "<!DOCTYPE project [<!ENTITY x SYSTEM \"" + file.toUri() + "\">]>"
+                + "<project><groupId>g</groupId><artifactId>&x;</artifactId></project>");
+        ProjectClasses pc = ProjectClasses.scan(List.of(new BuildRoot(root, BuildRoot.Kind.MAVEN)));
+        assertFalse(pc.isModule(root, "g:secret:1"));
+        assertFalse(pc.isModule(root, "g::1"));
+    }
 }

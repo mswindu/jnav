@@ -72,7 +72,7 @@ class WholeClassTest {
     }
 
     private static void assertMemberList(String out) {
-        assertTrue(out.contains("(public and protected members; private ones with all_members=true)"), out);
+        assertTrue(out.contains("(public and protected members; private ones with --all)"), out);
         assertTrue(out.contains("Next: jnav lookup "), out);
         assertFalse(out.contains("The whole class"), out);
     }
@@ -87,7 +87,7 @@ class WholeClassTest {
         assertTrue(out.contains("    private static Duration cut(Duration d) {"), out);
         assertFalse(out.contains("Copyright"), out);
         // nothing is left to look up
-        assertFalse(out.contains("Methods (") || out.contains("Next:") || out.contains("all_members"), out);
+        assertFalse(out.contains("Methods (") || out.contains("Next:") || out.contains("--all"), out);
     }
 
     @Test

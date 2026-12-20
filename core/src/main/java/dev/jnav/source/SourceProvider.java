@@ -29,7 +29,8 @@ import java.util.concurrent.TimeoutException;
  */
 public final class SourceProvider {
     private static final int MEMORY_CACHE = 64;
-    private static final Map<String, SourceText> CACHE = new LinkedHashMap<>(MEMORY_CACHE, 0.75f, true) {
+    /** Not private: tests empty it, as a new process would start. */
+    static final Map<String, SourceText> CACHE = new LinkedHashMap<>(MEMORY_CACHE, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, SourceText> e) {
             return size() > MEMORY_CACHE;

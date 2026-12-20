@@ -161,6 +161,7 @@
             <!-- nor the developer's Maven setup: ~/.mavenrc, %USERPROFILE%\mavenrc_pre.cmd, MAVEN_ARGS -->
             <USERPROFILE>${project.build.directory}/test-home</USERPROFILE>
             <MAVEN_ARGS></MAVEN_ARGS>
+            <JNAV_PROJECT_DIR></JNAV_PROJECT_DIR>
           </environmentVariables>
           <systemPropertyVariables>
             <user.home>${project.build.directory}/test-home</user.home>
@@ -211,4 +212,36 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- mvn test -Pcoverage, or both languages at once: node tools/coverage.mjs -->
+    <profile>
+      <id>coverage</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.16</version>
+            <configuration>
+              <!-- not together with what an earlier run left in target/ -->
+              <append>false</append>
+              <excludes>
+                <!-- runs inside the user's Maven, a process of its own that JaCoCo does not see: MavenProbeTest checks it there -->
+                <exclude>**/mavenext/**</exclude>
+              </excludes>
+            </configuration>
+            <executions>
+              <execution><goals><goal>prepare-agent</goal></goals></execution>
+              <execution>
+                <id>report</id>
+                <phase>test</phase>
+                <goals><goal>report</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
