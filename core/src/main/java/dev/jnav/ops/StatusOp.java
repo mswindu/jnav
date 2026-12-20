@@ -33,11 +33,17 @@ public final class StatusOp {
             sb.append('\n');
             if (b.result != null && b.result.artifacts() != null) {
                 List<Artifact> as = b.result.artifacts();
+                List<String> absent = ws.absentJars(b).stream().map(Artifact::coords).toList();
                 long withSources = as.stream().filter(a -> a.sources() != null).count();
-                sb.append("    jars: ").append(as.size()).append(", with sources from the build: ").append(withSources)
+                sb.append("    jars: ").append(as.size() - absent.size()).append(", with sources from the build: ").append(withSources)
                         .append(", resolved: ").append(Instant.ofEpochMilli(b.result.timestamp())).append('\n');
                 sb.append("    compiles for Java: ").append(b.result.javaRelease() == null ? "unknown (JDK API is not checked)" : b.result.javaRelease())
                         .append('\n');
+                if (!absent.isEmpty()) {
+                    sb.append("    named in the build files but missing (").append(absent.size()).append("): ")
+                            .append(String.join(", ", absent.subList(0, Math.min(10, absent.size()))))
+                            .append(absent.size() > 10 ? ", ..." : "").append('\n');
+                }
                 List<String> f = b.result.failures();
                 if (f != null && !f.isEmpty()) {
                     sb.append("    not resolved (").append(f.size()).append("):\n");

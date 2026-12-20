@@ -82,6 +82,13 @@ test('builds: not allowed, not resolved, resolved with gaps', () => {
   assert.match(r.out, /3 problem\(s\)/);
 });
 
+test('a jar that the build names but that does not exist is mentioned, not a problem', () => {
+  const sb = sandbox();
+  const r = doctor(sb, [], { probe: probe(sb.project, build('/a', { missingJars: ['libs/gone.jar'] }), build('/b', { missingJars: [] })) });
+  assert.match(r.out, /ok +Maven build \/a: dependencies resolved; jars it names do not exist \(yet\): libs\/gone\.jar\n/);
+  assert.match(r.out, /ok +Maven build \/b: dependencies resolved\n/);
+});
+
 test('a trusted directory that covers everything is a problem', () => {
   const sb = sandbox();
   const r = doctor(sb, [], { probe: [{ dir: sb.project, builds: [] }, { broadTrust: [{ path: '/home/me', reason: 'it is your home directory' }] }] });

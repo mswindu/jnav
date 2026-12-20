@@ -2,6 +2,8 @@ package dev.jnav.build;
 
 import dev.jnav.TestBuilds;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
@@ -332,5 +334,48 @@ class ClasspathCacheTest {
         String key = BuildInputs.key(root);
         ClasspathCache.store(root, result(key, System.currentTimeMillis(), List.of("Could not GET 'http://bob:S3cretPw@h/x'")));
         assertEquals(List.of("Could not GET 'http://***@h/x'"), ClasspathCache.load(key, root).failures());
+    }
+
+    /** A folder of the copy may be a link to another computer, which must not be contacted before the copy is trusted. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aJarBehindAFolderLinkedToTheNetworkIsNotTakenFromACopy() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String key = uniqueKey();
+        ClasspathCache.store(a, list(a, key, dep(file(a.dir().resolve("repo/x-1.jar")), null)));
+        String local = file(dir.resolve("share/x-1.jar")).getParent().toAbsolutePath().toString();
+        Path share = Path.of("\\\\localhost\\" + local.charAt(0) + "$" + local.substring(2));
+        assumeTrue(Files.isRegularFile(share.resolve("x-1.jar")), "no access to " + share);
+        try {
+            Files.createSymbolicLink(b.dir().resolve("repo"), share);
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "cannot create links here: " + e);
+        }
+        assertNull(ClasspathCache.load(key, b));
+    }
+
+    /** One checkout has built the jar, another has not: the list is the same, so neither makes the other run Gradle. */
+    @Test
+    void aJarNamedByFileMayBeMissingInACopy() throws IOException {
+        BuildRoot a = gradle(dir.resolve("p1/app"));
+        BuildRoot b = gradle(dir.resolve("p2/app"));
+        String rel = "gen/client.jar";
+        String key = uniqueKey();
+        Path built = file(a.dir().resolve(rel));
+        ClasspathCache.store(a, list(a, key, TestBuilds.localJar(rel, built)));
+
+        ResolvedBuild inB = ClasspathCache.load(key, b);
+        assertNotNull(inB);
+        Artifact moved = TestBuilds.localJar(rel, b.dir().resolve(rel));
+        assertEquals(List.of(moved), inB.artifacts());
+        assertEquals(List.of(moved), inB.absentJars(b.dir()));
+        assertEquals(List.of(), ClasspathCache.load(key, a).absentJars(a.dir()));
+
+        file(b.dir().resolve(rel));
+        assertEquals(List.of(), inB.absentJars(b.dir()));
+        Files.delete(built); // gradle clean
+        assertNotNull(ClasspathCache.loadLast(a));
+        assertEquals(1, ClasspathCache.load(key, a).absentJars(a.dir()).size());
     }
 }

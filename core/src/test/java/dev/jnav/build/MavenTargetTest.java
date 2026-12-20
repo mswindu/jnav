@@ -51,7 +51,7 @@ class MavenTargetTest {
                 "CONF\ttestRuntimeClasspath", "ART\tg:a:1\t" + jar), java.nio.charset.StandardCharsets.UTF_8);
         Files.writeString(out.resolve("_app.tsv"), "PROJECT\t:app\t/x/app\nRELEASE\t1.8\n", java.nio.charset.StandardCharsets.UTF_8);
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, root);
         List<Artifact> as = res.artifacts();
         assertEquals(Artifact.TEST_RUNTIME, as.get(0).rank());
         assertEquals("testRuntimeClasspath", as.get(0).scope());

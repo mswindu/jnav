@@ -12,6 +12,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Reading the files the init script writes (one {@code .tsv} per Gradle project). */
 class GradleResolverTest {
@@ -50,7 +51,7 @@ class GradleResolverTest {
                 + line("ART", "org.extra:extra:3", extra));
 
         Resolution res = new Resolution();
-        assertEquals(2, GradleResolver.parseOutput(out, res));
+        assertEquals(2, GradleResolver.parseOutput(out, res, dir));
 
         assertEquals(List.of(
                 new Artifact("org.core:core:1", core, coreSources, Artifact.MAIN_COMPILE, "compileClasspath"),
@@ -72,7 +73,7 @@ class GradleResolverTest {
                 + line("ART", "org.dir:dir:1", Files.createDirectories(dir.resolve("classes.jar")).toString()));
 
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertEquals(List.of(), res.artifacts());
     }
 
@@ -105,7 +106,7 @@ class GradleResolverTest {
                 + line("FAIL", "compileClasspath", "Could not resolve org.x:y:1."));
 
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertEquals(List.of("project :app, configuration compileClasspath: Could not resolve org.x:y:1."), res.failures);
     }
 
@@ -127,7 +128,7 @@ class GradleResolverTest {
         Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", root.toString()));
         Files.writeString(out.resolve("lib.tsv"), line("PROJECT", ":lib", dir.resolve("lib").toString()));
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertTrue(GradleResolver.leavesRoot(res, root));
     }
 
@@ -139,7 +140,7 @@ class GradleResolverTest {
         Files.writeString(out.resolve("sub.tsv"), line("PROJECT", ":sub", root.resolve("sub").toString()));
         Files.writeString(out.resolve("x.tsv"), line("PROJECT", ":x", root.resolve("x").toString()));
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertFalse(GradleResolver.leavesRoot(res, root));
     }
 
@@ -150,7 +151,7 @@ class GradleResolverTest {
         Files.writeString(out.resolve("root.tsv"), line("PROJECT", ":", root.toString()));
         Files.writeString(out.resolve("app2.tsv"), line("PROJECT", ":app2", dir.resolve("app2").toString()));
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertTrue(GradleResolver.leavesRoot(res, root));
     }
 
@@ -160,7 +161,100 @@ class GradleResolverTest {
         Files.writeString(out.resolve("root.tsv"), "PROJECT\t:\t" + dir + "\n"
                 + "FAIL\tcompileClasspath\tCould not get resource 'http://bob:S3cretPw@h/x.pom'\n");
         Resolution res = new Resolution();
-        GradleResolver.parseOutput(out, res);
+        GradleResolver.parseOutput(out, res, dir);
         assertTrue(res.failures.get(0).contains("'http://***@h/x.pom'"), res.failures.toString());
+    }
+
+    // ---- jars the build names by file ----
+
+    /** Writes the files Gradle's projects would write; each text is one project. */
+    private Resolution parsed(Path root, String... projects) throws IOException {
+        Path out = Files.createTempDirectory(dir, "out");
+        for (int i = 0; i < projects.length; i++) Files.writeString(out.resolve("p" + i + ".tsv"), projects[i]);
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res, root);
+        return res;
+    }
+
+    @Test
+    void aJarNamedByFileIsLabelledWithItsPathInTheBuild() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app/mod/libs")).getParent().getParent();
+        String one = Files.write(root.resolve("mod/libs/one.jar"), new byte[0]).toString();
+        String shared = file("shared.jar").toString();
+        Resolution res = parsed(root, line("PROJECT", ":mod", root.resolve("mod").toString())
+                + line("CONF", "testCompileClasspath") + line("FILE", one)
+                + line("CONF", "compileClasspath") + line("FILE", one)
+                + line("CONF", "runtimeClasspath") + line("FILE", shared));
+        assertEquals(List.of(
+                new Artifact("mod/libs/one.jar", one, null, Artifact.MAIN_COMPILE, "compileClasspath", true),
+                new Artifact("shared.jar", shared, null, Artifact.MAIN_RUNTIME, "runtimeClasspath", true)),
+                res.artifacts());
+        assertEquals(List.of(), res.failures);
+    }
+
+    /** On macOS the temporary directory is a link, and Gradle reports the path behind it. */
+    @Test
+    void theLabelIsThePathInTheBuildAlsoWhenTheBuildIsOpenedThroughALink() throws IOException {
+        Path real = Files.createDirectories(dir.resolve("real/libs")).getParent().toRealPath();
+        Path link = dir.resolve("link");
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "cannot create links here: " + e);
+        }
+        Resolution res = parsed(link, line("CONF", "compileClasspath") + line("FILE", real.resolve("libs/one.jar").toString()));
+        assertEquals(List.of("libs/one.jar"), res.artifacts().stream().map(Artifact::coords).toList());
+    }
+
+    @Test
+    void aJarNamedByFileStaysOnTheListWhenItDoesNotExist() throws IOException {
+        String gone = dir.resolve("build/gen/client.jar").toString();
+        Resolution res = parsed(dir, line("CONF", "compileClasspath") + line("FILE", gone)
+                + line("CONF", "runtimeClasspath") + line("FILE", gone));
+        assertEquals(List.of(new Artifact("build/gen/client.jar", gone, null, Artifact.MAIN_COMPILE, "compileClasspath", true)),
+                res.artifacts());
+        assertEquals(List.of(), res.failures);
+    }
+
+    @Test
+    void theJarOfAProjectOfTheBuildIsNotADependency() throws IOException {
+        String built = file("app.jar").toString();
+        String unbuilt = dir.resolve("lib/build/libs/lib.jar").toString();
+        String other = file("other.jar").toString();
+        Resolution res = parsed(dir, line("CONF", "testCompileClasspath") + line("FILE", built) + line("FILE", unbuilt)
+                        + line("FILE", other) + line("OWN", built),
+                line("OWN", unbuilt)); // a project read after the one that names its jar
+        assertEquals(List.of("other.jar"), res.artifacts().stream().map(Artifact::coords).toList());
+    }
+
+    /** {@code compileOnly files(configurations.shade)}: the jars of a configuration, named by file in another. */
+    @Test
+    void aJarOfARepositoryNamedByFileKeepsItsCoordinates() throws IOException {
+        String first = file("first.jar").toString();
+        String second = file("second.jar").toString();
+        Resolution res = parsed(dir, line("CONF", "compileClasspath") + line("FILE", first)
+                + line("CONF", "runtimeClasspath") + line("ART", "g:first:1", first) + line("ART", "g:second:1", second)
+                + line("CONF", "testCompileClasspath") + line("FILE", second)
+                + line("SRC", "g:first:1", file("first-sources.jar").toString()));
+        assertEquals(List.of(
+                new Artifact("g:first:1", first, dir.resolve("first-sources.jar").toString(), Artifact.MAIN_COMPILE, "compileClasspath"),
+                new Artifact("g:second:1", second, null, Artifact.MAIN_RUNTIME, "runtimeClasspath")), res.artifacts());
+    }
+
+    /** Of two jars with the same class the compiler takes the first one. */
+    @Test
+    void theOrderOfTheClasspathIsKept() throws IOException {
+        Resolution res = parsed(dir, line("CONF", "compileClasspath") + line("FILE", file("z.jar").toString())
+                + line("ART", "g:m:1", file("m.jar").toString()) + line("FILE", file("a.jar").toString()));
+        assertEquals(List.of("z.jar", "g:m:1", "a.jar"), res.artifacts().stream().map(Artifact::coords).toList());
+    }
+
+    @Test
+    void filesThatHoldNoClassesOfALibraryAreSkipped() throws IOException {
+        Path classes = Files.createDirectories(dir.resolve("build/classes/java/main"));
+        Resolution res = parsed(dir, line("CONF", "compileClasspath") + line("FILE", classes.toString())
+                + line("FILE", file("x-sources.jar").toString()) + line("FILE", file("x-javadoc.jar").toString())
+                + line("FILE", file("native.dll").toString()) + line("FILE", file("X.JAR").toString()));
+        assertEquals(List.of("X.JAR"), res.artifacts().stream().map(Artifact::coords).toList());
     }
 }

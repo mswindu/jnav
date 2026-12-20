@@ -32,14 +32,16 @@ public final class ClassIndex {
     private final Map<Container, List<Container.Use>> uses;
     /** The class list each container gave when this index was built, to notice a jar re-read since then. */
     private final Map<Container, List<String>> listed;
+    private final Map<Container, Set<String>> leftOut;
     private final Map<String, List<ClassRef>> byName = new HashMap<>();
     private final Map<String, List<String>> bySimpleLower = new HashMap<>();
 
     private ClassIndex(List<Container> containers, Map<Container, List<Container.Use>> uses,
-                       Map<Container, List<String>> listed) {
+                       Map<Container, List<String>> listed, Map<Container, Set<String>> leftOut) {
         this.containers = containers;
         this.uses = uses;
         this.listed = listed;
+        this.leftOut = leftOut;
     }
 
     /**
@@ -47,17 +49,24 @@ public final class ClassIndex {
      *             with its best rank
      */
     public static ClassIndex build(List<Container> containers, Map<Container, List<Container.Use>> uses) {
+        return build(containers, uses, Map.of());
+    }
+
+    /** @param leftOut classes (internal names) of a container that are not to be found in it */
+    public static ClassIndex build(List<Container> containers, Map<Container, List<Container.Use>> uses,
+                                   Map<Container, Set<String>> leftOut) {
         // One call per container: a second one could already see a jar re-read by another workspace.
         Map<Container, List<String>> listed = new ConcurrentHashMap<>();
         containers.parallelStream().forEach(c -> listed.put(c, c.classNames()));
         Map<Container, List<Container.Use>> byContainer = new HashMap<>();
         uses.forEach((c, us) -> byContainer.put(c, bestPerBuild(us)));
-        ClassIndex shared = shared(containers, byContainer, listed);
+        ClassIndex shared = shared(containers, byContainer, listed, leftOut);
         if (shared != null) return shared;
-        ClassIndex ix = new ClassIndex(List.copyOf(containers), Map.copyOf(byContainer), Map.copyOf(listed));
+        ClassIndex ix = new ClassIndex(List.copyOf(containers), Map.copyOf(byContainer), Map.copyOf(listed), Map.copyOf(leftOut));
         for (Container c : containers) {
+            Set<String> skip = leftOut.getOrDefault(c, Set.of());
             for (String internal : listed.get(c)) {
-                if (isAnonymousOrLocal(internal)) continue;
+                if (isAnonymousOrLocal(internal) || skip.contains(internal)) continue;
                 String bin = internal.replace('/', '.');
                 List<ClassRef> refs = ix.byName.get(bin);
                 if (refs == null) {
@@ -70,7 +79,7 @@ public final class ClassIndex {
         }
         synchronized (SHARED) {
             // built without the lock, other workspaces must not wait for it: an equal one may be there by now
-            ClassIndex same = shared(containers, byContainer, listed);
+            ClassIndex same = shared(containers, byContainer, listed, leftOut);
             if (same != null) return same;
             SHARED.add(new WeakReference<>(ix));
             return ix;
@@ -79,13 +88,13 @@ public final class ClassIndex {
 
     /** The index built before from the same class lists for the same builds, or null. */
     private static ClassIndex shared(List<Container> containers, Map<Container, List<Container.Use>> uses,
-                                     Map<Container, List<String>> listed) {
+                                     Map<Container, List<String>> listed, Map<Container, Set<String>> leftOut) {
         synchronized (SHARED) {
             for (Iterator<WeakReference<ClassIndex>> it = SHARED.iterator(); it.hasNext(); ) {
                 ClassIndex ix = it.next().get();
                 if (ix == null) it.remove();
                 // by reference: a jar that was re-read has a new list, see isCurrent
-                else if (ix.containers.equals(containers) && ix.uses.equals(uses)
+                else if (ix.containers.equals(containers) && ix.uses.equals(uses) && ix.leftOut.equals(leftOut)
                         && containers.stream().allMatch(c -> ix.listed.get(c) == listed.get(c))) return ix;
             }
             return null;

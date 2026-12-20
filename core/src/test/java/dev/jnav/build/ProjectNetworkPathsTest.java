@@ -167,4 +167,26 @@ class ProjectNetworkPathsTest {
             assumeTrue(false, "this user may not create links: " + e);
         }
     }
+
+    @Test
+    void aJarNamedByFileOnTheNetworkIsOpenedOnlyAfterTrust() throws IOException {
+        Path jar = Files.writeString(dir.resolve("share/lib.jar"), "");
+        Artifact named = new Artifact("lib.jar", share.resolve("lib.jar").toString(), null, 0, "compileClasspath", true);
+        ResolvedBuild list = new ResolvedBuild(project.toString(), "k", 0, List.of(named), List.of(), null, List.of(), 17, null);
+        assertTrue(Files.exists(jar));
+        assertEquals(List.of(named), list.absentJars(project));
+        Trust.add(project);
+        assertEquals(List.of(), list.absentJars(project));
+    }
+
+    @Test
+    void aFolderOfJarsLinkedToTheNetworkIsNotOpenedBeforeTrust() throws IOException {
+        Files.writeString(dir.resolve("share/lib.jar"), "");
+        link(project.resolve("libs"), share);
+        Artifact named = new Artifact("libs/lib.jar", project.resolve("libs/lib.jar").toString(), null, 0, "compileClasspath", true);
+        ResolvedBuild list = new ResolvedBuild(project.toString(), "k", 0, List.of(named), List.of(), null, List.of(), 17, null);
+        assertEquals(List.of(named), list.absentJars(project));
+        Trust.add(project);
+        assertEquals(List.of(), list.absentJars(project));
+    }
 }

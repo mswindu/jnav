@@ -372,4 +372,14 @@ class MavenProbeTest {
         assertTrue(r.failures().stream().anyMatch(f -> f.startsWith("module core: ") && f.contains("x:gone")), r.failures().toString());
         assertNotNull(r.hint(), r.toString());
     }
+
+    /** {@code <scope>system</scope>}: the jar is named by file and is on the compile classpath. */
+    @Test
+    void aSystemDependencyIsOnTheCompileClasspath() throws IOException {
+        Path lib = jar("app/libs/secret.jar");
+        Resolution res = new Resolution();
+        MavenProbe.parse(List.of("probe\t1", "dep\tcorp\tsecret\t\t1\tsystem\t" + lib, "end"), res, new ArrayList<>());
+        assertEquals(List.of(new Artifact("corp:secret:1", lib.toAbsolutePath().normalize().toString(), null,
+                Artifact.MAIN_COMPILE, "system")), res.artifacts());
+    }
 }

@@ -27,7 +27,7 @@ final class LibraryOutline {
             "META-INF/(MANIFEST\\.MF|INDEX\\.LIST|maven/.*|[^/]*\\.(SF|RSA|DSA|kotlin_module))|(.*/)?(LICENSE|NOTICE|DEPENDENCIES|AL2|LGPL)[^/]*",
             Pattern.CASE_INSENSITIVE);
 
-    /** {@code group:artifact:version}; a label without colons is an artifact without a group. */
+    /** {@code group:artifact:version}; a label without colons, the path of a jar, is an artifact without a group. */
     private record Coordinates(String group, String artifact, String version) {
         static Coordinates of(String text) {
             String[] parts = text.split(":");
@@ -35,8 +35,19 @@ final class LibraryOutline {
             return new Coordinates(parts[0], parts[1], parts.length > 2 ? parts[parts.length - 1] : "");
         }
 
+        boolean isPath() {
+            return group.isEmpty() && version.isEmpty();
+        }
+
         String library() {
-            return group + ":" + artifact;
+            return isPath() ? artifact : group + ":" + artifact;
+        }
+
+        /** What a query may call it, without {@code .jar}. */
+        List<String> names() {
+            if (!isPath()) return List.of(artifact, group + "." + artifact, artifact + "-" + version);
+            String path = withoutJar(artifact);
+            return List.of(path, path.substring(path.lastIndexOf('/') + 1));
         }
     }
 
@@ -53,7 +64,7 @@ final class LibraryOutline {
      * missing from the dependency list, see {@link Lookup#withNote}.
      */
     static String run(ClassIndex ix, String query, String note, Style st) {
-        String q = Query.stripWrapping(query.trim()).replaceFirst("\\.jar$", "");
+        String q = withoutJar(Query.stripWrapping(query.trim()));
         List<Container> libraries = libraries(ix, q);
         if (!libraries.isEmpty()) return library(ix, q, libraries, st);
         if (isCoordinates(q)) return noLibrary(ix, q, note);
@@ -68,11 +79,14 @@ final class LibraryOutline {
         for (Container c : ix.containers()) {
             if (c.isJdk()) continue;
             Coordinates it = Coordinates.of(c.label());
-            List<String> names = q.contains(":") ? List.of(it.library())
-                    : List.of(it.artifact(), it.group() + "." + it.artifact(), it.artifact() + "-" + it.version());
+            List<String> names = q.contains(":") ? List.of(it.library()) : it.names();
             if (names.stream().anyMatch(n -> comparable(n).equals(wanted))) out.add(c);
         }
         return out;
+    }
+
+    private static String withoutJar(String name) {
+        return name.replaceFirst("(?i)\\.jar$", "");
     }
 
     /** Agents write an artifact as a package name: {@code com.acme.billing_client}. */
@@ -83,8 +97,15 @@ final class LibraryOutline {
     private static String library(ClassIndex ix, String q, List<Container> found, Style st) {
         Set<String> names = new LinkedHashSet<>();
         for (Container c : found) names.add(Coordinates.of(c.label()).library());
+        // two jars of one path are in two builds: no versions of one library, as their paths tell nothing about that
+        boolean samePath = names.size() == 1 && found.size() > 1 && Coordinates.of(found.get(0).label()).isPath();
+        if (samePath) {
+            StringBuilder sb = new StringBuilder(found.size() + " libraries are named '" + q + "'. Pass project_dir with the directory of the build you need:\n");
+            for (Container c : found) sb.append("- ").append(ix.where(c)).append('\n');
+            return sb.toString();
+        }
         if (names.size() > 1) {
-            StringBuilder sb = new StringBuilder(names.size() + " libraries are named '" + q + "'. Call again with the group of the one you need:\n");
+            StringBuilder sb = new StringBuilder(names.size() + " libraries are named '" + q + "'. Call again with the full name of the one you need:\n");
             for (Container c : found) sb.append("- ").append(ix.where(c)).append('\n');
             return sb.append("Example: ").append(st.lookup(names.iterator().next())).append('\n').toString();
         }

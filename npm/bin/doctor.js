@@ -84,7 +84,9 @@ function quoted(p) {
 function showBuild(b, ok, problem) {
   const text = `${b.tool} build ${b.root}`;
   const fix = `jnav init "${b.root}"`;
-  if (b.list === 'ready') ok(`${text}: dependencies resolved${b.trusted ? '' : '; jnav may not run it, so after a change of the build files they go out of date'}`);
+  // no problem to fix for sure: a task of the build may make them, or a build file names a jar that nobody needs
+  const missing = b.missingJars && b.missingJars.length ? `; jars it names do not exist (yet): ${b.missingJars.join(', ')}` : '';
+  if (b.list === 'ready') ok(`${text}: dependencies resolved${b.trusted ? '' : '; jnav may not run it, so after a change of the build files they go out of date'}${missing}`);
   else if (!b.trusted && b.tooBroad) {
     problem(`${text}: jnav may not run it, and ${b.tooBroad}`, `remove its build files if they are there by mistake, else jnav trust ${quoted(b.root)} --force`);
   } else if (!b.trusted) problem(`${text}: jnav may not run it`, fix);

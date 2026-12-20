@@ -1,6 +1,7 @@
 // jnav: lists external jars (and their sources) of every resolvable configuration of every project.
 // Results are written to the directory given by -PjnavOut, never into the project.
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.jvm.JvmLibrary
 import org.gradle.language.base.artifact.SourcesArtifact
@@ -54,13 +55,22 @@ allprojects { p ->
         } catch (Throwable ignored) {
             // unknown release
         }
+        // The jar of the project itself: another project may name it by file, files(tasks.jar), but it is no dependency.
+        def ownJar = null
+        try {
+            def jar = p.tasks.findByName('jar')
+            if (jar instanceof org.gradle.api.tasks.bundling.AbstractArchiveTask) ownJar = jar.archiveFile.get().asFile.absolutePath
+        } catch (Throwable ignored) {
+            // no such jar
+        }
         def views = []
         p.configurations.toList().each { c ->
             if (c.canBeResolved) {
                 try {
                     def coll = c.incoming.artifactView { v ->
                         v.lenient(true)
-                        v.componentFilter { id -> id instanceof ModuleComponentIdentifier }
+                        // not only modules: files('x.jar') and gradleApi() have other ids
+                        v.componentFilter { id -> !(id instanceof ProjectComponentIdentifier) }
                     }.artifacts
                     views << [c.name, coll]
                 } catch (Throwable e) {
@@ -74,6 +84,7 @@ allprojects { p ->
             new File(jnavOut, fileName).withWriter('UTF-8') { w ->
                 w.write("PROJECT\t${projectPath}\t${projectDir}\n")
                 if (release != null) w.write("RELEASE\t${release}\n")
+                if (ownJar != null) w.write("OWN\t${ownJar}\n")
                 views.each { pair ->
                     def name = pair[0]
                     def coll = pair[1]
@@ -88,6 +99,8 @@ allprojects { p ->
                             if (id instanceof ModuleComponentIdentifier) {
                                 w.write("ART\t${id.group}:${id.module}:${id.version}\t${a.file.absolutePath}\n")
                                 ids << id
+                            } else if (!(id instanceof ProjectComponentIdentifier)) {
+                                w.write("FILE\t${a.file.absolutePath}\n")
                             }
                         }
                         coll.failures.each { e -> w.write("FAIL\t${name}\t${jnavOneLine(e)}\n") }
