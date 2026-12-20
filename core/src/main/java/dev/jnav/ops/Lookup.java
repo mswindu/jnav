@@ -7,7 +7,6 @@ import dev.jnav.index.Container;
 import dev.jnav.source.Members;
 import dev.jnav.source.SourceProvider;
 import dev.jnav.source.SourceText;
-import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -16,12 +15,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /** {@code java_lookup}: class outline or member code in one call, from a forgiving query. */
@@ -288,22 +283,12 @@ public final class Lookup {
         return sb.toString();
     }
 
-    static String noSuchMember(Resolver rs, ClassRef ref, String member, Style st) throws IOException {
-        ClassModel cm = ClassModel.read(ref);
-        StringBuilder sb = new StringBuilder();
+    /** @param params parameter types in the query, or null */
+    static String noSuchMember(Resolver rs, ClassRef ref, String member, List<String> params, Style st) throws IOException {
         String shown = member.equals("<init>") ? "constructor" : "member '" + member + "'";
-        sb.append(ref.javaName()).append(" (").append(rs.where(ref)).append(") has no ").append(shown)
-                .append(", neither declared nor inherited.\n");
-        List<String> similar = similarMembers(rs, cm, member, 10);
-        if (!similar.isEmpty()) {
-            sb.append("Similar members:\n");
-            for (String s : similar) sb.append("  ").append(s).append('\n');
-        } else {
-            Set<String> names = methodNames(rs, cm);
-            if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
-        }
-        sb.append("Full list: ").append(st.lookup(ref.javaName())).append('\n');
-        return sb.toString();
+        return ref.javaName() + " (" + rs.where(ref) + ") has no " + shown + ", neither declared nor inherited.\n"
+                + SimilarMembers.describe(rs, ClassModel.read(ref), member, params)
+                + "Full list: " + st.lookup(ref.javaName()) + "\n";
     }
 
     /** Names of the class's own methods or, if it has none, of the inherited ones. */
@@ -312,46 +297,6 @@ public final class Lookup {
         for (MethodNode m : cm.methods(false)) if (!ClassModel.isConstructor(m)) names.add(m.name);
         if (names.isEmpty()) for (Resolver.Method m : rs.inheritedMethods(cm)) names.add(m.node().name);
         return names;
-    }
-
-    /** Members of the class and its supertypes with names close to {@code name}, as signature lines. */
-    static List<String> similarMembers(Resolver rs, ClassModel cm, String name, int limit) {
-        String n = name.toLowerCase(Locale.ROOT);
-        int maxDist = Math.max(2, n.length() / 3);
-        Map<String, Integer> scored = new LinkedHashMap<>();
-        for (ClassModel c : rs.hierarchy(cm, 15)) {
-            if (c != cm && c.ref.binaryName().equals("java.lang.Object")) continue;
-            String in = c == cm ? "" : "   [in " + c.ref.javaName() + "]";
-            for (MethodNode m : c.methods(false)) {
-                if (ClassModel.isConstructor(m)) continue;
-                int s = score(m.name, n, maxDist);
-                if (s >= 0) scored.putIfAbsent(rs.methodLine(c, m) + in, s);
-            }
-            for (FieldNode f : c.fields(false)) {
-                int s = score(f.name, n, maxDist);
-                if (s >= 0) scored.putIfAbsent(rs.fieldLine(c, f) + in, s);
-            }
-            for (String e : c.enumConstants()) {
-                int s = score(e, n, maxDist);
-                if (s >= 0) scored.putIfAbsent("enum constant " + e + in, s);
-            }
-        }
-        List<Map.Entry<String, Integer>> list = new ArrayList<>(scored.entrySet());
-        list.sort(Map.Entry.comparingByValue(Comparator.naturalOrder()));
-        List<String> out = new ArrayList<>();
-        for (Map.Entry<String, Integer> e : list) {
-            out.add(e.getKey());
-            if (out.size() >= limit) break;
-        }
-        return out;
-    }
-
-    private static int score(String candidate, String wantedLower, int maxDist) {
-        String c = candidate.toLowerCase(Locale.ROOT);
-        if (c.equals(wantedLower)) return 0;
-        if (wantedLower.length() >= 3 && (c.contains(wantedLower) || wantedLower.contains(c) && c.length() >= 3)) return 1;
-        int d = Text.levenshtein(c, wantedLower);
-        return d <= maxDist ? 1 + d : -1;
     }
 
     static String memberView(Resolver rs, ClassRef requested, Resolver.MemberMatch mm, Query q, Style st) {

@@ -208,7 +208,7 @@ class LookupDepsTest {
     void unknownMemberOfAClassWithoutItsOwnMethodsNamesTheInheritedOnes() throws IOException {
         String out = lookup(projectWithInheritedBuilder(), "Options.Empty.from");
         assertTrue(out.contains("has no member 'from'"), out);
-        assertTrue(out.contains("Its methods: model, topK, self"), out);
+        assertTrue(out.contains("Its methods: model, topK\n"), out);
     }
 
     @Test

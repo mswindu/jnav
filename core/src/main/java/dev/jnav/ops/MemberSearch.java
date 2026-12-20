@@ -51,10 +51,14 @@ final class MemberSearch {
         List<String> meant = withParams.isEmpty() ? declaring : withParams;
         // if no class declares the member, the best of them may inherit it
         List<Match> matches = matches(declaring.isEmpty() ? classes : meant);
-        if (matches.isEmpty() && classes.size() == 1) return Lookup.noSuchMember(rs, rs.ref(classes.get(0)), q.member(), st);
+        if (matches.isEmpty() && classes.size() == 1) return Lookup.noSuchMember(rs, rs.ref(classes.get(0)), q.member(), q.params(), st);
 
         String limits = notShown(meant) + inheriting(meant);
         if (!limits.isEmpty()) limits = "\n" + limits;
+        if (matches.isEmpty() && Lookup.clearlyBest(classes)) {
+            return Lookup.noSuchMember(rs, rs.ref(classes.get(0)), q.member(), q.params(), st)
+                    + Lookup.otherClasses(rs, q.classPart(), classes.subList(1, classes.size()), st) + limits;
+        }
         if (matches.isEmpty()) return noneHas() + limits;
         Match best = matches.get(0);
         if (matches.size() == 1) return Lookup.memberView(rs, best.ref(), best.member(), q, st) + limits;
