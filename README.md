@@ -4,75 +4,76 @@
 [![npm](https://img.shields.io/npm/v/@mswindu/jnav.svg)](https://www.npmjs.com/package/@mswindu/jnav)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/mswindu/jnav/blob/main/LICENSE)
 
-**Show AI coding agents the real code of Java libraries — in the exact versions your project uses.**
+**Your AI agent writes Java against libraries it half-remembers. jnav shows it the real code.**
 
-jnav is an [MCP](https://modelcontextprotocol.io) server and CLI that lets an agent look up classes, methods and
-resources of a project's jar dependencies (including internal company libraries) and of the JDK. It reads the
-classpath from your Gradle or Maven build, so answers match what the compiler sees, not what the model remembers.
-No IDE, no network service: everything runs locally.
+A model knows popular libraries from memory, often in another version, and the internal libraries of your company not at
+all. With jnav the agent looks instead of guessing: one call returns the real signatures and code of a class or method, from
+the very jars your Gradle or Maven build uses, also when there are no sources.
+
+jnav is an [MCP](https://modelcontextprotocol.io) server for Claude Code, Codex, Cursor and others, and a command line tool.
+Everything runs locally, without an IDE.
 
 [Quick start](#quick-start) · [Documentation](#documentation) ·
 [Troubleshooting](https://github.com/mswindu/jnav/blob/main/docs/troubleshooting.md) ·
 [Changelog](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [Русская версия](https://github.com/mswindu/jnav/blob/main/README.ru.md)
 
-![jnav lookup shows the methods of RestClient.Builder, the code of RestClient.create, and that List.reversed is not available in Java 17](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
+![jnav lookup shows what is in an internal library without sources, the code of one of its methods, and the code of a Spring method in the version of the project](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
 
-## Example
+## What it changes
 
-Before it writes code, an agent looks up the real method, in the version the project uses:
+| The agent needs | Without jnav | With jnav |
+|---|---|---|
+| a class of your internal library | it cannot know it: it guesses, or unpacks jars | `java_lookup "BillingClient"`: its methods and code, decompiled if there are no sources |
+| a method of Spring, Jackson, ... | it writes what it remembers, maybe from another version | `java_lookup "RestClient.create(String)"`: signature, documentation and code from the version in your build |
+| a JDK method | it may take one that is newer than the Java of the project | `java_lookup "List.reversed"`: "NOT available in Java 17, which this project compiles for" |
+| a configuration file inside a jar | it looks for the jar and unpacks it | `java_source "META-INF/spring/*.imports"`: the file |
+
+## Tools
+
+### `java_lookup`: the main one
+
+The agent calls it before it writes code that uses a library. The query can be inexact: a class, a method with or without
+parameter types, a library, a package.
+
+- **Class** → its methods and fields; a short class → its whole code.
+- **Method or field** → its code and documentation.
+- **Library or package** → the classes in it.
+
+For example, the agent has to use `billing-client`, an internal library without sources. These are the same answers in a
+terminal:
 
 ```
-$ jnav lookup "RestClient.create(String)"
-Method org.springframework.web.client.RestClient.create (4 overloads)
-From: org.springframework:spring-web:7.0.10 (build: shop)
+$ jnav lookup billing-client
+Library com.acme:billing-client:3.2.0 (build: shop)
+Code: no sources, classes are decompiled on request
+5 classes (nested ones not counted):
+com.acme.billing: BillingClient, BillingGateway, ChargeRequest, Money, Receipt
 
-Code: source (sources.jar)
-// org/springframework/web/client/RestClient.java, lines 153-161
-...
-static RestClient create(String baseUrl) {
-	return new DefaultRestClientBuilder().baseUrl(baseUrl).build();
+$ jnav lookup BillingClient.charge
+Method com.acme.billing.BillingClient.charge
+From: com.acme:billing-client:3.2.0 (build: shop)
+
+Code: decompiled (Vineflower 1.12.0, no sources available)
+// com/acme/billing/BillingClient.java, lines 10-16
+public Receipt charge(String customerId, Money amount, String idempotencyKey) {
+    if (amount.cents() <= 0L) {
+        throw new IllegalArgumentException("amount must be positive");
+    } else {
+        return this.gateway.send(new ChargeRequest(customerId, amount, idempotencyKey));
+    }
 }
-...
 ```
 
-A JDK method is newer than the Java release of the project:
+### `java_source`: to read on
 
-```
-$ jnav lookup "List.reversed"
-Method java.util.List.reversed
-From: JDK 25
+Shows a class by line numbers when `java_lookup` did not show enough, and files inside jars: `META-INF/services/*`,
+`*.properties` and others.
 
-Code: source (src.zip)
-WARNING: reversed appeared in Java 21 and is NOT available in Java 17, which this project compiles for.
-// java/util/List.java, lines 885-903
-...
-```
+### `java_explain_error`: when the build has already failed
 
-The build fails on a method that does not exist. jnav shows the ones that do:
-
-```
-$ jnav explain-error build.log
-[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
-    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
-      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
-      ...
-    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
-```
-
-An agent gets the same answers through MCP.
-
-## Why
-
-Agents write Java against library APIs they half-remember: a method that was renamed two versions ago, an overload
-that does not exist. The compiler fails, the agent guesses again. jnav lets the agent check instead of guess:
-
-- **Exact versions.** The classpath comes from the build itself, for each build of a multi-repository workspace.
-- **Real code.** From `*-sources.jar` or the JDK's `src.zip`; decompiled when there are no sources.
-- **Forgiving input.** `RestClient.Builder.baseUrl`, `ObjectMapper.readValue(String, Class)`, `new ObjectMapper`: one call,
-  simple or qualified names.
-- **Java release awareness.** JDK API is checked against the release the project compiles for.
-- **Made for models, including small ones.** Three tools, short plain-text answers with an explicit next step.
+Takes the output of the compiler and shows for each error about a library class what really exists: the overloads, the right
+import, what may replace a removed method. An agent that looks things up first rarely needs it.
 
 ## Quick start
 
@@ -100,18 +101,13 @@ Or let npx do it (it asks, then installs jnav globally): `npx -y @mswindu/jnav@l
 directory**: inside a project you do not trust, npx prefers a package of the same name that lies there. Every step in detail:
 [Setup](https://github.com/mswindu/jnav/blob/main/docs/setup.md).
 
-## Tools
+## In a terminal
 
-| Tool | What it does |
-|---|---|
-| `java_lookup` | Class → its methods and fields, or the whole code if it is short. Method or field → its code (from sources or decompiled). Library (`group:artifact`) or package → its classes. Accepts inexact names. |
-| `java_source` | Class source by line range; resource files inside jars (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
-| `java_explain_error` | Explains compile errors about library classes: what really exists, correct signatures and imports, what may replace a removed method. |
-
-The same from a shell, for you or for agents without MCP:
+The same works for you, and for agents without MCP:
 
 ```
 jnav lookup "ObjectMapper.readValue(String, Class)"
+jnav lookup com.acme:billing-client
 jnav source META-INF/services/java.sql.Driver
 ./gradlew build 2>&1 | jnav explain-error
 jnav status

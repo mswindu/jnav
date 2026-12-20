@@ -15,28 +15,23 @@ Enter
 Sleep 500ms
 Show
 
-Type "# Which methods does this builder really have?"
+Type "# An internal library, no sources. What is in it?"
 Enter
-Type "jnav lookup RestClient.Builder | head -13"
+Type "jnav lookup billing-client"
 Enter
 Sleep 5s
+Type "# How do I charge a customer?"
+Enter
+Type "jnav lookup BillingClient.charge"
+Enter
+Sleep 7s
 Hide
 Type "clear"
 Enter
 Show
 
-Type "# What does this one do, in the version my project uses?"
+Type "# And a Spring method, in the version of this project?"
 Enter
 Type `jnav lookup "RestClient.create(String)"`
 Enter
 Sleep 6s
-Hide
-Type "clear"
-Enter
-Show
-
-Type "# May I use this JDK method here?"
-Enter
-Type "jnav lookup List.reversed | head -5"
-Enter
-Sleep 5s

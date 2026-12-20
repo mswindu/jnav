@@ -10,7 +10,8 @@ COPY --from=node /usr/local /usr/local
 ENV JAVA_HOME=/opt/java/openjdk
 ENV PATH=/opt/java/openjdk/bin:/usr/share/maven/bin:$PATH
 RUN npm install -g @mswindu/jnav@latest
-COPY pom.xml /shop/
-COPY src /shop/src
+COPY billing-client /billing-client
+RUN cd /billing-client && mvn -q install && rm -r /billing-client
+COPY shop /shop
 # Everything is downloaded and resolved here, so the recording has no pauses.
 RUN cd /shop && mvn -q compile && jnav trust . && jnav status && jnav lookup RestClient > /dev/null
