@@ -32,6 +32,6 @@ Show
 
 Type "# And a Spring method, in the version of this project?"
 Enter
-Type `jnav lookup "RestClient.create(String)"`
+Type `jnav lookup "RestClient.create(String)" | head -14`
 Enter
 Sleep 6s
