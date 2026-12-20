@@ -139,7 +139,7 @@ public final class MavenSetup {
     /** A path on another computer that the project chose, not the user: not opened before the build is trusted. */
     private boolean notOpened(Value v) {
         boolean fromProject = v.source().startsWith("project ") || v.source().startsWith("IntelliJ");
-        return !opensNetwork && fromProject && v.path() != null && NetworkPaths.isForeign(v.path(), root);
+        return !opensNetwork && fromProject && v.path() != null && NetworkPaths.leadsAway(v.path(), root);
     }
 
     /** The file to read, or null: not a valid path, or {@link #notOpened}. */

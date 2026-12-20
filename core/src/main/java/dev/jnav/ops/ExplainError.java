@@ -6,6 +6,7 @@ import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
 import dev.jnav.index.Container;
 import dev.jnav.index.JdkContainer;
+import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import org.objectweb.asm.Opcodes;
@@ -322,7 +323,7 @@ public final class ExplainError {
         } else if (p.getNameCount() > 1) {
             for (Path r : roots) {
                 Path f = r.resolve(p).normalize();
-                if (f.startsWith(r) && Files.isRegularFile(f)) found.add(f);
+                if (f.startsWith(r) && !NetworkPaths.leadsAway(f, r) && Files.isRegularFile(f)) found.add(f);
             }
         } else {
             String name = p.getFileName().toString();
@@ -333,6 +334,7 @@ public final class ExplainError {
         }
         if (found.size() != 1) return null; // two files with that name or path: which one failed is unknown
         Path f = found.iterator().next();
+        if (roots.stream().anyMatch(r -> f.startsWith(r) && NetworkPaths.leadsAway(f, r))) return null;
         try {
             if (!f.toString().endsWith(".java") || !Files.isRegularFile(f) || Files.size(f) > MAX_SOURCE_BYTES) return null;
             Path real = f.toRealPath();

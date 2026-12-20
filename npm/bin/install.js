@@ -13,13 +13,15 @@ function inNpxCache(launcher) {
 
 /**
  * Runs the npm that started this jnav: npm names its own script for the programs npx runs. Never `npm` by name: npx puts
- * node_modules/.bin of the current project first on PATH, so a project could bring an npm of its own. Runs in the home
- * directory, where no settings of the project apply.
+ * node_modules/.bin of the current project first on PATH, so a project could bring an npm of its own. Nor do the settings
+ * of the project apply (its .npmrc could name a registry with another jnav): npm runs in the home directory, without the
+ * npm_config_* variables in which the npm before handed them on. It reads the user's own settings again.
  */
 function npm(args, stdio) {
   const cli = process.env.npm_execpath ? path.join(path.dirname(process.env.npm_execpath), 'npm-cli.js') : '';
   if (!path.isAbsolute(cli) || !fs.existsSync(cli)) return { status: 1, stdout: '' };
-  return spawnSync(process.execPath, [cli, ...args], { cwd: os.homedir(), encoding: 'utf8', windowsHide: true, stdio });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('npm_config_')));
+  return spawnSync(process.execPath, [cli, ...args], { cwd: os.homedir(), env, encoding: 'utf8', windowsHide: true, stdio });
 }
 
 /** The globally installed jnav: { launcher, version }, or null. */

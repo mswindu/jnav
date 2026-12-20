@@ -1,10 +1,12 @@
 package dev.jnav.util;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.function.UnaryOperator;
 
 /**
  * Windows paths on other computers ({@code \\host\share\...}). Opening one, even to see whether it exists, makes Windows
@@ -26,6 +28,64 @@ public final class NetworkPaths {
         return !share.equals(known.getRoot());
     }
 
+    /**
+     * Whether {@code path} is {@link #isForeign} or a link inside {@code project} takes it to another computer. Links outside
+     * the project are the user's own. Only links are read, the other computer is not contacted.
+     */
+    public static boolean leadsAway(Path path, Path project) {
+        if (!Dirs.isWindows()) return false;
+        Path p = path.toAbsolutePath().normalize();
+        Path root = project.toAbsolutePath().normalize();
+        if (isForeign(p, root)) return true;
+        if (!p.startsWith(root)) return false;
+        try {
+            // the project is in use already, wherever it is
+            Path real = root.toRealPath();
+            return leadsAway(real.resolve(root.relativize(p)), real, NetworkPaths::linkTarget);
+        } catch (IOException | UncheckedIOException | InvalidPathException e) {
+            return true; // unknown where it leads
+        }
+    }
+
+    /** {@code linkTarget}: where a link points, null for anything else. */
+    static boolean leadsAway(Path path, Path project, UnaryOperator<Path> linkTarget) {
+        Path p = path;
+        for (int links = 0; links < MAX_LINKS; links++) {
+            if (isForeign(p, project)) return true;
+            Path next = firstLinkFollowed(p, linkTarget);
+            if (next == null) return false;
+            p = next;
+        }
+        return true; // a circle
+    }
+
+    /** The path with its first link replaced by the target, or null if there is no link in it. */
+    private static Path firstLinkFollowed(Path path, UnaryOperator<Path> linkTarget) {
+        Path at = path.getRoot();
+        for (int i = 0; i < path.getNameCount(); i++) {
+            at = at.resolve(path.getName(i));
+            Path target = linkTarget.apply(at);
+            if (target == null) continue;
+            Path followed = at.resolveSibling(target);
+            if (i + 1 < path.getNameCount()) followed = followed.resolve(path.subpath(i + 1, path.getNameCount()));
+            return followed.normalize();
+        }
+        return null;
+    }
+
+    private static Path linkTarget(Path p) {
+        try {
+            return Files.isSymbolicLink(p) ? Files.readSymbolicLink(p) : null;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** A link to a path on another computer, also through other links. */
+    public static boolean isForeignLink(Path p) {
+        return Dirs.isWindows() && Files.isSymbolicLink(p) && leadsAway(p, p.toAbsolutePath().getParent());
+    }
+
     /** {@link Files#isRegularFile}, but false for a link that leads to another computer. */
     public static boolean isFile(Path p) {
         return !isForeignLink(p) && Files.isRegularFile(p);
@@ -34,30 +94,5 @@ public final class NetworkPaths {
     /** {@link Files#isDirectory}, but false for a link that leads to another computer. */
     public static boolean isDirectory(Path p) {
         return !isForeignLink(p) && Files.isDirectory(p);
-    }
-
-    /** A link to a path on another computer, also through other links. The computer is not contacted. */
-    public static boolean isForeignLink(Path p) {
-        if (!Dirs.isWindows() || !Files.isSymbolicLink(p)) return false;
-        try {
-            // the directory is in use already, wherever it is; only what the link adds to it is in question
-            Path dir = p.toAbsolutePath().getParent().toRealPath();
-            return leadsAway(dir.resolve(Files.readSymbolicLink(p)).normalize(), dir, MAX_LINKS);
-        } catch (IOException | InvalidPathException e) {
-            return true; // unknown where it leads
-        }
-    }
-
-    private static boolean leadsAway(Path path, Path known, int linksLeft) throws IOException {
-        if (isForeign(path, known) || linksLeft == 0) return true;
-        Path at = path.getRoot();
-        for (int i = 0; i < path.getNameCount(); i++) {
-            at = at.resolve(path.getName(i));
-            if (!Files.isSymbolicLink(at)) continue;
-            Path target = at.resolveSibling(Files.readSymbolicLink(at));
-            if (i + 1 < path.getNameCount()) target = target.resolve(path.subpath(i + 1, path.getNameCount()));
-            return leadsAway(target.normalize(), known, linksLeft - 1);
-        }
-        return false;
     }
 }

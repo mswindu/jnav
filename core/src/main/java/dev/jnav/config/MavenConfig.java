@@ -151,7 +151,7 @@ public final class MavenConfig {
         if (Dirs.hasPosixPermissions()) {
             // --env values may be secrets: owner-only, before they are in the file
             Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rw-------");
-            if (Files.exists(f)) Files.setPosixFilePermissions(f, ownerOnly);
+            if (Files.exists(f)) Dirs.restrict(f, ownerOnly);
             else Files.createFile(f, PosixFilePermissions.asFileAttribute(ownerOnly));
         }
         Files.writeString(f, GSON.toJson(m), StandardCharsets.UTF_8);

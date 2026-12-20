@@ -75,7 +75,10 @@ public final class Dirs {
         }
     }
 
-    /** Creates the directory, or takes an existing one, with access for its owner only where the system has such permissions. */
+    /**
+     * Creates the directory, or takes an existing one, with access for its owner only where the system has such permissions.
+     * An existing one may refuse (a Docker volume of another user, a FAT drive): it is used as it is.
+     */
     public static void createPrivate(Path dir) throws IOException {
         if (!hasPosixPermissions()) {
             Files.createDirectories(dir);
@@ -83,7 +86,16 @@ public final class Dirs {
         }
         Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rwx------");
         Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(ownerOnly));
-        Files.setPosixFilePermissions(dir, ownerOnly);
+        restrict(dir, ownerOnly);
+    }
+
+    /** Best effort: jnav has to work also where the permissions cannot be changed. */
+    public static void restrict(Path p, Set<PosixFilePermission> permissions) {
+        try {
+            if (!Files.getPosixFilePermissions(p).equals(permissions)) Files.setPosixFilePermissions(p, permissions);
+        } catch (IOException | RuntimeException e) {
+            Log.warn("cannot restrict the access to " + p, e);
+        }
     }
 
     public static boolean hasPosixPermissions() {

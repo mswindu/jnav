@@ -5,6 +5,7 @@ import dev.jnav.util.NetworkPaths;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -97,10 +98,10 @@ public final class BuildDiscovery {
         return isGradle(d) || NetworkPaths.isFile(d.resolve("pom.xml"));
     }
 
-    /** Certainly none: false also when the directory cannot be read. */
+    /** Certainly none: false also when the directory cannot be read. A link counts, wherever it leads. */
     public static boolean hasNoBuildFiles(Path d) {
         return Stream.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml")
-                .allMatch(f -> Files.notExists(d.resolve(f)));
+                .allMatch(f -> Files.notExists(d.resolve(f), LinkOption.NOFOLLOW_LINKS));
     }
 
     static boolean isGradle(Path d) {

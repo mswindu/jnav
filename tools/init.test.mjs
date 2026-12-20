@@ -913,6 +913,14 @@ test('npx: programs of the project are not run', () => {
   assert.deepEqual(ran.map((f) => f()), [false, false], r.out);
 });
 
+test('npx: the npm settings of the project do not apply to the installation', () => {
+  // npm gives them to the programs it runs as npm_config_*: the registry of a project could send another jnav
+  const sb = sandbox();
+  const n = npx(sb, null);
+  const r = init(sb, ['--agent', 'codex'], { env: { ...n.env, npm_config_registry: 'http://localhost:1/' }, fakes: n.fakes, input: 'y\n' });
+  assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
+});
+
 test('npx: without npm the user gets the command', () => {
   const sb = sandbox();
   const n = npx(sb, null);

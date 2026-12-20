@@ -604,6 +604,9 @@ public final class McpServer {
             throw new BadRequest("project_dir is a network path that the user has not allowed: " + dir + ". Use the project folder "
                     + "(no project_dir), or ask the user to run in a terminal: jnav init " + Trust.quoted(dir));
         }
+        if (isLinkAway(dir)) {
+            throw new BadRequest("project_dir is a link to another computer: " + dir + ". Pass the path it leads to.");
+        }
         if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
         Workspace ws = workspaces.get(dir);
         // what is left of the wait after the queue and the discovery of the builds
@@ -662,6 +665,13 @@ public final class McpServer {
         known.add(defaultDir(Deadline.atMost(rootsWait))); // waits for the client's roots
         known.addAll(rootDirs);
         return known.stream().allMatch(k -> NetworkPaths.isForeign(dir, k));
+    }
+
+    /** Through a link inside one of the project folders, see {@link #onUnknownShare}: the project may have brought the link. */
+    private boolean isLinkAway(Path dir) {
+        List<Path> projects = new ArrayList<>(rootDirs);
+        projects.add(startDir);
+        return projects.stream().anyMatch(p -> !NetworkPaths.isForeign(dir, p) && NetworkPaths.leadsAway(dir, p));
     }
 
     /** A tool call with wrong arguments: the message is the answer, marked as an error. */

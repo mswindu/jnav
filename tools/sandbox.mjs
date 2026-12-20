@@ -95,7 +95,7 @@ const put = (version) => { fs.mkdirSync(path.join(${JSON.stringify(pkg)}, 'bin')
   fs.writeFileSync(path.join(${JSON.stringify(pkg)}, 'bin', 'jnav.js'), "console.log('INSTALLED ' + JSON.stringify(process.argv.slice(2))); process.exit(7)"); };
 if (a[0] === 'put') put(a[1]);
 else if (a[0] === 'root') console.log(${JSON.stringify(global)});
-else { fs.appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n'); if (${installFails}) process.exit(1); put(a[2].split('@').pop()); }`;
+else { fs.appendFileSync(${JSON.stringify(log)}, a.join(' ') + (process.env.npm_config_registry ? ' from ' + process.env.npm_config_registry : '') + '\\n'); if (${installFails}) process.exit(1); put(a[2].split('@').pop()); }`;
   const cli = sb.file('npm', 'bin', 'npm-cli.js');
   write(cli, stub);
   if (globalVersion) spawnSync(process.execPath, [cli, 'put', globalVersion]);

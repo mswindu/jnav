@@ -22,8 +22,8 @@ Other guarantees:
 
 - jnav does not write into project directories; it writes only to its own cache and config directories, except
   `jnav init`, which after confirmation writes the agents' user-level settings and keeps `*.jnav-backup` copies. On Linux
-  and macOS these directories are accessible to their owner only (a directory you choose with `JNAV_CACHE_DIR` keeps
-  its permissions).
+  and macOS these directories are accessible to their owner only (an existing directory you choose with
+  `JNAV_CACHE_DIR` keeps its permissions).
 - All MCP tools are read-only. jnav makes no network connections itself; Gradle and Maven download dependencies as
   they normally would. On Windows opening a path like `\\host\share` connects to that host and offers it the user's
   login, so jnav does not open one that an untrusted project or an MCP call names. Excepted are WSL, the share the
@@ -32,7 +32,8 @@ Other guarantees:
   `node_modules/.bin`), never from the current directory.
 - Classes from jars are parsed and decompiled, never loaded or executed. Names inside a jar do not decide where jnav
   writes.
-- Credentials in repository URLs are hidden in answers, in the cache and in the logs. Answers go to the model the agent
+- Credentials in repository URLs are hidden in answers, in the cache and in the logs. The log of a build tool is cleaned
+  when the tool ends: if jnav was stopped before that, it keeps what the tool wrote until `jnav cache clean`. Answers go to the model the agent
   uses; they contain code of the dependencies.
 
 Outside of what jnav can control: `npx` runs a package of the requested name that lies in the current project instead

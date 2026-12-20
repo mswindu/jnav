@@ -14,10 +14,13 @@ public final class Text {
     private static final Pattern QUALIFIED = Pattern.compile("[A-Za-z_][\\w$]*(?:\\.[A-Za-z_][\\w$]*)+");
     private static final Pattern ANNOTATION = Pattern.compile("@[\\w.]+(\\([^)]*\\))?\\s*");
 
+    /** A drive letter follows: {@code file://C:\\dir} has no user. */
+    private static final String NOT_A_DRIVE = "(?![A-Za-z]:[/\\\\])";
     /** {@code user:password@} of a URL, up to the last @ before the path (a password may hold an @ itself). */
-    private static final Pattern USERINFO = Pattern.compile("(://)[^/\\s'\"<>]*@");
-    /** A URL cut inside its password: no @ and no host follow. {@code host:8080} and {@code [::1]:80} are not that. */
-    private static final Pattern CUT_USERINFO = Pattern.compile("(://)[^/\\s@:'\"<>\\[]+:(?!\\d{1,5}(?!\\w))[^/\\s@'\"<>]+");
+    private static final Pattern USERINFO = Pattern.compile("(://)" + NOT_A_DRIVE + "[^/\\s\"<>]*@");
+    /** A URL cut inside its password: nothing follows. {@code host:8080} and {@code [::1]:80} are not that. */
+    private static final Pattern CUT_USERINFO = Pattern.compile(
+            "(://)" + NOT_A_DRIVE + "[^/\\s@:'\"<>\\[]+:(?!\\d{1,5}(?!\\w))[^/\\s@'\"<>]++(?!/)");
 
     private Text() {}
 

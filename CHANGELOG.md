@@ -14,14 +14,14 @@ restart the agents.
 ### Security
 
 - `npx @mswindu/jnav init` or `doctor` in a project could run programs that lie in that project (`npm`, `java`, on Windows
-  also `node` and `taskkill`), before any question. jnav now takes programs only from places the project does not
-  control. `npx` itself still prefers a package of the same name in the current project: run it in your home directory, as
-  the README now says.
+  also `node` and `taskkill`), before any question, and the `.npmrc` of the project could choose where jnav is installed
+  from. jnav no longer takes programs or npm settings from the project. `npx` itself still does, and prefers a package of the same
+  name that lies there: run it in your home directory, as the README now says.
 - Windows: a `cmd.exe` in the directory where the agent started the MCP server was run instead of the one of Windows.
 - Windows: an untrusted project could make jnav open a file on another computer (`\\host\share` in `.mvn/maven.config`,
   `.idea/workspace.xml` or a link), and so could a `project_dir` of an MCP call. Windows then offers the user's login to that
-  computer. Such paths are opened only once the project is trusted; WSL, projects on a share and paths set by the user
-  work as before.
+  computer. Such paths are opened only once the project is trusted. WSL, paths set by the user and projects on a share that you
+  open yourself work as before; one that only `project_dir` names needs `jnav init` first.
 - Windows: a class with a name like `C:\x\Evil` in a jar made jnav write its decompiled code there, outside the cache.
 - Passwords in the URL of a repository were shown in answers and kept in the cache and the logs when Gradle, or
   Maven through maven-dependency-plugin, could not reach it. They are hidden now. Files written by older versions keep them

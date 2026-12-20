@@ -148,6 +148,18 @@ class ProjectNetworkPathsTest {
         assertEquals(1, BuildDiscovery.discover(other).size(), "a link on this machine is followed");
     }
 
+    @Test
+    void settingsBehindALinkToTheNetworkAreNotOpenedBeforeTrust() throws IOException {
+        link(project.resolve("link"), share);
+        mavenConfig("link/settings.xml");
+        assertFalse(described().contains("first-repo"), described());
+        String before = key();
+        settings(dir.resolve("share"), "second-repo");
+        assertEquals(before, key());
+        Trust.add(project);
+        assertTrue(described().contains("second-repo"), described());
+    }
+
     private static void link(Path link, Path target) {
         try {
             Files.createSymbolicLink(link, target);
