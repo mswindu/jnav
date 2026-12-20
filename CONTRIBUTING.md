@@ -24,7 +24,7 @@ cd jnav
 node tools/build.mjs
 ```
 
-This runs the unit tests and the launcher's node tests, builds the shaded core jar into `npm/lib/jnav-core.jar` and
+This runs the unit tests and the node tests of the launcher and the documentation, builds the shaded core jar into `npm/lib/jnav-core.jar` and
 packs `dist/jnav-<version>.tgz`. Afterwards the launcher works straight from the source tree:
 
 ```
@@ -56,7 +56,8 @@ stdout. CI runs the same steps on Linux, macOS and Windows.
 |---|---|
 | `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
 | `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
-| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher) |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike) |
+| `docs/`, `docs/ru/` | user documentation in English and Russian; the READMEs are short introductions to it |
 | `testprojects/` | fixture workspace for manual and CI checks |
 
 Packages of the core (`dev.jnav`):

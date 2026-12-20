@@ -32,6 +32,7 @@
   "files": [
     "bin/",
     "lib/jnav-core.jar",
+    "docs/",
     "README.md",
     "CHANGELOG.md",
     "THIRD-PARTY-NOTICES.md"

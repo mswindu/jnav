@@ -7,4 +7,4 @@
 - [ ] `node tools/build.mjs` passes (unit tests included)
 - [ ] Checked on the fixture workspace (`tools/mcp-smoke.mjs --strict`) if resolution, answers or the MCP server changed
 - [ ] `CHANGELOG.md` updated under *Unreleased* for user-visible changes
-- [ ] `README.md` and `README.ru.md` updated if user-facing behaviour changed
+- [ ] `docs/` and `docs/ru/` (and the READMEs, if it concerns a newcomer) updated if user-facing behaviour changed

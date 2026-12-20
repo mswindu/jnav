@@ -39,6 +39,9 @@ Other guarantees:
 Outside of what jnav can control: `npx` runs a package of the requested name that lies in the current project instead
 of downloading it. Start `npx @mswindu/jnav` in your home directory, not in a project you do not trust.
 
+What jnav runs, reads, writes and sends in short, and how to restrict it:
+[Permissions and security](docs/permissions.md).
+
 ## Supported versions
 
 Security fixes are made for the latest released version.

@@ -28,7 +28,8 @@ restart the agents.
 
 ### Changed
 
-- The READMEs have a *Security* section: what jnav runs, reads, writes and sends, and how to restrict it further.
+- The README is a short introduction now. The details are in `docs/` (in Russian in `docs/ru/`), also in the npm package. New is
+  a page about permissions and security: what jnav runs, reads, writes and sends, and how to restrict it further.
 - When a project's own files name a `settings.xml` on a network share, a change of that file alone no longer resolves
   the dependencies again.
 - Windows: links in a workspace folder that lead to another computer are not searched for builds. Name the linked

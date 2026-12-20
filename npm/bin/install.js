@@ -75,7 +75,7 @@ async function initInstalled(args, user) {
     jnav = r.status === 0 ? installed() : null;
     if (!jnav) {
       process.stderr.write(`jnav: npm could not install jnav: see its message above, if any, or run it yourself: ${command}\n`
-        + 'With EACCES: npm may not write to the system directory of Node.js; see "npm install -g fails" in the README of jnav.\n');
+        + 'With EACCES: npm may not write to the system directory of Node.js; see "npm install -g fails" in\nhttps://github.com/mswindu/jnav/blob/main/docs/troubleshooting.md\n');
       return 1;
     }
   }

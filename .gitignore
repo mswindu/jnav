@@ -16,6 +16,7 @@ testprojects/**/.kotlin/
 
 # documents copied into the npm package by tools/build.mjs (sources are at the repository root)
 npm/README.md
+npm/docs/
 npm/LICENSE
 npm/CHANGELOG.md
 npm/THIRD-PARTY-NOTICES.md
