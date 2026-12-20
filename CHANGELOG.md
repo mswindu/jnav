@@ -28,6 +28,12 @@ restart the agents.
 
 ### Changed
 
+- For a member that does not exist `java_lookup` and `java_explain_error` suggest what the class has instead, also when the name is
+  invented and not just misspelled: they compare the words of the names (`readJson` → `readValue`) and, for a compile error or a
+  query with parameter types, the types of the arguments. Measured on 40 invented methods of the JDK and well-known libraries: the
+  right one is among the first three suggestions for 23 in a compile error and for 15 in a lookup without types; before, for 7.
+  Each name is listed once with the overload that fits and the number of the others. If nothing is similar, at most 40 names of
+  public methods are listed instead of all.
 - The README is a short introduction now. The details are in `docs/` (in Russian in `docs/ru/`), also in the npm package. New is
   a page about permissions and security: what jnav runs, reads, writes and sends, and how to restrict it further.
 - When a project's own files name a `settings.xml` on a network share, a change of that file alone no longer resolves

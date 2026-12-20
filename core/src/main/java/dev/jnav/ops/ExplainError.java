@@ -454,7 +454,7 @@ public final class ExplainError {
             return assumed + "Field exists: " + rs.fieldLine(mm.declaring(), mm.field()) + " (in " + mm.declaring().ref.javaName()
                     + "). Check visibility and static/instance access.\n";
         }
-        return assumed + noSuchMember(rs, cm, head, p.name(), st) + offeredByArguments(rs, ref, p.arguments(), st);
+        return assumed + noSuchMember(rs, cm, head, p, st) + offeredByArguments(rs, ref, p.arguments(), st);
     }
 
     /**
@@ -529,18 +529,10 @@ public final class ExplainError {
         return sb.toString();
     }
 
-    private static String noSuchMember(Resolver rs, ClassModel cm, String head, String name, Style st) {
-        StringBuilder sb = new StringBuilder(head + " has no member '" + name + "', neither declared nor inherited.\n");
-        List<String> similar = Lookup.similarMembers(rs, cm, name, 8);
-        if (!similar.isEmpty()) {
-            sb.append("Similar members:\n");
-            for (String s : similar) sb.append("  ").append(s).append('\n');
-        } else {
-            Set<String> names = Lookup.methodNames(rs, cm);
-            if (!names.isEmpty()) sb.append("Its methods: ").append(String.join(", ", names)).append('\n');
-        }
-        sb.append("All members: ").append(st.lookup(cm.ref.javaName())).append('\n');
-        return sb.toString();
+    private static String noSuchMember(Resolver rs, ClassModel cm, String head, Problem p, Style st) {
+        return head + " has no member '" + p.name() + "', neither declared nor inherited.\n"
+                + SimilarMembers.describe(rs, cm, p.name(), CallArguments.split(p.arguments()))
+                + "All members: " + st.lookup(cm.ref.javaName()) + '\n';
     }
 
     static String explainClass(Resolver rs, Workspace ws, String name, Style st) {
