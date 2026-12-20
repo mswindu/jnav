@@ -15,7 +15,10 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,6 +75,7 @@ class LibraryOutlineTest {
     void resourcesOfALibraryAreNamedWithoutTheUsualOnes() throws IOException {
         String out = lookup(billingProject(), "billing-client");
         assertTrue(out.contains("Resources: META-INF/billing/defaults.properties (read with java_source(\"META-INF/billing/defaults.properties\"))\n"), out);
+        assertTrue(out.contains("Code: no sources, classes are decompiled on request\n"), out);
         assertFalse(out.contains("MANIFEST") || out.contains("pom.properties") || out.contains("LICENSE"), out);
     }
 
@@ -234,5 +238,35 @@ class LibraryOutlineTest {
         assertFalse(out.contains("Other versions"), out);
         assertTrue(out.contains("- libs/acme.jar (build: one)\n- libs/acme.jar (build: two)\n"), out);
         assertTrue(out.contains("project_dir"), out);
+    }
+
+    /** Its own classes first, cut with the number left; the packages below it only counted. */
+    @Test
+    void aLargePackageListsItsOwnClassesAndCountsThoseBelow() throws IOException {
+        Map<String, String> files = new HashMap<>();
+        for (int c = 100; c < 400; c++) files.put("org/wide/SomeRatherLongName" + c + ".java", "package org.wide; class SomeRatherLongName" + c + " {}");
+        for (int p = 100; p < 200; p++) files.put("org/wide/p" + p + "/One.java", "package org.wide.p" + p + "; class One {}");
+        Path project = dir.resolve("wide");
+        TestBuilds.build(project, TestBuilds.mainDep("org.wide:wide-lib:1", TestBuilds.jar(repo, "wide-lib-1", files)));
+
+        String out = lookup(project, "org.wide");
+        assertTrue(out.contains("400 classes (nested ones not counted) in 101 packages:\norg.wide: SomeRatherLongName100, "), out);
+        Matcher more = Pattern.compile("^org\\.wide: (.*), \\.\\.\\. (\\d+) more$", Pattern.MULTILINE).matcher(out);
+        assertTrue(more.find(), out);
+        assertEquals(300, more.group(1).split(", ").length + Integer.parseInt(more.group(2)), out);
+        assertTrue(out.contains("org.wide.p179 (1 class)\n... and 20 more packages\n"), out);
+        assertTrue(out.contains("Next: java_lookup(\"org.wide.SomeRatherLongName100\") shows a class.\n"), out);
+    }
+
+    @Test
+    void manyResourcesAreCounted() throws IOException {
+        Map<String, String> files = new HashMap<>(Map.of("org/res/A.java", "package org.res; public class A {}"));
+        for (int i = 10; i < 22; i++) files.put("conf/r" + i + ".properties", "x");
+        Path project = dir.resolve("res");
+        TestBuilds.build(project, TestBuilds.mainDep("org.res:res-lib:1", TestBuilds.jarWithSources(repo, "res-lib-1", files)));
+        String out = lookup(project, "res-lib");
+        assertTrue(out.contains("conf/r17.properties, ... 4 more"), out);
+        assertFalse(out.contains("r18"), out);
+        assertTrue(out.contains("Code: source available (sources.jar)\n"), out);
     }
 }

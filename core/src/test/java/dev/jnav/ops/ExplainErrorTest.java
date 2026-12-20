@@ -4,6 +4,7 @@ import dev.jnav.TestBuilds;
 import dev.jnav.build.Artifact;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
+import dev.jnav.util.Dirs;
 import dev.jnav.workspace.Workspace;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,6 +23,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExplainErrorTest {
@@ -91,6 +94,9 @@ class ExplainErrorTest {
                         WebClient build();
                     }
                 }""", "org/x1/Gadget.java", "package org.x1; public class Gadget {}",
+                "org/h1/Handler.java", "package org.h1; public class Handler {}",
+                "org/h2/Handler.java", "package org.h2; public class Handler extends Base {}",
+                "org/h2/Base.java", "package org.h2; public class Base { public void handle(String event) {} }",
                 "org/x2/impl/Gadget.java", "package org.x2.impl; public class Gadget { public Gadget(int size) {} public void spin(int n) {} }",
                 "org/json/Mapper.java", """
                 package org.json;
@@ -883,5 +889,81 @@ class ExplainErrorTest {
                 """);
         assertTrue(out.contains("org.web.RestClient.Builder (org.web:web:1.0 (build: app)) has no member 'zzz'"), out);
         assertFalse(out.contains("Assumed"), out);
+    }
+
+    @Test
+    void aMissingImportOfAProjectClassNamesItsSourceFile() {
+        String out = explain("""
+                App.java:9: error: cannot find symbol
+                  symbol:   class Own
+                  location: class com.app.App
+                """);
+        assertTrue(out.contains("A class of this project (not a library):"), out);
+        assertTrue(out.contains("import com.app.Own;"), out);
+        assertTrue(out.contains("com.app.Own  ->  app/src/main/java/com/app/Own.java"), out);
+        assertTrue(out.contains("check that this module depends on it"), out);
+    }
+
+    @Test
+    void aMisspelledClassShowsSimilarOnesWithTheirJars() {
+        String out = explain("""
+                App.java:9: error: cannot find symbol
+                  symbol:   class Greetr
+                  location: class com.app.App
+                """);
+        assertTrue(out.contains("No class 'Greetr' on the project's classpath."), out);
+        assertTrue(out.lines().anyMatch(l -> l.strip().startsWith("org.lib.Greeter   // org.lib:lib:1.0")), out);
+    }
+
+    /** Without the location line a name in capitals is most likely a class whose import is missing. */
+    @Test
+    void anErrorThatDoesNotNameTheClassSaysWhatIsMissing() {
+        String out = explain("App.java:9: error: cannot find symbol\n  symbol:   variable Greeter\n");
+        assertTrue(out.contains("import org.lib.Greeter;"), out);
+        out = explain("App.java:9: error: cannot find symbol\n  symbol:   method hello(String)\n");
+        assertTrue(out.contains("pass the full compiler output with the 'location:' line"), out);
+    }
+
+    /** A static call of a class that is not imported: the location is the calling class. */
+    @Test
+    void aVariableThatIsAClassIsLookedForAsOne() {
+        String out = explain("""
+                App.java:9: error: cannot find symbol
+                  symbol:   variable Greeter
+                  location: class com.app.Own
+                """);
+        assertTrue(out.contains("com.app.Own is a class of this project"), out);
+        assertTrue(out.contains("import org.lib.Greeter;"), out);
+    }
+
+    /** The path comes from text the agent passed: it must not make jnav read or contact anything outside the workspace. */
+    @Test
+    void onlyFilesOfTheWorkspaceAreOpened() {
+        Path inside = base.resolve("ws/app/src/main/java/com/app/Own.java");
+        assertNotNull(ExplainError.sourceFile(ws, inside.toString()));
+        List<String> elsewhere = new ArrayList<>(List.of(base.resolve("outside/Outside.java").toString(),
+                inside.getParent().resolve("../../../../../../../outside/Outside.java").toString(), "app/../../outside/Outside.java", "bad\0name/X.java"));
+        if (Dirs.isWindows()) {
+            String p = inside.toAbsolutePath().toString();
+            String share = "\\\\localhost\\" + p.charAt(0) + "$" + p.substring(2); // the same file, through the network
+            elsewhere.addAll(List.of(share, share.replace('\\', '/')));
+        }
+        List<Path> roots = List.of(ws.dir().toAbsolutePath().normalize());
+        for (String path : elsewhere) {
+            assertEquals(java.util.Set.of(), ExplainError.candidates(ws, roots, path), "would be opened: " + path);
+            assertNull(ExplainError.sourceFile(ws, path), path);
+        }
+    }
+
+    @Test
+    void theClassThatInheritsTheCalledMethodIsChosen() {
+        String out = explain("""
+                App.java:9: error: method handle in class Handler cannot be applied to given types;
+                  required: String
+                  found:    int
+                """);
+        assertTrue(out.contains("Assumed org.h2.Handler: it is the only class named 'Handler' with a method 'handle'"), out);
+        assertTrue(out.contains("Overloads of org.h2.Handler.handle, including inherited ones"), out);
+        assertTrue(out.contains("[in org.h2.Base]"), out);
     }
 }

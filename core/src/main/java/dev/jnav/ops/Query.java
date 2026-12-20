@@ -40,10 +40,11 @@ public record Query(String classPart, String member, List<String> params) {
             s = s.substring(0, p).trim();
         }
         s = Text.stripGenerics(s).replace('/', '.').replaceAll("\\s+", "");
-        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        s = withoutLastDots(s);
         // "Foo.class", and file names as jnav prints them: "org/x/Foo.java" (already with dots here)
         if (s.endsWith(".class")) s = s.substring(0, s.length() - 6);
         else if (s.endsWith(".java")) s = s.substring(0, s.length() - 5);
+        s = withoutLastDots(s);
 
         List<Query> out = new ArrayList<>();
         if (s.isEmpty()) return out;
@@ -58,12 +59,15 @@ public record Query(String classPart, String member, List<String> params) {
         }
         if (params == null) out.add(new Query(s, null, null));
         int dot = s.lastIndexOf('.');
-        if (dot > 0 && dot < s.length() - 1) {
-            out.add(new Query(s.substring(0, dot), memberName(s.substring(dot + 1)), params));
-        } else if (params != null) {
-            out.add(new Query(s, "<init>", params)); // "Foo(String)": a constructor
-        }
+        // "Foo(String)", "org.x.Foo(String)", "Outer.Foo(String)": a constructor, if there is such a class; else a method
+        if (params != null && (dot <= 0 || Character.isUpperCase(s.charAt(dot + 1)))) out.add(new Query(s, "<init>", params));
+        if (dot > 0) out.add(new Query(s.substring(0, dot), memberName(s.substring(dot + 1)), params));
         return out;
+    }
+
+    private static String withoutLastDots(String s) {
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
     }
 
     static String stripWrapping(String s) {
@@ -96,11 +100,8 @@ public record Query(String classPart, String member, List<String> params) {
             dims++;
             type = type.substring(0, type.length() - 2);
         }
-        if (tokens.length > 1) {
-            for (int i = 1; i < tokens.length; i++) {
-                if (tokens[i].startsWith("[]")) dims++;
-            }
-        }
+        // "String []args" and "String args[]"
+        for (int i = 1; i < tokens.length; i++) dims += (tokens[i].length() - tokens[i].replace("[]", "").length()) / 2;
         if (varargs) dims++;
         return Text.lastSegment(type) + "[]".repeat(dims);
     }

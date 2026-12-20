@@ -43,6 +43,15 @@ restart the agents.
 
 ### Fixed
 
+- A constructor asked for without `new` but with its full name, `org.acme.Client(String)`, was answered with "no such class on the
+  project's classpath" although the class is there; one of a nested class, `Outer.Inner()`, with "has no member 'Inner'".
+- A parameter written as `String args[]` is an array in a lookup too, as `String[] args` is.
+- When Maven broke off (out of memory, killed) while `maven-dependency-plugin` listed the dependencies, the part of the list it had
+  written counted as complete, so "not found" looked final. Such answers now say that they may be incomplete, and jnav tries again.
+- An old `maven-dependency-plugin` used once because the repository could not be reached is no longer preferred from then on.
+- `jnav maven` no longer prints the value of a rejected `--env` or `--arg`, which may be a password.
+- Spaces around a path in `JNAV_HOME`, `JNAV_CACHE_DIR` and the like are ignored by the core too, as the launcher does.
+- `jnav lookup` names its own option `--all` for private members, not the parameter of the MCP tool.
 - Gradle: jars that a build names by file were left out, and answers said that their classes are not on the classpath:
   `files("libs/x.jar")`, `fileTree("libs")`, the jar a task of the build makes, `gradleApi()`. They are found now; `From:` shows
   the path of such a jar in the build. If one does not exist (yet), answers say that they may be incomplete and name it, until

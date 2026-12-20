@@ -206,12 +206,11 @@ function suitableJavaHome(home) {
   return javaInHome(home) !== null && (major === null || major >= MIN_JAVA);
 }
 
-// Same rules as the core (dev.jnav.util.Dirs.cacheDir).
-function cacheDir() {
-  const env = (n) => (process.env[n] && process.env[n].trim()) || null;
+// Same rules as the core (dev.jnav.util.Dirs.cacheDir): core/src/test/resources/cache-dirs.json holds both to them.
+function cacheDir(variables = process.env, home = os.homedir()) {
+  const env = (n) => (variables[n] && variables[n].trim()) || null;
   if (env('JNAV_CACHE_DIR')) return env('JNAV_CACHE_DIR');
   if (env('JNAV_HOME')) return path.join(env('JNAV_HOME'), 'cache');
-  const home = os.homedir();
   if (process.platform === 'win32') return path.join(env('LOCALAPPDATA') || path.join(home, 'AppData', 'Local'), 'jnav', 'cache');
   if (process.platform === 'darwin') return path.join(home, 'Library', 'Caches', 'jnav');
   return path.join(env('XDG_CACHE_HOME') || path.join(home, '.cache'), 'jnav');
@@ -377,4 +376,4 @@ function jvmArgs(cds, major, logs) {
 
 if (require.main === module) main();
 
-module.exports = { AGENT_INSTRUCTIONS, jvmArgs, findJava, suitableJavaHome, userPath };
+module.exports = { AGENT_INSTRUCTIONS, cacheDir, coreCommand, jvmArgs, findJava, suitableJavaHome, userPath };

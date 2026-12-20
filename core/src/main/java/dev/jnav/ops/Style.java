@@ -29,4 +29,9 @@ public enum Style {
     public String source(String name) {
         return this == MCP ? "java_source(\"" + name + "\")" : "jnav source \"" + name + "\"";
     }
+
+    /** The option of a lookup that shows private members too. */
+    public String allMembers() {
+        return this == MCP ? "all_members=true" : "--all";
+    }
 }

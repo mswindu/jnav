@@ -16,6 +16,7 @@ import dev.jnav.ops.Style;
 import dev.jnav.ops.TrustOp;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.util.Proc;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import dev.jnav.workspace.Workspaces;
@@ -43,23 +44,40 @@ public final class Main {
     /** From the Maven project version (filtered {@code jnav/version.properties}). */
     public static final String VERSION = readVersion();
     private static final Duration CLI_WAIT = Duration.ofMinutes(25);
-    private static PrintStream out;
 
-    private Main() {}
+    private final InputStream in;
+    private final PrintStream out;
+    private final PrintStream err;
+
+    /** One command with the streams of this process (or, in tests, others). */
+    Main(InputStream in, PrintStream out, PrintStream err) {
+        this.in = in;
+        this.out = out;
+        this.err = err;
+    }
 
     public static void main(String[] argv) {
+        // in mcp mode stdout belongs to the protocol, which McpServer opens itself
+        boolean mcp = argv.length > 0 && argv[0].equals("mcp");
+        PrintStream out = mcp ? System.err : new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+        int code = new Main(System.in, out, System.err).run(argv);
+        out.flush();
+        System.exit(code);
+    }
+
+    /** Runs the command and returns the exit code of the process. */
+    int run(String... argv) {
         if (argv.length == 0) {
-            usage();
-            System.exit(2);
+            usage(err);
+            return 2;
         }
         String cmd = argv[0];
         List<String> args = new ArrayList<>(Arrays.asList(argv).subList(1, argv.length));
-        if (!cmd.equals("mcp")) out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
-        int code = 0;
         if (!args.isEmpty() && (args.get(0).equals("--help") || args.get(0).equals("-h"))) {
-            usage(); // "jnav explain-error --help" must not read a file named --help
-            System.exit(0);
+            usage(out); // "jnav explain-error --help" must not read a file named --help
+            return 0;
         }
+        int code = 0;
         Dirs.protect();
         try {
             switch (cmd) {
@@ -67,7 +85,6 @@ public final class Main {
                     boolean pinned = args.contains("--project") || args.contains("-p")
                             || System.getenv("JNAV_PROJECT_DIR") != null && !System.getenv("JNAV_PROJECT_DIR").isBlank();
                     McpServer.runStdio(projectDir(args), pinned);
-                    System.exit(0);
                 }
                 case "lookup" -> {
                     Path dir = projectDir(args);
@@ -94,7 +111,7 @@ public final class Main {
                 case "explain-error" -> {
                     Path dir = projectDir(args);
                     String text = Text.decode(args.isEmpty() || args.get(0).equals("-")
-                            ? System.in.readAllBytes()
+                            ? in.readAllBytes()
                             : Files.readAllBytes(Dirs.userPath(args.get(0))));
                     Workspace ws = new Workspace(dir, true);
                     ClassIndex ix = ws.index(CLI_WAIT);
@@ -131,37 +148,36 @@ public final class Main {
                 case "cache" -> {
                     if (args.isEmpty() || !args.get(0).equals("clean")) code = usageError("jnav cache clean");
                     else {
-                        for (String sub : List.of("classpath", "decompiled", "logs")) deleteTree(Dirs.cacheDir().resolve(sub));
+                        cleanCache(Dirs.cacheDir());
                         out.println("Cache cleaned: " + Dirs.cacheDir());
                     }
                 }
                 case "version", "--version", "-v" -> out.println("jnav " + VERSION + " (Java " + Runtime.version() + ")");
-                case "help", "--help", "-h" -> usage();
+                case "help", "--help", "-h" -> usage(out);
                 default -> code = usageError("unknown command: " + cmd);
             }
         } catch (Throwable e) {
             Log.error("command " + cmd + " failed", e);
-            System.err.println("jnav: " + e + " (details: " + Log.file() + ")");
+            err.println("jnav: " + e + " (details: " + Log.file() + ")");
             code = 1;
         }
-        if (out != null) out.flush();
-        System.exit(code);
+        return code;
     }
 
     /** {@code jnav trust [dir]}: allows running the builds in dir and shows what was found there. */
-    private static int trust(List<String> args) throws IOException {
+    private int trust(List<String> args) throws IOException {
         boolean folder = flag(args, "--folder");
         boolean force = flag(args, "--force");
         if (args.size() > 1 || args.stream().anyMatch(s -> s.startsWith("--"))) return usageError("jnav trust [dir] [--folder] [--force]");
         Path dir = args.isEmpty() ? Path.of("") : Dirs.userPath(args.get(0));
         if (!Files.isDirectory(dir)) return usageError("not a directory: " + dir.toAbsolutePath());
         TrustOp.Answer a = TrustOp.trust(dir, folder ? TrustOp.Scope.FOLDER : TrustOp.Scope.BUILDS, force);
-        (a.exitCode() == 0 ? out : System.err).print(a.text());
+        (a.exitCode() == 0 ? out : err).print(a.text());
         return a.exitCode();
     }
 
     /** {@code jnav maven [dir] [options]}: shows or changes how jnav runs Maven for the builds in dir. */
-    private static int maven(List<String> args) throws IOException {
+    private int maven(List<String> args) throws IOException {
         boolean reset = flag(args, "--reset");
         String settings = option(args, "--settings");
         String global = option(args, "--global-settings");
@@ -175,7 +191,8 @@ public final class Main {
         for (String a; (a = option(args, "--env")) != null; ) {
             int eq = a.indexOf('=');
             if (eq <= 0 || !a.substring(0, eq).matches("[A-Za-z_][A-Za-z0-9_.\\-]*")) {
-                return usageError("--env takes NAME=value (an empty value removes NAME): " + a);
+                // not shown: the value may be a password, or the whole text if NAME= was forgotten; stderr ends up in logs and in the agent's context
+                return usageError("--env takes NAME=value (an empty value removes NAME): " + (eq < 0 ? "there is no = in it" : "the part before = is not a name of letters, digits, _ . -"));
             }
             env.put(a.substring(0, eq), a.substring(eq + 1));
         }
@@ -202,7 +219,7 @@ public final class Main {
             // Maven runs through cmd.exe, which would expand %NAME% inside arguments.
             for (String s : concat(extra, settings, global, repo, home)) {
                 if (s.contains("%") || s.contains("\"")) {
-                    return usageError("'%' and '\"' are not supported in Maven arguments and paths on Windows: " + s);
+                    return usageError("'%' and '\"' are not supported in Maven arguments and paths on Windows: " + Proc.masked(s));
                 }
             }
         }
@@ -292,10 +309,15 @@ public final class Main {
         }
     }
 
-    private static int usageError(String msg) {
-        System.err.println("jnav: " + msg);
-        System.err.println("Run 'jnav help' for usage.");
+    private int usageError(String msg) {
+        err.println("jnav: " + msg);
+        err.println("Run 'jnav help' for usage.");
         return 2;
+    }
+
+    /** Deletes what jnav can make again; the CDS archives are the launcher's, and a running Maven may use the extension. */
+    static void cleanCache(Path cache) throws IOException {
+        for (String sub : List.of("classpath", "decompiled", "logs")) deleteTree(cache.resolve(sub));
     }
 
     private static void deleteTree(Path dir) throws IOException {
@@ -305,9 +327,8 @@ public final class Main {
         }
     }
 
-    private static void usage() {
-        PrintStream o = out != null ? out : System.err;
-        o.println("""
+    private static void usage(PrintStream to) {
+        to.println("""
                 jnav %s - navigate the code of Java dependencies (jars) and the JDK for AI agents
 
                 Usage:

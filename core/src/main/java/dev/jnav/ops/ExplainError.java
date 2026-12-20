@@ -306,32 +306,10 @@ public final class ExplainError {
      * agent passed (on Windows a \\\\host\\share path would make the JVM contact that host).
      */
     static Path sourceFile(Workspace ws, String printed) {
-        if (printed == null) return null;
-        Path p;
-        try {
-            p = Path.of(osPath(printed));
-        } catch (InvalidPathException e) {
-            return null;
-        }
         List<Path> roots = new ArrayList<>();
         roots.add(ws.dir().toAbsolutePath().normalize());
         for (Workspace.BuildState b : ws.builds()) roots.add(b.root.dir().toAbsolutePath().normalize());
-        Set<Path> found = new LinkedHashSet<>();
-        if (p.isAbsolute()) {
-            Path n = p.normalize();
-            if (roots.stream().anyMatch(n::startsWith)) found.add(n);
-        } else if (p.getNameCount() > 1) {
-            for (Path r : roots) {
-                Path f = r.resolve(p).normalize();
-                if (f.startsWith(r) && !NetworkPaths.leadsAway(f, r) && Files.isRegularFile(f)) found.add(f);
-            }
-        } else {
-            String name = p.getFileName().toString();
-            for (String bin : ws.projectClasses().find(name.replaceFirst("\\.java$", ""))) {
-                Path f = ws.projectClasses().file(bin);
-                if (f != null && f.getFileName().toString().equals(name)) found.add(f.toAbsolutePath().normalize());
-            }
-        }
+        Set<Path> found = candidates(ws, roots, printed);
         if (found.size() != 1) return null; // two files with that name or path: which one failed is unknown
         Path f = found.iterator().next();
         if (roots.stream().anyMatch(r -> f.startsWith(r) && NetworkPaths.leadsAway(f, r))) return null;
@@ -349,6 +327,34 @@ public final class ExplainError {
             // unreadable: no evidence from this file
         }
         return null;
+    }
+
+    /** The files in the workspace that the printed path can mean; one that leads elsewhere is not opened, not even looked at. */
+    static Set<Path> candidates(Workspace ws, List<Path> roots, String printed) {
+        Path p;
+        try {
+            if (printed == null) return Set.of();
+            p = Path.of(osPath(printed));
+        } catch (InvalidPathException e) {
+            return Set.of();
+        }
+        Set<Path> found = new LinkedHashSet<>();
+        if (p.isAbsolute()) {
+            Path n = p.normalize();
+            if (roots.stream().anyMatch(n::startsWith)) found.add(n);
+        } else if (p.getNameCount() > 1) {
+            for (Path r : roots) {
+                Path f = r.resolve(p).normalize();
+                if (f.startsWith(r) && !NetworkPaths.leadsAway(f, r) && Files.isRegularFile(f)) found.add(f);
+            }
+        } else {
+            String name = p.getFileName().toString();
+            for (String bin : ws.projectClasses().find(name.replaceFirst("\\.java$", ""))) {
+                Path f = ws.projectClasses().file(bin);
+                if (f != null && f.getFileName().toString().equals(name)) found.add(f.toAbsolutePath().normalize());
+            }
+        }
+        return found;
     }
 
     private static void add(Map<String, Problem> out, Problem p) {

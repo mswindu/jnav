@@ -46,6 +46,21 @@ class QueryTest {
         assertEquals("<init>", q.member());
         assertEquals(List.of("JsonFactory"), q.params());
         assertEquals("<init>", Query.interpretations("com.x.Foo.<init>(int)").get(0).member());
+        // without "new": the last name may also be a method
+        assertEquals(List.of(new Query("com.x.Foo", "<init>", List.of("int")), new Query("com.x", "Foo", List.of("int"))),
+                Query.interpretations("com.x.Foo(int)"));
+        assertEquals(List.of(new Query("Foo", "<init>", List.of())), Query.interpretations("Foo()"));
+    }
+
+    @Test
+    void dotsThatEndANameAreIgnored() {
+        for (String s : new String[] {"Foo.", "Foo..", "Foo..class", "Foo.class.", "Foo..java"}) {
+            assertEquals(List.of(new Query("Foo", null, null)), Query.interpretations(s), s);
+        }
+        for (String s : new String[] {"Foo.()", "Foo..class()", "Foo..java()"}) {
+            assertEquals(List.of(new Query("Foo", "<init>", List.of())), Query.interpretations(s), s);
+        }
+        assertTrue(Query.interpretations(".").isEmpty() && Query.interpretations("..class()").isEmpty());
     }
 
     @Test
@@ -58,5 +73,20 @@ class QueryTest {
     void emptyQuery() {
         assertTrue(Query.interpretations("  ").isEmpty());
         assertNull(Query.interpretations("Foo").get(0).member());
+    }
+
+    @Test
+    void arraysInEveryFormAreArrays() {
+        for (String p : new String[] {"String[]", "String[] args", "String []args", "String args[]", "String... args", "String ... args"}) {
+            assertEquals(List.of("String[]"), Query.interpretations("Foo.main(" + p + ")").get(0).params(), p);
+        }
+        assertEquals(List.of("int[][]"), Query.interpretations("Foo.fill(int[] grid[])").get(0).params());
+    }
+
+    @Test
+    void quotesAroundTheWholeQueryAreRemoved() {
+        for (String q : new String[] {"`Foo`", "\"Foo\"", "'Foo'", "\"`Foo`\"", " ` Foo ` "}) {
+            assertEquals("Foo", Query.interpretations(q).get(0).classPart(), q);
+        }
     }
 }

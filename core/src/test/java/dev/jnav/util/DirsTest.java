@@ -6,11 +6,19 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import com.google.gson.Gson;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class DirsTest {
     private static final Path HOME = Dirs.home();
@@ -47,5 +55,21 @@ class DirsTest {
             assertEquals(Path.of(p), Dirs.userPath(p), p);
         }
         if (Dirs.isWindows()) assertEquals(Path.of("C:\\x"), Dirs.userPath("C:\\x"));
+    }
+
+    private record CacheDir(List<String> os, String home, Map<String, String> env, String cache) {}
+
+    /** The launcher is held to the same table by tools/launcher.test.mjs. */
+    @Test
+    void theCacheIsWhereTheLauncherLooksForIt() throws IOException {
+        String os = Dirs.isWindows() ? "windows" : Dirs.isMac() ? "mac" : "linux";
+        List<CacheDir> rows;
+        try (Reader in = new InputStreamReader(DirsTest.class.getResourceAsStream("/cache-dirs.json"), StandardCharsets.UTF_8)) {
+            rows = Arrays.stream(new Gson().fromJson(in, CacheDir[].class)).filter(r -> r.os().contains(os)).toList();
+        }
+        assertFalse(rows.isEmpty());
+        for (CacheDir row : rows) {
+            assertEquals(Path.of(row.cache()), Dirs.cacheDir(row.env()::get, Path.of(row.home())), row.toString());
+        }
     }
 }
