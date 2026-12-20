@@ -102,4 +102,15 @@ class StatusOpTest {
         assertTrue(out.contains("): untrusted\n"), out);
         assertTrue(out.contains("not trusted: run `jnav init \"" + dir.toAbsolutePath() + "\"` to allow running Gradle"), out);
     }
+
+    @Test
+    void jarsThatDoNotExistAreNotCountedButNamed() throws IOException {
+        Path build = dir.resolve("build");
+        TestBuilds.build(build, artifact(), TestBuilds.localJar("libs/gone.jar", build.resolve("libs/gone.jar")),
+                new Artifact("tools/agent.jar", build.resolve("tools/agent.jar").toString(), null, Artifact.OTHER, "agent", true));
+        String out = status(build);
+        assertTrue(out.contains("    jars: 1, with sources from the build: 0"), out);
+        assertTrue(out.contains("    named in the build files but missing (2): libs/gone.jar, tools/agent.jar\n"), out);
+        assertTrue(out.contains("results may be incomplete") && !out.substring(out.indexOf("may be incomplete")).contains("agent"), out);
+    }
 }

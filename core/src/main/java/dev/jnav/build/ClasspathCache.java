@@ -53,7 +53,8 @@ public final class ClasspathCache {
      * Exact list for the key, as seen from {@code root}; a partial list only while it is fresh, so a short repository
      * outage is retried. The key does not depend on where a build lies, so the list may come from another copy of
      * the build (a git worktree, a clone): paths inside that copy are moved to this one, and a jar this copy does not
-     * have makes it a miss. A list marked {@link ResolvedBuild#local} is kept apart and served only to its own root.
+     * have makes it a miss, unless the build names it by file ({@link ResolvedBuild#absentJars}). A list marked
+     * {@link ResolvedBuild#local} is kept apart and served only to its own root.
      */
     public static ResolvedBuild load(String key, BuildRoot root) {
         ResolvedBuild shared = fresh(read(dir().resolve(key + ".json")));
@@ -159,13 +160,18 @@ public final class ClasspathCache {
         for (Artifact a : b.artifacts()) {
             String jar = move(a.jar(), from, to);
             if (jar == null) return null;
+            if (a.file()) { // it may be missing in one copy and not in another: whoever uses the list looks
+                artifacts.add(jar.equals(a.jar()) ? a : new Artifact(a.coords(), jar, null, a.rank(), a.scope(), true));
+                continue;
+            }
             Path file = Path.of(jar);
-            // the jar of a copy of the build, which may not be trusted, may be a link to another computer
-            boolean exists = jar.equals(a.jar()) ? Files.isRegularFile(file) : NetworkPaths.isFile(file);
+            // the jar of a copy of the build, which may not be trusted, may lie behind a link to another computer
+            boolean exists = (jar.equals(a.jar()) || !NetworkPaths.leadsAway(file, to)) && Files.isRegularFile(file);
             if (!exists) return null; // a jar disappeared: the list is stale
             String sources = move(a.sources(), from, to);
             // another build of the jar may know its sources: a dead path here would hide them
-            if (sources != null && !NetworkPaths.isFile(Path.of(sources))) sources = null;
+            if (sources != null && (!sources.equals(a.sources()) && NetworkPaths.leadsAway(Path.of(sources), to)
+                    || !NetworkPaths.isFile(Path.of(sources)))) sources = null;
             artifacts.add(jar.equals(a.jar()) && Objects.equals(sources, a.sources())
                     ? a : new Artifact(a.coords(), jar, sources, a.rank(), a.scope()));
         }

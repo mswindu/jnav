@@ -1,6 +1,7 @@
 package dev.jnav.index;
 
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,12 @@ public final class JarContainer extends Container {
      * @param stamp size and modification time of the jar when it was read
      */
     private record Toc(List<String> classes, List<String> resources, boolean broken, String stamp) {}
+
+    /**
+     * Copies of Jackson, Guava and others inside {@code gradleApi()}, more than half of its classes. Nobody may import
+     * them, and a search for {@code ObjectMapper} would find them.
+     */
+    private static final String GRADLE_PRIVATE = "org/gradle/internal/impldep/";
 
     private static final Map<Key, JarContainer> ALL = new ConcurrentHashMap<>();
 
@@ -108,6 +115,7 @@ public final class JarContainer extends Container {
                 if (e.isDirectory()) continue;
                 String n = e.getName();
                 if (n.contains("..") || n.startsWith("/")) continue; // malformed or hostile entry names
+                if (n.startsWith(GRADLE_PRIVATE)) continue;
                 if (n.endsWith(".class")) {
                     if (n.startsWith("META-INF/") || n.endsWith("module-info.class") || n.endsWith("package-info.class")) continue;
                     c.add(n.substring(0, n.length() - 6));
@@ -190,18 +198,19 @@ public final class JarContainer extends Container {
         return sources;
     }
 
+    /** The jar may lie in a project that is not trusted: a link there to another computer is not followed. */
     private Path findSiblingSources() {
         String name = jar.getFileName().toString();
         if (!name.endsWith(".jar")) return null;
         String want = name.substring(0, name.length() - 4) + "-sources.jar";
         Path same = jar.resolveSibling(want);
-        if (Files.isRegularFile(same)) return same;
+        if (NetworkPaths.isFile(same)) return same;
         Path versionDir = jar.getParent() == null ? null : jar.getParent().getParent();
         if (versionDir == null) return null;
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(versionDir, Files::isDirectory)) {
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(versionDir, NetworkPaths::isDirectory)) {
             for (Path d : ds) {
                 Path c = d.resolve(want);
-                if (Files.isRegularFile(c)) return c;
+                if (NetworkPaths.isFile(c)) return c;
             }
         } catch (IOException | RuntimeException ignored) {
             // no sibling sources

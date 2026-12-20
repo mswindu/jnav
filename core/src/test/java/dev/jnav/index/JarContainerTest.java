@@ -125,4 +125,14 @@ class JarContainerTest {
         assertTrue(c.broken());
         assertEquals(List.of(), c.classNames());
     }
+
+    /** {@code gradleApi()} carries relocated copies of Jackson, Guava and others: nobody may import them. */
+    @Test
+    void theLibrariesInsideTheGradleApiAreNotListed() throws IOException {
+        Path jar = TestBuilds.jar(Files.createDirectories(dir.resolve("gradle")), "gradle-api-9", Map.of(
+                "org/gradle/api/Project.java", "package org.gradle.api; public interface Project {}",
+                "org/gradle/internal/impldep/com/acme/ObjectMapper.java",
+                "package org.gradle.internal.impldep.com.acme; public class ObjectMapper {}"));
+        assertEquals(List.of("org/gradle/api/Project"), JarContainer.of(jar, "gradle-api-9.jar", null).classNames());
+    }
 }

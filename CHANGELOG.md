@@ -36,6 +36,11 @@ restart the agents.
 
 ### Fixed
 
+- Gradle: jars that a build names by file were left out, and answers said that their classes are not on the classpath:
+  `files("libs/x.jar")`, `fileTree("libs")`, the jar a task of the build makes, `gradleApi()`. They are found now; `From:` shows
+  the path of such a jar in the build. If one does not exist (yet), answers say that they may be incomplete and name it, until
+  it appears. A jar added to a `fileTree` directory of the build is noticed. After the update the dependencies of each Gradle
+  build are resolved once more.
 - A crash report of the JVM is written to jnav's log directory, not into the project.
 - `jnav doctor` said that a pinned server does not search other projects: it does when a call names them.
 - `jnav help` said that a `settings.xml` in a project is not used by itself: since 0.5.2 it is.

@@ -14,7 +14,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /** Runs Gradle with an init script from the cache and reads the jar list it writes. */
@@ -75,7 +78,7 @@ public final class GradleResolver {
             r = run(root, init, outDir, workDir, false, jvm); // Gradle older than 6.6
         }
         Resolution res = new Resolution();
-        int files = parseOutput(outDir, res);
+        int files = parseOutput(outDir, res, root.dir());
         return new Attempt(r, res, files);
     }
 
@@ -93,17 +96,21 @@ public final class GradleResolver {
         return Proc.run(cmd, root.dir(), workDir.resolve("gradle.log"), TIMEOUT);
     }
 
-    static int parseOutput(Path outDir, Resolution res) throws IOException {
+    static int parseOutput(Path outDir, Resolution res, Path root) throws IOException {
         List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(outDir, "*.tsv")) {
             ds.forEach(files::add);
         }
         files.sort(Comparator.comparing(p -> p.getFileName().toString().equals("root.tsv") ? "" : p.getFileName().toString()));
-        for (Path f : files) {
+        List<List<String>> projects = new ArrayList<>();
+        for (Path f : files) projects.add(Files.readAllLines(f, StandardCharsets.UTF_8));
+        Set<Path> ownJars = ownJars(projects);
+        List<Path> roots = List.of(root.toAbsolutePath().normalize(), realPath(root)); // Gradle may report either
+        for (List<String> lines : projects) {
             String project = "?";
             int rank = 9;
             String conf = "?";
-            for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+            for (String line : lines) {
                 String[] t = line.split("\t");
                 switch (t[0]) {
                     case "PROJECT" -> {
@@ -120,6 +127,11 @@ public final class GradleResolver {
                     case "ART" -> {
                         if (t.length >= 3) res.artifact(t[1], t[2], rank, conf);
                     }
+                    case "FILE" -> {
+                        if (t.length < 2) continue;
+                        Path file = Path.of(t[1]).toAbsolutePath().normalize();
+                        if (isLibrary(file) && !ownJars.contains(file)) res.file(label(file, roots), file, rank, conf);
+                    }
                     case "SRC" -> {
                         if (t.length >= 3) res.sources(t[1], t[2]);
                     }
@@ -132,6 +144,40 @@ public final class GradleResolver {
         return files.size();
     }
 
+    /** The jars of the build's own projects. One project may name the jar of another, but their classes are project code. */
+    private static Set<Path> ownJars(List<List<String>> projects) {
+        Set<Path> own = new HashSet<>();
+        for (List<String> lines : projects) {
+            for (String line : lines) {
+                if (line.startsWith("OWN\t")) own.add(Path.of(line.substring(4)).toAbsolutePath().normalize());
+            }
+        }
+        return own;
+    }
+
+    /** Not a directory of classes (the output of a source set), nor what {@code fileTree("libs")} takes along. */
+    private static boolean isLibrary(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(".jar") && !name.endsWith("-sources.jar") && !name.endsWith("-javadoc.jar");
+    }
+
+    /** {@code app/libs/x.jar} for a jar in the build: modules may have jars of the same name. Else the file's name. */
+    private static String label(Path jar, List<Path> roots) {
+        for (Path r : roots) {
+            if (jar.startsWith(r)) return r.relativize(jar).toString().replace('\\', '/');
+        }
+        return jar.getFileName().toString();
+    }
+
+    /** With links resolved; the given path if it cannot be read. */
+    private static Path realPath(Path root) {
+        try {
+            return root.toRealPath();
+        } catch (IOException e) {
+            return root.toAbsolutePath().normalize();
+        }
+    }
+
     /**
      * Whether a project of the build lies outside its root ({@code project(':x').projectDir = file('../x')}): its build
      * files are not in the cache key, so the list must not be shared with copies of the build. The key already ties
@@ -139,12 +185,7 @@ public final class GradleResolver {
      */
     static boolean leavesRoot(Resolution res, Path root) {
         Path given = root.toAbsolutePath().normalize();
-        Path real;
-        try {
-            real = root.toRealPath();
-        } catch (IOException e) {
-            real = given;
-        }
+        Path real = realPath(root);
         for (String d : res.projectDirs) {
             try {
                 Path p = Path.of(d).toAbsolutePath().normalize();

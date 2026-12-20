@@ -1,11 +1,12 @@
 // Smoke test of the MCP server over stdio, as an agent would use it.
-// Usage: node tools/mcp-smoke.mjs [--strict] [--roots] [--launcher <jnav.js>] [--timeout <seconds>] <project dir> ["query" ...]
+// Usage: node tools/mcp-smoke.mjs [--strict] [--roots] [--expect <text>] [--launcher <jnav.js>] [--timeout <seconds>] <project dir> ["query" ...]
 // Checks that stdout carries only JSON-RPC and prints each tool answer with its time.
 // --strict: also fail if an answer is an error or says that results may be incomplete
 // (resolve dependencies first, e.g. with `jnav status`).
 // --launcher: the jnav.js to run (default: npm/bin/jnav.js of this tree; CI passes the one of the installed package).
 // --roots: start the server in an empty temporary directory and tell it the project through MCP roots (roots/list),
 // as clients such as Claude Code and VS Code do; fails if the server does not ask.
+// --expect: fail if no answer contains this text; may be repeated.
 // --timeout: fail if the whole check takes longer (default 300 s), instead of hanging until the CI job times out.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,26 +20,28 @@ const usage = (message) => {
   console.error(message);
   process.exit(2);
 };
-// --name value or --name=value; the last one wins
-const option = (name, def) => {
-  let value = def;
+// --name value or --name=value, any number of them
+const options = (name) => {
+  const values = [];
   for (let i = 0; i < argv.length; ) {
     if (argv[i] === name) {
       if (argv[i + 1] === undefined) usage(`${name} needs a value`);
-      value = argv[i + 1];
+      values.push(argv[i + 1]);
       argv.splice(i, 2);
     } else if (argv[i].startsWith(name + '=')) {
-      value = argv[i].slice(name.length + 1);
+      values.push(argv[i].slice(name.length + 1));
       argv.splice(i, 1);
     } else {
       i++;
     }
   }
-  return value;
+  return values;
 };
+const option = (name, def) => options(name).at(-1) ?? def; // the last one wins
 const wrapper = path.resolve(option('--launcher', path.join(here, '..', 'npm', 'bin', 'jnav.js')));
 const timeoutSeconds = Number(option('--timeout', '300'));
 if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) usage('--timeout needs a number of seconds > 0');
+const expected = new Set(options('--expect'));
 const strict = argv.includes('--strict');
 const roots = argv.includes('--roots');
 const positional = argv.filter((a) => a !== '--strict' && a !== '--roots');
@@ -140,10 +143,16 @@ for (const q of queries) {
   const text = r.result?.content?.[0]?.text ?? JSON.stringify(r);
   console.log(`\n=== java_lookup("${q}") ${Date.now() - t} ms, ${text.length} chars, isError=${r.result?.isError}`);
   console.log(text.split('\n').slice(0, 12).join('\n'));
+  for (const e of expected) if (text.includes(e)) expected.delete(e);
   if (strict && (r.result?.isError !== false || /results may be incomplete/i.test(text))) {
     console.error(`STRICT: unexpected answer for "${q}"`);
     failures++;
   }
+}
+
+for (const e of expected) {
+  console.error(`EXPECTED: no answer contains "${e}"`);
+  failures++;
 }
 
 if (roots && rootsAsked === 0) {

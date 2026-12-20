@@ -15,6 +15,7 @@ import dev.jnav.index.JarContainer;
 import dev.jnav.index.JdkApi;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +101,19 @@ public final class Workspace {
         }
     }
 
+    /**
+     * The index with what it was built from, replaced as a whole: a "not found" from an index without a jar must not be
+     * given without the note that the jar is absent.
+     *
+     * @param lists  the list of each build (null: none)
+     * @param absent {@link ResolvedBuild#absentJars} of each build that has some: their classes are not in the index
+     */
+    private record Indexed(ClassIndex index, Map<BuildState, ResolvedBuild> lists, Map<BuildState, List<Artifact>> absent) {
+        List<Artifact> absentOf(BuildState b) {
+            return absent.getOrDefault(b, List.of());
+        }
+    }
+
     private final Path start;
     /** Replaced as a whole when builds appear or disappear: read it once per use. */
     private volatile List<BuildState> builds;
@@ -111,7 +126,6 @@ public final class Workspace {
         return t;
     });
     private final Object settled = new Object();
-    private volatile ClassIndex index;
     private volatile ProjectClasses projectClasses;
     private volatile boolean started;
     private volatile long lastCheck;
@@ -120,8 +134,9 @@ public final class Workspace {
     private volatile long completeSince;
     private final ReentrantLock checking = new ReentrantLock();
     private final ToolRunner tools;
-    /** The list of each build the index was built from (null: none). */
-    private volatile Map<BuildState, ResolvedBuild> indexed = Map.of();
+    /** Null until the first index. */
+    private volatile Indexed indexed;
+    private volatile long nextLookAway;
     /** How many times the index was built (tests). */
     private final AtomicInteger indexBuilds = new AtomicInteger();
 
@@ -241,8 +256,8 @@ public final class Workspace {
     }
 
     private ClassIndex currentIndex() {
-        if (index == null) buildFirstIndex();
-        return index;
+        if (indexed == null) buildFirstIndex();
+        return indexed.index;
     }
 
     /**
@@ -276,7 +291,7 @@ public final class Workspace {
 
     /** Calls that found no index wait for one build of it, not one each. */
     private synchronized void buildFirstIndex() {
-        if (index == null) rebuildIndex();
+        if (indexed == null) rebuildIndex();
     }
 
     /** A build without a list yet, or with changed build files, is being resolved and not in the index yet. */
@@ -401,9 +416,10 @@ public final class Workspace {
      * is a new object and rebuilds.
      */
     private boolean indexOutdated() {
-        Map<BuildState, ResolvedBuild> in = indexed;
+        if (indexed == null) return true;
+        Map<BuildState, ResolvedBuild> in = indexed.lists;
         List<BuildState> builds = this.builds;
-        if (index == null || !in.keySet().equals(Set.copyOf(builds))) return true;
+        if (!in.keySet().equals(Set.copyOf(builds))) return true;
         for (BuildState b : builds) {
             if (b.result != in.get(b)) return true;
         }
@@ -455,6 +471,8 @@ public final class Workspace {
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
         Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
         Map<BuildState, ResolvedBuild> lists = new HashMap<>();
+        Map<BuildState, List<Artifact>> absentByBuild = new HashMap<>();
+        Map<Container, Set<String>> ownClasses = new HashMap<>();
         // One file is one jar in a workspace, whatever coordinates its builds give it (a system-scope jar declared
         // differently in two modules): the first build's coordinates win, no "Also in" or "different versions" for it.
         Map<Path, JarContainer> byFile = new HashMap<>();
@@ -462,7 +480,10 @@ public final class Workspace {
             ResolvedBuild r = b.result;
             lists.put(b, r);
             if (r == null || r.artifacts() == null) continue;
+            List<Artifact> absent = r.absentJars(b.root.dir());
+            if (!absent.isEmpty()) absentByBuild.put(b, absent);
             for (Artifact a : r.artifacts()) {
+                if (absent.contains(a)) continue;
                 // The build's own modules may come from ~/.m2 as jars older than their sources: they are project code.
                 if (projectClasses.isModule(b.root.dir(), a.coords())) continue;
                 Path file = Path.of(a.jar()).toAbsolutePath().normalize();
@@ -480,11 +501,35 @@ public final class Workspace {
                     uses.put(c, us);
                     cs.add(c);
                 }
+                if (a.file()) ownClasses.computeIfAbsent(c, k -> new HashSet<>()).addAll(ownClasses(b, c));
                 us.add(new Container.Use(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope()));
             }
         }
-        index = ClassIndex.build(cs, uses);
-        indexed = lists;
+        indexed = new Indexed(ClassIndex.build(cs, uses, ownClasses), lists, absentByBuild);
+    }
+
+    /**
+     * Classes of the jar whose sources are in the build: a jar the build makes of its own code (a fat jar) may be older
+     * than the sources, and questions about project code are answered with the source file.
+     */
+    private Set<String> ownClasses(BuildState b, Container jar) {
+        Set<String> own = new HashSet<>();
+        for (String internal : jar.classNames()) {
+            Path source = projectClasses.file(internal.replaceFirst("\\$.*", "").replace('/', '.'));
+            if (source != null && source.startsWith(b.root.dir())) own.add(internal);
+        }
+        return own;
+    }
+
+    /** Jars the build names by file that were not there when the index was built, see {@link ResolvedBuild#absentJars}. */
+    public List<Artifact> absentJars(BuildState b) {
+        Indexed ix = indexed;
+        return ix == null ? List.of() : ix.absentOf(b);
+    }
+
+    /** The {@link #absentJars} that make answers incomplete: the code an agent writes may use them. */
+    public List<String> missingJars(BuildState b) {
+        return absentJars(b).stream().filter(Artifact::onClasspath).map(Artifact::coords).toList();
     }
 
     /**
@@ -541,7 +586,16 @@ public final class Workspace {
                 exec.submit(() -> resolve(b));
             }
         }
-        ClassIndex ix = index;
+        // a computer that does not answer holds up the call that looks there
+        boolean lookAway = now >= nextLookAway;
+        if (lookAway) nextLookAway = now + RETRY_FAILED_MS;
+        for (BuildState b : builds) {
+            if (!missing.contains(b) && aJarAppeared(b, lookAway)) {
+                Log.info("a missing jar of " + b.root.dir() + " exists now");
+                outdated = true;
+            }
+        }
+        ClassIndex ix = indexed == null ? null : indexed.index;
         if (ix != null) {
             for (Container c : ix.containers()) {
                 if (c instanceof JarContainer j && j.refreshIfChanged()) {
@@ -554,6 +608,14 @@ public final class Workspace {
             }
         }
         if (outdated) rebuildIndex();
+    }
+
+    /** {@code lookAway}: also for jars on other computers. */
+    private boolean aJarAppeared(BuildState b, boolean lookAway) {
+        Path root = b.root.dir();
+        List<Artifact> absent = absentJars(b);
+        if (!lookAway) absent = absent.stream().filter(a -> !NetworkPaths.leadsAway(Path.of(a.jar()), root)).toList();
+        return ResolvedBuild.absent(absent, root).size() < absent.size();
     }
 
     /**
@@ -633,12 +695,18 @@ public final class Workspace {
         return best;
     }
 
-    private static void resultNotes(BuildState b, List<String> notes) {
+    private void resultNotes(BuildState b, List<String> notes) {
         if (b.stale) notes.add(b.name + ": using an outdated dependency list (" + b.message + ")");
         if (b.result != null && b.result.partial()) {
             notes.add(b.name + ": " + b.result.failures().size() + " configuration(s) or module(s) could not be resolved, e.g. "
                     + b.result.failures().get(0) + ". If a repository was unavailable, this is retried automatically "
                     + "after " + ClasspathCache.PARTIAL_TTL_MS / 60_000 + " min; `jnav cache clean` retries at once");
+        }
+        List<String> jars = missingJars(b);
+        if (!jars.isEmpty()) {
+            notes.add(b.name + ": the build names jars that were not found, so their classes are missing here: "
+                    + String.join(", ", jars.subList(0, Math.min(3, jars.size()))) + (jars.size() > 3 ? " and " + (jars.size() - 3) + " more" : "")
+                    + ". If the build creates them, build the project and repeat the call");
         }
         if (!b.stale && b.result != null && b.result.hint() != null) notes.add(b.name + ": " + b.result.hint());
     }
@@ -646,7 +714,7 @@ public final class Workspace {
     /** Like {@link #incompleteNote()} for an answer from this index, which a build settled meanwhile may have replaced. */
     public String incompleteNote(ClassIndex used) {
         String note = incompleteNote();
-        if (note != null || used == index) return note;
+        if (note != null || indexed != null && used == indexed.index) return note;
         return "Note: results may be incomplete:\n- the dependencies changed during this call; repeat it";
     }
 
@@ -686,7 +754,7 @@ public final class Workspace {
                 default -> { }
             }
         }
-        ClassIndex ix = index;
+        ClassIndex ix = indexed == null ? null : indexed.index;
         for (Container c : ix == null ? List.<Container>of() : ix.containers()) {
             // Not current: another workspace re-read the jar, this index still has the old list (until the next check).
             // Only a current index shares the jar's snapshot, so only then is broken() about this index.

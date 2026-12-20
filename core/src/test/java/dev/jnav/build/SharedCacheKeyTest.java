@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -247,5 +248,57 @@ class SharedCacheKeyTest {
         String before = BuildInputs.key(root, home);
         Files.writeString(home.resolve("gradle.properties"), "corpRepo=https://repo.example\n");
         assertNotEquals(before, BuildInputs.key(root, home));
+    }
+
+    private static void jar(Path file) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "jar " + file);
+    }
+
+    /** {@code fileTree("libs")} takes a new jar without a change of any build file. */
+    @ParameterizedTest
+    @ValueSource(strings = {"implementation fileTree('libs')", "implementation files(file('libs').listFiles())",
+            "implementation files('libs').asFileTree", "implementation files(file('libs').list())",
+            "repositories { flatDir { dirs 'libs' } }"})
+    void aNewJarChangesTheKeyOfABuildThatTakesWholeDirectories(String script) throws IOException {
+        BuildRoot root = build(dir.resolve("app"), Map.of("settings.gradle", "", "sub/build.gradle", script));
+        String before = BuildInputs.key(root);
+        jar(root.dir().resolve("sub/libs/one.jar"));
+        String one = BuildInputs.key(root);
+        assertNotEquals(before, one);
+
+        Files.writeString(root.dir().resolve("sub/libs/one.jar"), "rebuilt");
+        jar(root.dir().resolve("sub/build/libs/sub.jar"));
+        jar(root.dir().resolve("gradle/wrapper/gradle-wrapper.jar"));
+        Files.writeString(root.dir().resolve("sub/libs/readme.txt"), "");
+        jar(root.dir().resolve("sub/src/test/resources/fixture.jar"));
+        assertEquals(one, BuildInputs.key(root));
+
+        jar(root.dir().resolve("sub/src/main/webapp/WEB-INF/lib/two.jar"));
+        assertNotEquals(one, BuildInputs.key(root));
+    }
+
+    @Test
+    void copiesWithTheSameJarsShareTheKey() throws IOException {
+        Map<String, String> files = Map.of("settings.gradle", "", "build.gradle", "dependencies { implementation fileTree('libs') }");
+        BuildRoot a = build(dir.resolve("p1/app"), files);
+        BuildRoot b = build(dir.resolve("p2/app"), files);
+        jar(a.dir().resolve("libs/one.jar"));
+        assertNotEquals(BuildInputs.key(a), BuildInputs.key(b));
+        jar(b.dir().resolve("libs/one.jar"));
+        assertEquals(BuildInputs.key(a), BuildInputs.key(b));
+    }
+
+    /** A downloaded jar in one checkout must not cost the others the shared list. */
+    @Test
+    void jarsDoNotMatterToABuildThatNamesThemOneByOne() throws IOException {
+        for (Map<String, String> files : List.of(
+                Map.of("settings.gradle", "", "build.gradle", "dependencies { implementation files('libs/one.jar') }"),
+                Map.of("pom.xml", POM.formatted("<!-- fileTree -->")))) {
+            BuildRoot root = build(Files.createTempDirectory(dir, "app"), files);
+            String before = BuildInputs.key(root);
+            jar(root.dir().resolve("run/mods/x.jar"));
+            assertEquals(before, BuildInputs.key(root));
+        }
     }
 }

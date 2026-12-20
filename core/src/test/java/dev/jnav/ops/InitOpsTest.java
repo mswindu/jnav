@@ -319,4 +319,20 @@ class InitOpsTest {
         assertEquals(List.of("ok ready"), results(events));
         assertFalse(Trust.isTrusted(temp));
     }
+
+    @Test
+    void aJarThatDoesNotExistIsAGap() throws IOException {
+        Path b = build("local");
+        Artifact gone = TestBuilds.localJar("libs/gone.jar", b.resolve("libs/gone.jar"));
+        Artifact agent = new Artifact("tools/agent.jar", b.resolve("tools/agent.jar").toString(), null, Artifact.OTHER, "agent", true);
+        JsonObject e = last(warm((root, key) -> list(root, key, List.of(), null, jar("l", Map.of("a.txt", "")), gone, agent), List.of(b), b));
+        assertEquals("incomplete", text(e, "status"));
+        assertTrue(text(e, "message").contains("libs/gone.jar"), e.toString());
+        assertEquals(1, e.get("jars").getAsInt());
+
+        JsonObject o = JsonParser.parseString(InitOps.probe(List.of(b)).lines().findFirst().orElseThrow()).getAsJsonObject();
+        JsonObject probed = o.getAsJsonArray("builds").get(0).getAsJsonObject();
+        assertEquals("ready", text(probed, "list")); // resolving again would not help
+        assertEquals("[\"libs/gone.jar\"]", probed.get("missingJars").toString());
+    }
 }

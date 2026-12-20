@@ -100,8 +100,8 @@ If something does not work, `jnav doctor` says what and how to fix it; see also 
 1. jnav finds the Gradle and Maven builds under the directory: a single build, or a *workspace* — a folder with several
    builds below it, for example `repositories/app1`, `repositories/app2`.
 2. For a [trusted](#1-trust-your-workspace) build it runs the build tool once to get the jars on the classpath and
-   their `*-sources.jar`. The list is cached and resolved again only when build files change. Copies of a build with
-   the same build files (git worktrees, clones) share the cached list, so a new worktree is ready at once, without
+   their `*-sources.jar`. The list is cached and resolved again only when build files change (in a Gradle build that
+   uses `fileTree` or the like, also when a jar is added or removed). Copies of a build with the same build files (git worktrees, clones) share the cached list, so a new worktree is ready at once, without
    running Gradle or Maven.
 3. It indexes the class names of these jars and of the JDK jnav runs on. Classes of the project itself are not indexed:
    for them jnav answers with the path to the source file.
@@ -302,14 +302,18 @@ become `?`; this does not stop jnav from finding the errors.
   jar is not on the main compile classpath: `[test classpath only ...]`, `[runtime only ...]`,
   `[only in integrationTestCompileClasspath ...]`. When builds of the workspace use the jar differently, the note
   names the builds it applies to: `(build: one, two) [in one: test classpath only ...]`.
+  A jar that a Gradle build names by file (`files("libs/x.jar")`, `gradleApi()`) has no coordinates: its path in the
+  build is shown instead, or just its name if it lies elsewhere.
 - `NOTE: the builds of this workspace use different versions of this library` — one version is shown; pass
   `project_dir` of the other build to see its version.
 - `NOT available in Java N` — a JDK method or class is newer than the release the project compiles for.
 - `Code: source (sources.jar)` — real source; `decompiled` — no sources available, or the library is not written in Java.
 - `Note: results may be incomplete` — some dependencies are not resolved yet (build failed, directory not trusted,
-  resolution still running, or build files just changed). A negative answer **without** this note means the class is
-  not on the project's classpath.
+  resolution still running, or build files just changed), or a jar the build names by file does not exist. A negative
+  answer **without** this note means the class is not on the project's classpath.
 - Classes of the project itself are not indexed: jnav answers with the path to their source file.
+- Not covered, without a note: directories of class files (`files("build/classes")`), Android libraries (`.aar`), and a jar
+  added later to a `fileTree` directory outside the build or in its `build/` (`jnav cache clean` makes jnav look again).
 
 ## Troubleshooting
 
@@ -506,7 +510,7 @@ The trust model in detail and how to report a vulnerability: [SECURITY.md](https
   that JDK (noted in `jnav status`).
 - A copy of a resolved build with the same build files (a git worktree, a clone) gets the cached dependency list even if
   its directory is not trusted: nothing runs there, the list is the one Gradle/Maven gave for those build files. Jars
-  inside the copy (a local repository in the project) are taken from the copy. When the build files point outside the
+  inside the copy (`libs/`, a local repository) are taken from the copy. When the build files point outside the
   build (`includeBuild("../lib")`, `<module>../x</module>`), the list is shared only by copies that see the same paths
   there; when jnav cannot work out such a path (`rootDir.parentFile`, a Maven profile switched by a file), it is not
   shared at all. For Maven set up in IntelliJ IDEA, a copy shares the list only when it has the same IDEA settings (a

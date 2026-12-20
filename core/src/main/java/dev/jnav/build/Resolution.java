@@ -25,8 +25,24 @@ final class Resolution {
         Path p = Path.of(jarPath);
         if (!Files.isRegularFile(p)) return;
         String key = p.toAbsolutePath().normalize().toString();
-        Artifact prev = byJar.get(key);
-        if (prev == null || rank < prev.rank()) byJar.put(key, new Artifact(coords, key, null, rank, scope));
+        add(new Artifact(coords, key, null, rank, scope));
+    }
+
+    /** A jar the build names by file. Kept also when it does not exist: a task of the build may create it later. */
+    void file(String label, Path jar, int rank, String scope) {
+        add(new Artifact(label, jar.toString(), null, rank, scope, true));
+    }
+
+    private void add(Artifact a) {
+        Artifact prev = byJar.get(a.jar());
+        if (prev == null) {
+            byJar.put(a.jar(), a);
+            return;
+        }
+        Artifact nearest = a.rank() < prev.rank() ? a : prev;
+        // files(configurations.x) names a jar of a repository by file: its coordinates say more than its path
+        Artifact named = prev.file() && !a.file() ? a : !prev.file() && a.file() ? prev : nearest;
+        byJar.put(a.jar(), new Artifact(named.coords(), a.jar(), null, nearest.rank(), nearest.scope(), named.file()));
     }
 
     void sources(String coords, String path) {

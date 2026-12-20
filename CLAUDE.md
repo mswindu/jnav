@@ -46,7 +46,9 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     (never indexed as dependencies; lookups redirect to the source file).
   - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs` (cache key =
     hash of build files, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
-    paths the build files reach outside the build), `GradleResolver` (runs `resources/jnav/gradle-init.gradle`),
+    paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`),
+    `GradleResolver` (runs `resources/jnav/gradle-init.gradle`; a jar named by file, `Artifact.file`, stays in the list when it
+    does not exist: `ResolvedBuild.absentJars` is checked when the index is built and makes answers incomplete),
     `MavenResolver` (`dependency:list` + sources; one `-U` retry when Maven remembers a failed download; sibling modules
     get empty stand-in jars from `dependency:tree` passed via `maven.repo.local.tail`; `compile` only if allowed;
     launcher and plugin-version fallbacks), `GradleErrors` (failure hints), `MavenSetup` (settings, repo, Maven home,

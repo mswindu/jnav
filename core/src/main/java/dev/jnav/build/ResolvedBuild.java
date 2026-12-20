@@ -1,7 +1,11 @@
 package dev.jnav.build;
 
+import dev.jnav.config.Trust;
+import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.Text;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,6 +48,25 @@ public record ResolvedBuild(String root, String key, long timestamp, List<Artifa
 
     private static List<String> withoutCredentials(List<String> texts) {
         return texts == null ? null : texts.stream().map(Text::withoutCredentials).toList();
+    }
+
+    /**
+     * Jars the build names by file that are not there now: built by a task that has not run, or left out of the
+     * repository. In a build at {@code root} that is not trusted also those on another computer: they are not looked at.
+     */
+    public List<Artifact> absentJars(Path root) {
+        return absent(artifacts.stream().filter(Artifact::file).toList(), root);
+    }
+
+    /** Those of {@code jars} that are not there now. */
+    public static List<Artifact> absent(List<Artifact> jars, Path root) {
+        if (jars.isEmpty()) return jars;
+        boolean trusted = Trust.isTrusted(root);
+        return jars.stream().filter(a -> !isThere(Path.of(a.jar()), root, trusted)).toList();
+    }
+
+    private static boolean isThere(Path jar, Path root, boolean trusted) {
+        return (trusted || !NetworkPaths.leadsAway(jar, root)) && Files.isRegularFile(jar);
     }
 
     /** A build without external dependencies is a valid result; a failed run with nothing found is not. */

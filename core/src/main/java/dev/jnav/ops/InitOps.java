@@ -2,6 +2,7 @@ package dev.jnav.ops;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import dev.jnav.build.Artifact;
 import dev.jnav.build.BuildDiscovery;
 import dev.jnav.build.BuildInputs;
 import dev.jnav.build.BuildRoot;
@@ -46,8 +47,11 @@ public final class InitOps {
 
     private record Probe(String dir, boolean trusted, String tooBroad, List<Build> builds) {}
 
-    /** {@code list}: the cached dependency list, {@code ready}, {@code gaps} or null (none for the present build files). */
-    private record Build(String root, String tool, boolean trusted, String tooBroad, String list) {}
+    /**
+     * @param list        the cached dependency list, {@code ready}, {@code gaps} or null (none for the present build files)
+     * @param missingJars jars of the list that the build names by file and that do not exist
+     */
+    private record Build(String root, String tool, boolean trusted, String tooBroad, String list, List<String> missingJars) {}
 
     private record BroadTrust(String path, String reason) {}
 
@@ -73,7 +77,9 @@ public final class InitOps {
                     : BuildDiscovery.sample(dir, SAMPLE_BUILDS, SAMPLE_LIMIT);
             List<Build> builds = new ArrayList<>();
             for (BuildRoot b : found) {
-                builds.add(new Build(b.dir().toString(), b.label(), Trust.isTrusted(b.dir()), Trust.tooBroad(b.dir()), cachedList(b)));
+                ResolvedBuild list = ClasspathCache.load(BuildInputs.key(b), b);
+                builds.add(new Build(b.dir().toString(), b.label(), Trust.isTrusted(b.dir()), Trust.tooBroad(b.dir()),
+                        list == null ? null : list.partial() ? "gaps" : "ready", list == null ? List.of() : missingJars(list, b)));
             }
             sb.append(GSON.toJson(new Probe(dir.toString(), Trust.isTrusted(dir), tooBroad, builds))).append('\n');
         }
@@ -85,10 +91,8 @@ public final class InitOps {
         return sb.append(GSON.toJson(Map.of("broadTrust", broad))).append('\n').toString();
     }
 
-    private static String cachedList(BuildRoot b) {
-        ResolvedBuild list = ClasspathCache.load(BuildInputs.key(b), b);
-        if (list == null) return null;
-        return list.partial() ? "gaps" : "ready";
+    private static List<String> missingJars(ResolvedBuild list, BuildRoot b) {
+        return list.absentJars(b.dir()).stream().filter(Artifact::onClasspath).map(Artifact::coords).toList();
     }
 
     /**
@@ -120,31 +124,32 @@ public final class InitOps {
     private static void reportChanges(Workspace ws, Map<Workspace.BuildState, Outcome> reported, Consumer<String> line) {
         for (Workspace.BuildState b : ws.builds()) {
             Outcome now;
-            if (b.settled()) now = outcome(b);
+            if (b.settled()) now = outcome(ws, b);
             else if (b.status == Workspace.Status.RESOLVING) now = Outcome.RESOLVING;
             else continue;
             if (reported.put(b, now) == now) continue;
-            int jars = b.hasResult() ? b.result.artifacts().size() : 0;
+            int jars = b.hasResult() ? b.result.artifacts().size() - ws.absentJars(b).size() : 0;
             long sources = b.hasResult() ? b.result.artifacts().stream().filter(a -> a.sources() != null).count() : 0;
             line.accept(GSON.toJson(new Progress(ws.dir().toString(), b.name, b.root.dir().toString(), b.root.label(),
-                    now.name().toLowerCase(), jars, sources, message(b, now), advice(b, now))));
+                    now.name().toLowerCase(), jars, sources, message(ws, b, now), advice(b, now))));
         }
     }
 
-    private static Outcome outcome(Workspace.BuildState b) {
+    private static Outcome outcome(Workspace ws, Workspace.BuildState b) {
         if (b.status == Workspace.Status.UNTRUSTED) return Outcome.UNTRUSTED;
         if (!b.hasResult()) return Outcome.FAILED;
         // an older list is served: the build tool failed, or was not allowed to run
         if (b.stale) return Trust.isTrusted(b.root.dir()) ? Outcome.FAILED : Outcome.UNTRUSTED;
-        if (!b.result.partial()) return Outcome.READY;
-        return b.result.artifacts().isEmpty() ? Outcome.FAILED : Outcome.INCOMPLETE;
+        if (b.result.partial() && b.result.artifacts().isEmpty()) return Outcome.FAILED;
+        return b.result.partial() || !ws.missingJars(b).isEmpty() ? Outcome.INCOMPLETE : Outcome.READY;
     }
 
-    private static String message(Workspace.BuildState b, Outcome outcome) {
+    private static String message(Workspace ws, Workspace.BuildState b, Outcome outcome) {
         if (outcome == Outcome.RESOLVING || outcome == Outcome.READY || outcome == Outcome.UNTRUSTED) return null;
         if (b.stale) return withoutAdvice(b) + " (the previous list is used meanwhile)";
         if (!b.hasResult()) return withoutAdvice(b);
         List<String> failures = b.result.failures();
+        if (!b.result.partial()) return "jars named in the build files were not found, e.g. " + ws.missingJars(b).get(0);
         return failures.size() + " configuration(s) or module(s) not resolved, e.g. " + failures.get(0);
     }
 

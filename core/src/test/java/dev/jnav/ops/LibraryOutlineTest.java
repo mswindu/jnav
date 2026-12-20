@@ -194,4 +194,45 @@ class LibraryOutlineTest {
         assertTrue(out.contains("No library 'com.acme:billing-client:2.1' among the dependencies resolved so far"), out);
         assertTrue(out.contains("results may be incomplete"), out);
     }
+
+    private Path copyOfBilling(Path jar) throws IOException {
+        Files.createDirectories(jar.getParent());
+        return Files.copy(billing, jar);
+    }
+
+    @Test
+    void aJarNamedByFileIsFoundByItsPathAndItsName() throws IOException {
+        Path project = dir.resolve("project");
+        TestBuilds.build(project, TestBuilds.localJar("libs/acme.jar", copyOfBilling(project.resolve("libs/acme.jar"))));
+        for (String query : List.of("libs/acme.jar", "acme.jar", "acme")) {
+            String out = lookup(project, query);
+            assertTrue(out.startsWith("Library libs/acme.jar (build: project)\n"), query + ": " + out);
+            assertTrue(out.contains("com.acme.pay: Invoice, Payments\n"), query + ": " + out);
+        }
+    }
+
+    @Test
+    void jarsOfOneNameAreNotVersionsOfOneLibrary() throws IOException {
+        Path project = dir.resolve("project");
+        TestBuilds.build(project, TestBuilds.localJar("a/libs/acme.jar", copyOfBilling(project.resolve("a/libs/acme.jar"))),
+                TestBuilds.localJar("b/libs/acme.jar", copyOfBilling(project.resolve("b/libs/acme.jar"))));
+        String out = lookup(project, "acme");
+        assertTrue(out.startsWith("2 libraries are named 'acme'."), out);
+        assertTrue(out.contains("- a/libs/acme.jar (build: project)\n- b/libs/acme.jar (build: project)\n"), out);
+        assertTrue(out.contains("Example: java_lookup(\"a/libs/acme.jar\")\n"), out);
+        assertTrue(lookup(project, "b/libs/acme.jar").startsWith("Library b/libs/acme.jar (build: project)\n"));
+    }
+
+    @Test
+    void jarsOfOnePathInTwoBuildsAreTwoLibraries() throws IOException {
+        Path work = dir.resolve("work");
+        for (String name : List.of("one", "two")) {
+            Path jar = copyOfBilling(work.resolve(name).resolve("libs/acme.jar"));
+            TestBuilds.build(work.resolve(name), TestBuilds.localJar("libs/acme.jar", jar));
+        }
+        String out = lookup(work, "acme");
+        assertFalse(out.contains("Other versions"), out);
+        assertTrue(out.contains("- libs/acme.jar (build: one)\n- libs/acme.jar (build: two)\n"), out);
+        assertTrue(out.contains("project_dir"), out);
+    }
 }

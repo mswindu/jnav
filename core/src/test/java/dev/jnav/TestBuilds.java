@@ -142,6 +142,11 @@ public final class TestBuilds {
         return new Artifact(coords, jar.toString(), null, Artifact.TEST_COMPILE, "testCompileClasspath");
     }
 
+    /** A jar of main code that the build names by file, as in {@code files("libs/x.jar")}; it need not exist. */
+    public static Artifact localJar(String path, Path jar) {
+        return new Artifact(path, jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath", true);
+    }
+
     /**
      * A complete build in {@code dir} with these jars, stored in the jnav cache as if Gradle or Maven had resolved
      * it, so a new {@code Workspace} serves it as READY without running a build tool. Maven if the test wrote a

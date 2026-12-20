@@ -935,4 +935,96 @@ class WorkspaceTest {
         assertNotSame(old, m1.index(Duration.ZERO));
         assertSame(m1.index(Duration.ZERO), m2.index(Duration.ZERO));
     }
+
+    // ---- jars the build names by file ----
+
+    private static final String SECRET = "package org.corp; public class Secret { public int answer() { return 42; } }";
+
+    private Path secretJar(Path jar) throws IOException {
+        Path built = TestBuilds.jar(Files.createTempDirectory(dir, "jar"), "secret", Map.of("org/corp/Secret.java", SECRET));
+        Files.createDirectories(jar.getParent());
+        return Files.copy(built, jar);
+    }
+
+    @Test
+    void aJarNamedByFileIsSearchedAndNamedByItsPath() throws IOException {
+        Path build = dir.resolve("app");
+        TestBuilds.build(build, TestBuilds.localJar("libs/secret.jar", secretJar(build.resolve("libs/secret.jar"))));
+        Workspace ws = resolved(build);
+        assertEquals("From: libs/secret.jar (build: app)", from(ws, "Secret"));
+        assertNull(ws.incompleteNote());
+    }
+
+    @Test
+    void aMissingJarMakesANegativeAnswerIncompleteUntilItAppears() throws IOException {
+        Path build = dir.resolve("app");
+        Path jar = build.resolve("build/gen/secret.jar");
+        TestBuilds.build(build, TestBuilds.localJar("build/gen/secret.jar", jar));
+        Workspace ws = resolved(build); // not trusted: no build tool can run
+        String out = lookup(ws, "org.corp.Secret");
+        assertTrue(out.startsWith("Nothing named 'org.corp.Secret' was found"), out);
+        assertTrue(out.contains("results may be incomplete"), out);
+        assertTrue(out.contains("app: ") && out.contains("build/gen/secret.jar"), out);
+        assertFalse(out.contains("there is no such class on the project's classpath"), out);
+
+        secretJar(jar);
+        ws.forgetLastCheck();
+        assertEquals("From: build/gen/secret.jar (build: app)", from(ws, "Secret"));
+        assertNull(ws.incompleteNote());
+
+        ZipsAccess.closeAll();
+        Files.delete(jar); // gradle clean
+        ws.forgetLastCheck();
+        out = lookup(ws, "org.corp.Secret");
+        assertTrue(out.startsWith("Nothing named") && out.contains("build/gen/secret.jar"), out);
+    }
+
+    /** A dead reference of a tool configuration says nothing about the code an agent writes. */
+    @Test
+    void aMissingJarOutsideTheClasspathsDoesNotMakeAnswersIncomplete() throws IOException {
+        Path build = dir.resolve("app");
+        TestBuilds.build(build, new Artifact("tools/agent.jar", build.resolve("tools/agent.jar").toString(), null,
+                Artifact.OTHER, "agent", true));
+        assertNull(resolved(build).incompleteNote());
+    }
+
+    /** Calls go on with the old index while a new one is built: none of them may take "no jar yet" for "no such class". */
+    @Test
+    void noCallGetsADefinitiveNotFoundWhileTheMissingJarAppears() throws Exception {
+        Path build = dir.resolve("app");
+        Path jar = build.resolve("libs/secret.jar");
+        TestBuilds.build(build, TestBuilds.localJar("libs/secret.jar", jar));
+        Workspace ws = resolved(build);
+        secretJar(jar);
+        ws.forgetLastCheck();
+        Runnable askUntilFound = () -> {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            String out;
+            do {
+                out = lookup(ws, "org.corp.Secret");
+                assertTrue(out.contains("Full name: org.corp.Secret") || out.contains("results may be incomplete"), out);
+            } while (out.startsWith("Nothing named") && System.nanoTime() < end);
+            assertTrue(out.contains("Full name: org.corp.Secret"), out);
+        };
+        CompletableFuture<Void> other = CompletableFuture.runAsync(askUntilFound);
+        askUntilFound.run();
+        other.get();
+    }
+
+    /** {@code files(tasks.named("fatJar"))}: what the build packed of its own code may be older than the sources. */
+    @Test
+    void classesOfTheProjectInsideAJarNamedByFileAreAnsweredWithTheSource() throws IOException {
+        Path build = dir.resolve("app");
+        Path source = build.resolve("src/main/java/org/corp/Secret.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, SECRET);
+        Path fat = TestBuilds.jar(Files.createDirectories(build.resolve("out-jar")), "fat", Map.of("org/corp/Secret.java", SECRET,
+                "org/other/Lib.java", "package org.other; public class Lib {}"));
+        TestBuilds.build(build, TestBuilds.localJar("out-jar/fat.jar", fat));
+        Workspace ws = resolved(build);
+        String out = lookup(ws, "Secret");
+        assertFalse(out.contains("From: "), out);
+        assertTrue(out.contains("src/main/java/org/corp/Secret.java"), out);
+        assertEquals("From: out-jar/fat.jar (build: app)", from(ws, "Lib"));
+    }
 }
