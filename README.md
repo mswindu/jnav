@@ -16,6 +16,8 @@ No IDE, no network service: everything runs locally.
 [Changelog](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [Русская версия](https://github.com/mswindu/jnav/blob/main/README.ru.md)
 
+![The build fails on RestClient.Builder.baseUri, which does not exist; jnav explain-error shows baseUrl; the build passes](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
+
 ## Example
 
 The build fails on a method that does not exist. jnav shows the ones that do:

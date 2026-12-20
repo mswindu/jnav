@@ -58,6 +58,7 @@ stdout. CI runs the same steps on Linux, macOS and Windows.
 | `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
 | `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike) |
 | `docs/`, `docs/ru/` | user documentation in English and Russian; the READMEs are short introductions to it |
+| `assets/` | the GIF of the READMEs; `assets/demo/Dockerfile` says how to record it again |
 | `testprojects/` | fixture workspace for manual and CI checks |
 
 Packages of the core (`dev.jnav`):

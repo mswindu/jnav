@@ -16,6 +16,8 @@ jnav — [MCP](https://modelcontextprotocol.io)-сервер и CLI. Агент 
 [Список изменений](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [English version](https://github.com/mswindu/jnav/blob/main/README.md)
 
+![Сборка падает на несуществующем RestClient.Builder.baseUri; jnav explain-error показывает baseUrl; сборка проходит](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
+
 ## Пример
 
 Сборка падает на методе, которого нет. jnav показывает те, что есть:
