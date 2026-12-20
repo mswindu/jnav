@@ -325,5 +325,12 @@ class ClasspathCacheTest {
         Files.writeString(entry, "{\"root\": \"/elsewhere\", \"key\": \"" + key + "\", \"artifacts\": [null], \"failures\": []}");
         assertNull(ClasspathCache.load(key, b));
     }
-}
 
+    @Test
+    void credentialsInAListStoredByAnOlderVersionAreHidden() throws IOException {
+        BuildRoot root = root();
+        String key = BuildInputs.key(root);
+        ClasspathCache.store(root, result(key, System.currentTimeMillis(), List.of("Could not GET 'http://bob:S3cretPw@h/x'")));
+        assertEquals(List.of("Could not GET 'http://***@h/x'"), ClasspathCache.load(key, root).failures());
+    }
+}

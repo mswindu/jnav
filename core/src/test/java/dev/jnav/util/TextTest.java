@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,5 +62,18 @@ class TextTest {
     @Test
     void nothingIsEmpty() {
         assertEquals("", Text.decode(new byte[0]));
+    }
+
+    @Test
+    void credentialsAreHiddenAndOtherTextIsNot() {
+        Map<String, String> texts = Map.of(
+                "'http://bob:p'q@h/x'", "'http://***@h/x'",
+                "http://bob:p@ss@h/x", "http://***@h/x",
+                "http://bob:cut-off", "http://***",
+                "local-repo (file://C:\\Users\\me@corp\\proj/lib)", "local-repo (file://C:\\Users\\me@corp\\proj/lib)",
+                "file://C:\\repo", "file://C:\\repo",
+                "http://nexus:${port}/repo", "http://nexus:${port}/repo",
+                "ssh://github.com:org/repo.git", "ssh://github.com:org/repo.git");
+        texts.forEach((text, hidden) -> assertEquals(hidden, Text.withoutCredentials(text)));
     }
 }

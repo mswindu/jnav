@@ -3,6 +3,7 @@ package dev.jnav.build;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -68,7 +69,7 @@ public final class BuildInputs {
         for (String target : outside) h.add("outside=" + target);
         if (root.kind() == BuildRoot.Kind.MAVEN) {
             try {
-                h.add(MavenSetup.detect(root.dir()).fingerprint());
+                h.add(MavenSetup.forKey(root.dir()).fingerprint());
             } catch (RuntimeException e) {
                 // Never let an odd setting break every request: fall back to the raw inputs.
                 Log.warn("cannot read the Maven setup of " + root.dir(), e);
@@ -128,10 +129,12 @@ public final class BuildInputs {
                               || name.endsWith(".lockfile") || name.equals("local.properties")
                               || inBuildLogic(rel)
                             : name.equals("pom.xml") || rel.toString().replace('\\', '/').startsWith(".mvn/");
-                    if (take) out.add(file);
+                    boolean foreign = attrs.isSymbolicLink() && NetworkPaths.isForeignLink(file);
+                    // not a link to a device, which has no end
+                    if (take && !foreign && Files.isRegularFile(file)) out.add(file);
                     // A linked build file or directory (a module kept elsewhere) can lead outside, and the walk does not
                     // follow links: the copies may see different files there.
-                    if (attrs.isSymbolicLink() && (take || Files.isDirectory(file)) && leadsOutside(root.dir(), file)) {
+                    if (foreign || attrs.isSymbolicLink() && (take || Files.isDirectory(file)) && leadsOutside(root.dir(), file)) {
                         outside.add(OutsidePaths.UNKNOWN);
                     }
                     return FileVisitResult.CONTINUE;
@@ -152,7 +155,7 @@ public final class BuildInputs {
     /** A linked worktree has a {@code .git} file pointing into {@code .git/worktrees/} of its repository. */
     private static boolean isWorktree(Path dir) {
         Path git = dir.resolve(".git");
-        if (!Files.isRegularFile(git)) return false;
+        if (!NetworkPaths.isFile(git)) return false;
         try {
             String s = Files.readString(git, StandardCharsets.UTF_8).replace('\\', '/');
             return s.startsWith("gitdir:") && s.contains("/worktrees/");

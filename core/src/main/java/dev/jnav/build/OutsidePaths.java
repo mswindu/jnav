@@ -1,6 +1,7 @@
 package dev.jnav.build;
 
-import java.nio.file.Files;
+import dev.jnav.util.NetworkPaths;
+
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Set;
@@ -68,7 +69,7 @@ final class OutsidePaths {
             Matcher p = PARENT.matcher(text);
             // Maven's default for a parent without <relativePath> is ../pom.xml, if there is one (else the repository's);
             // an empty element means "none"
-            if (p.find() && !RELATIVE_PATH.matcher(p.group(1)).find() && Files.isRegularFile(base.resolveSibling("pom.xml"))) {
+            if (p.find() && !RELATIVE_PATH.matcher(p.group(1)).find() && NetworkPaths.isFile(base.resolveSibling("pom.xml"))) {
                 add(root, base, "../pom.xml", out);
             }
         }

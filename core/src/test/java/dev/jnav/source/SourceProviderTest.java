@@ -24,6 +24,8 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -257,5 +259,30 @@ class SourceProviderTest {
 
         assertTrue(found[0].text().text.contains("public class Alpha"), found[0].text().text);
         assertTrue(found[1].text().text.contains("public class Beta"), found[1].text().text);
+    }
+
+    @Test
+    void aClassNamedLikeAPathIsCachedInsideTheCache() throws Exception {
+        Path outside = Files.createDirectories(dir.resolve("outside")).toAbsolutePath();
+        ClassRef ordinary = classWithoutSources("Plain");
+        byte[] bytes = ordinary.container().readClass("org/d/Plain");
+        Path jar = dir.resolve("named.jar");
+        String name = outside + "\\Evil";
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new JarEntry(name + ".class"));
+            out.write(bytes);
+            out.closeEntry();
+        }
+        DecompilerAccess.use((j, top) -> "class Evil {}");
+        ClassRef evil = new ClassRef(name, JarContainer.of(jar, "x:named:1", null));
+        assertEquals(SourceProvider.Status.TEXT, SourceProvider.find(evil).status());
+        awaitIdle();
+        try (Stream<Path> files = Files.list(outside)) {
+            assertEquals(List.of(), files.toList());
+        }
+        Path cache = Dirs.cacheDir().resolve("decompiled").resolve(Hashing.of(evil.container().cacheId(), Decompiler.NAME));
+        try (Stream<Path> files = Files.list(cache)) {
+            assertEquals(1, files.count(), "the code is cached");
+        }
     }
 }

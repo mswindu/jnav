@@ -18,7 +18,8 @@ def jnavOneLine = { Throwable e ->
         def m = c.message ?: c.class.name
         if (!parts.contains(m)) parts << m
     }
-    def m = parts.join(' <- ').replaceAll(/[\r\n\t]+/, ' ')
+    // credentials of a repository URL are hidden before the text is cut (the core does it for everything else)
+    def m = parts.join(' <- ').replaceAll(/[\r\n\t]+/, ' ').replaceAll("(://)[^/\\s\"<>]*@", '$1***@')
     m.length() > 700 ? m.substring(0, 700) : m
 }
 

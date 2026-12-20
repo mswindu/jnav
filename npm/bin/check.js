@@ -1,6 +1,7 @@
 'use strict';
 // Starts the MCP server the way an agent does, from the entry `jnav init` wrote, and makes one lookup.
 const { spawn, spawnSync } = require('node:child_process');
+const path = require('node:path');
 
 /** Set in this shell, but not for an agent started from the GUI: only what the entry itself sets may count. */
 const SHELL_ONLY = /^(JAVA_HOME|JNAV_JAVA_HOME|JNAV_PROJECT_DIR)$/i;
@@ -81,7 +82,9 @@ function check(server, want, timeoutMs = 90_000) {
 function stop(child) {
   if (child.pid === undefined || child.exitCode !== null) return;
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+    // by its full path: a bare name would be looked for in the current directory first, which is the project
+    const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    spawnSync(taskkill, ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
     return;
   }
   try {

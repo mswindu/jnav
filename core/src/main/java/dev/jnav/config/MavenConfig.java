@@ -10,11 +10,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -145,13 +147,13 @@ public final class MavenConfig {
 
     private static void save(Map<String, Entry> m) throws IOException {
         Path f = file();
-        Files.createDirectories(f.getParent());
-        Files.writeString(f, GSON.toJson(m), StandardCharsets.UTF_8);
-        try {
-            // --env values may be secrets: owner-only where the file system supports it
-            Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // Windows: the config dir is in the user's profile
+        Dirs.createPrivate(f.getParent());
+        if (Dirs.hasPosixPermissions()) {
+            // --env values may be secrets: owner-only, before they are in the file
+            Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rw-------");
+            if (Files.exists(f)) Dirs.restrict(f, ownerOnly);
+            else Files.createFile(f, PosixFilePermissions.asFileAttribute(ownerOnly));
         }
+        Files.writeString(f, GSON.toJson(m), StandardCharsets.UTF_8);
     }
 }

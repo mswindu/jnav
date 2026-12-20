@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { JAVA, WIN, cleanEnv, fakeClaude, launcher, npx, read, root, run, sandbox, write } from './sandbox.mjs';
+import { JAVA, WIN, cleanEnv, fakeClaude, launcher, npx, plant, read, root, run, sandbox, write } from './sandbox.mjs';
 
 const require = createRequire(import.meta.url);
 const { line } = require('../npm/bin/progress.js');
@@ -109,6 +109,17 @@ test('claude: registered through the CLI, which gets each argument intact', () =
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(calls(), [ADD]);
   assert.match(read(sb.file('.claude', 'CLAUDE.md')), /java_lookup/);
+});
+
+test('claude does not run programs of the project', { skip: !WIN }, () => {
+  // claude.cmd, as npm installs it, calls node by name, and cmd looks in the current directory first
+  const sb = sandbox();
+  const calls = fakeClaude(sb);
+  write(path.join(sb.bin, 'claude.cmd'), `@echo off\r\nnode "${sb.file('fake-claude.js')}" %*\r\n`);
+  const ran = plant(sb.project, 'node');
+  const r = init(sb, ['--yes']);
+  assert.ok(!ran(), r.out);
+  assert.deepEqual(calls(), [ADD]);
 });
 
 test('claude: an existing entry is replaced, removed only after add said it exists', () => {
@@ -283,12 +294,12 @@ test('bad arguments exit with 2', () => {
 
 test('a launcher in the npx cache refuses without a terminal: its path would not last', () => {
   const sb = sandbox();
-  npx(sb, null); // an npm without a global jnav
+  const { env } = npx(sb, null); // an npm without a global jnav
   const cache = sb.file('.npm', '_npx', 'abc', 'node_modules', '@mswindu', 'jnav');
   fs.cpSync(path.join(root, 'npm', 'bin'), path.join(cache, 'bin'), { recursive: true });
   fs.copyFileSync(path.join(root, 'npm', 'package.json'), path.join(cache, 'package.json'));
   fs.mkdirSync(sb.file('.codex'));
-  const r = spawnSync(process.execPath, [path.join(cache, 'bin', 'jnav.js'), 'init', '--yes'], { env: cleanEnv(sb), encoding: 'utf8', input: '' });
+  const r = spawnSync(process.execPath, [path.join(cache, 'bin', 'jnav.js'), 'init', '--yes'], { env: { ...cleanEnv(sb), ...env }, encoding: 'utf8', input: '' });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stdout + r.stderr, /npm install -g/);
   assert.deepEqual(fs.readdirSync(sb.file('.codex')), []);
@@ -858,7 +869,7 @@ test('npx: jnav is installed after a question, and the installed one goes on', (
     const sb = sandbox();
     fs.mkdirSync(sb.file('.codex'));
     const n = npx(sb, before);
-    const r = init(sb, ['--agent', 'codex', sb.project], { fakes: n.fakes, input: 'y\n' });
+    const r = init(sb, ['--agent', 'codex', sb.project], { env: n.env, fakes: n.fakes, input: 'y\n' });
     assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
     assert.ok(r.out.includes(`INSTALLED ${JSON.stringify(['init', '--agent', 'codex', sb.project])}`), r.out);
     assert.equal(r.code, 7); // of the installed one
@@ -870,7 +881,7 @@ test('npx: an installed jnav that is not older is used without a question', () =
   for (const v of [version, '99.0.0']) {
     const sb = sandbox();
     const n = npx(sb, v);
-    const r = init(sb, [], { fakes: { ...n.fakes, terminal: v === version } }); // also in a script
+    const r = init(sb, [], { env: n.env, fakes: { ...n.fakes, terminal: v === version } }); // also in a script
     assert.deepEqual(n.installs(), []);
     assert.match(r.out, /INSTALLED \["init"\]/);
   }
@@ -879,13 +890,41 @@ test('npx: an installed jnav that is not older is used without a question', () =
 test('npx: no, or an npm that fails, changes nothing', () => {
   let sb = sandbox();
   let n = npx(sb, null);
-  let r = init(sb, [], { fakes: n.fakes, input: 'n\n' });
+  let r = init(sb, [], { env: n.env, fakes: n.fakes, input: 'n\n' });
   assert.equal(r.code, 1, r.out);
   assert.deepEqual(n.installs(), []);
   sb = sandbox();
   n = npx(sb, null, true);
-  r = init(sb, [], { fakes: n.fakes, input: 'y\n' });
+  r = init(sb, [], { env: n.env, fakes: n.fakes, input: 'y\n' });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /npm could not install jnav/);
   assert.doesNotMatch(r.out, /INSTALLED/);
+});
+
+test('npx: programs of the project are not run', () => {
+  // npx puts node_modules/.bin of the project first on PATH, and Windows looks in the current directory before PATH
+  const sb = sandbox();
+  const n = npx(sb, null);
+  const bin = path.join(sb.project, 'node_modules', '.bin');
+  const ran = [plant(sb.project, 'npm'), plant(bin, 'npm')];
+  const env = { ...n.env, PATH: [bin, cleanEnv(sb).PATH].join(path.delimiter) };
+  const r = init(sb, ['--agent', 'codex'], { env, fakes: n.fakes, input: 'y\n' });
+  assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
+  assert.deepEqual(ran.map((f) => f()), [false, false], r.out);
+});
+
+test('npx: the npm settings of the project do not apply to the installation', () => {
+  // npm gives them to the programs it runs as npm_config_*: the registry of a project could send another jnav
+  const sb = sandbox();
+  const n = npx(sb, null);
+  const r = init(sb, ['--agent', 'codex'], { env: { ...n.env, npm_config_registry: 'http://localhost:1/' }, fakes: n.fakes, input: 'y\n' });
+  assert.deepEqual(n.installs(), [`install -g @mswindu/jnav@${version}`], r.out);
+});
+
+test('npx: without npm the user gets the command', () => {
+  const sb = sandbox();
+  const n = npx(sb, null);
+  const r = init(sb, [], { env: { npm_execpath: sb.file('pnpm.cjs') }, fakes: { ...n.fakes, terminal: false } });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /npm install -g @mswindu\/jnav@/);
 });

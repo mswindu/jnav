@@ -2,6 +2,7 @@
 // Run: node --test tools/check.test.mjs (tools/build.mjs runs it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { check } = require(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'npm', 'bin', 'check.js'));
+const checkJs = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'npm', 'bin', 'check.js');
+const { check } = require(checkJs);
 
 /** The entry of a server that answers java_lookup with what the body of {@code answer(args)} returns. */
 function server(answer, env) {
@@ -67,6 +69,23 @@ require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInter
   };
   for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(!alive(), `process ${pid} is still running`);
+});
+
+test('the server is stopped by the taskkill of Windows, not by one in the project', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jnav-check-'));
+  // any other program under that name: the server would go on running
+  fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'where.exe'), path.join(dir, 'taskkill.exe'));
+  const pidFile = path.join(dir, 'pid');
+  const server = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+  // asked here: Windows ends the server anyway when the process that started it ends
+  const script = `require(${JSON.stringify(checkJs)}).check({ command: process.execPath, args: ['-e', ${JSON.stringify(server)}] },
+    { dir: ${JSON.stringify(dir)}, query: 'x' }, 2000).then(() => setTimeout(() => {
+    try { process.kill(Number(require('fs').readFileSync(${JSON.stringify(pidFile)}, 'utf8')), 0); console.log('running'); } catch { console.log('stopped'); }
+    process.exit(0); }, 500));`;
+  const env = { ...process.env };
+  delete env.NoDefaultCurrentDirectoryInExePath; // some agents set it, which would hide the problem
+  const r = spawnSync(process.execPath, ['-e', script], { cwd: dir, env, encoding: 'utf8' });
+  assert.equal(r.stdout.trim(), 'stopped', r.stderr);
 });
 
 test("this shell's Java variables do not reach the server, the entry's do", async () => {

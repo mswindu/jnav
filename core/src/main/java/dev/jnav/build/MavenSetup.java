@@ -1,9 +1,11 @@
 package dev.jnav.build;
 
 import dev.jnav.config.MavenConfig;
+import dev.jnav.config.Trust;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.PathText;
 import dev.jnav.util.Proc;
 import org.w3c.dom.Element;
@@ -96,14 +98,17 @@ public final class MavenSetup {
     private final Map<String, String> rcVars;
     /** The settings file that lies in the project, if it is used: null if there is none or the user chose another. */
     private final Path ownSettings;
+    /** Files on other computers that the project names may be opened, see {@link NetworkPaths}. */
+    private final boolean opensNetwork;
 
-    private MavenSetup(Path root, boolean lookForOwnSettings) {
+    private MavenSetup(Path root, boolean lookForOwnSettings, boolean opensNetwork) {
+        this.opensNetwork = opensNetwork;
         this.root = root.toAbsolutePath().normalize();
         this.config = MavenConfig.forDir(this.root);
         this.idea = IdeaMaven.of(this.root);
         this.mvnDir = findMvnDir(this.root);
         Path mc = mvnDir == null ? null : mvnDir.resolve("maven.config");
-        this.mavenConfigFile = mc != null && Files.isRegularFile(mc) ? mc : null;
+        this.mavenConfigFile = mc != null && NetworkPaths.isFile(mc) ? mc : null;
         this.projectArgs = parseArgs(readTokens(mavenConfigFile), this.root);
         this.envTokens = splitCommandLine(System.getenv("MAVEN_ARGS"));
         this.envArgs = parseArgs(envTokens, this.root);
@@ -113,15 +118,34 @@ public final class MavenSetup {
     }
 
     public static MavenSetup detect(Path root) {
-        return new MavenSetup(root, true);
+        return new MavenSetup(root, true, Trust.isTrusted(root));
+    }
+
+    /**
+     * For the cache key, which a trusted build and its untrusted copies must share: files the project names on other
+     * computers are never opened, so the key has their path, not their content.
+     */
+    static MavenSetup forKey(Path root) {
+        return new MavenSetup(root, true, false);
     }
 
     /** The same build without the settings file that lies in the project, or null if that one is not used. */
     MavenSetup withoutOwnSettings() {
-        return ownSettings == null ? null : new MavenSetup(root, false);
+        return ownSettings == null ? null : new MavenSetup(root, false, opensNetwork);
     }
 
     // ---- settings, local repository -------------------------------------------------------------------
+
+    /** A path on another computer that the project chose, not the user: not opened before the build is trusted. */
+    private boolean notOpened(Value v) {
+        boolean fromProject = v.source().startsWith("project ") || v.source().startsWith("IntelliJ");
+        return !opensNetwork && fromProject && v.path() != null && NetworkPaths.leadsAway(v.path(), root);
+    }
+
+    /** The file to read, or null: not a valid path, or {@link #notOpened}. */
+    private Path openable(Value v) {
+        return notOpened(v) ? null : v.path();
+    }
 
     /** The user settings file Maven uses (may not exist). */
     public Value settings() {
@@ -141,8 +165,9 @@ public final class MavenSetup {
 
     /** The file used when nobody chose one and none lies in the project. */
     private Value otherSettings() {
-        if (idea != null && idea.userSettingsFile() != null && isFile(toPath(idea.userSettingsFile()))) {
-            return new Value(abs(idea.userSettingsFile()), ideaSource());
+        if (idea != null && idea.userSettingsFile() != null) {
+            Value v = new Value(abs(idea.userSettingsFile()), ideaSource());
+            if (notOpened(v) || isFile(v.path())) return v;
         }
         return new Value(Dirs.home().resolve(".m2").resolve("settings.xml").toString(), "Maven default");
     }
@@ -179,10 +204,10 @@ public final class MavenSetup {
         if (idea != null && idea.localRepository() != null) return new Value(abs(idea.localRepository()), ideaSource());
         // The project's file does not choose the repository: one meant for CI often puts it inside the project.
         Value s = ownSettings != null ? otherSettings() : settings();
-        String fromSettings = localRepositoryOf(s.path(), this::env);
+        String fromSettings = localRepositoryOf(openable(s), this::env);
         if (fromSettings != null) return new Value(fromSettings, "<localRepository> in " + s.value());
         Value g = globalSettings();
-        String fromGlobal = g == null ? null : localRepositoryOf(g.path(), this::env);
+        String fromGlobal = g == null ? null : localRepositoryOf(openable(g), this::env);
         if (fromGlobal != null) return new Value(fromGlobal, "<localRepository> in " + g.value());
         return new Value(Dirs.home().resolve(".m2").resolve("repository").toString(), "Maven default");
     }
@@ -336,7 +361,7 @@ public final class MavenSetup {
         Map<String, List<String>> out = new LinkedHashMap<>();
         Value g = globalSettings();
         for (Value f : g == null ? List.of(settings()) : List.of(settings(), g)) {
-            List<String> names = envNames(f.path());
+            List<String> names = envNames(openable(f));
             if (!names.isEmpty()) out.put(f.value(), names);
         }
         return out;
@@ -414,7 +439,7 @@ public final class MavenSetup {
         }
         Path custom = customHome();
         if (custom != null) out.add(new Launcher("Maven " + custom + " (" + ideaSource() + ")", custom, Launcher.Kind.IDEA_CUSTOM));
-        if (Files.isRegularFile(root.resolve(Dirs.isWindows() ? "mvnw.cmd" : "mvnw"))) {
+        if (NetworkPaths.isFile(root.resolve(Dirs.isWindows() ? "mvnw.cmd" : "mvnw"))) {
             out.add(new Launcher("project wrapper mvnw", null, Launcher.Kind.WRAPPER));
         }
         Path onPath = Proc.findOnPath(Dirs.isWindows() ? List.of(WIN_TOOL, "mvn.bat", "mvn.exe") : List.of("mvn"));
@@ -427,10 +452,16 @@ public final class MavenSetup {
         return launchers;
     }
 
-    /** The custom Maven installation chosen in IDEA, if it exists. */
-    private Path customHome() {
+    /** The custom Maven installation chosen in IDEA, or null. It may not exist. */
+    private Value ideaHome() {
         if (idea == null || !"CUSTOM".equals(idea.homeType()) || idea.customHome() == null) return null;
-        Path home = toPath(idea.customHome());
+        return new Value(idea.customHome(), ideaSource());
+    }
+
+    /** {@link #ideaHome} if it exists and may be opened. */
+    private Path customHome() {
+        Value chosen = ideaHome();
+        Path home = chosen == null ? null : openable(chosen);
         return home != null && isFile(home.resolve("bin").resolve(Dirs.isWindows() ? WIN_TOOL : "mvn")) ? home : null;
     }
 
@@ -449,7 +480,7 @@ public final class MavenSetup {
     public List<String> command(Launcher l) {
         List<String> cmd = new ArrayList<>();
         if (Dirs.isWindows()) {
-            cmd.add("cmd.exe");
+            cmd.add(Proc.cmdExe());
             cmd.add("/c");
             // ".\" because cmd may be told not to look in the current directory (NoDefaultCurrentDirectoryInExePath)
             cmd.add(l.wrapper() ? ".\\mvnw.cmd" : "mvn");
@@ -512,22 +543,23 @@ public final class MavenSetup {
         Hashing h = new Hashing();
         if (ownSettings != null) { // tried when the project's file fails
             Value other = otherSettings();
-            h.add(portable("other=" + other.value())).add(content(other.path()));
-            envNames(other.path()).forEach(n -> h.add(portable("${env." + n + "}=" + env(n))));
+            h.add(portable("other=" + other.value())).add(content(openable(other)));
+            envNames(openable(other)).forEach(n -> h.add(portable("${env." + n + "}=" + env(n))));
         }
         Value s = settings();
         h.add(portable("settings=" + s.value()));
-        h.add(content(s.path()));
+        h.add(content(openable(s)));
         Value g = globalSettings();
         if (g != null) {
             h.add(portable("global=" + g.value()));
-            h.add(content(g.path()));
+            h.add(content(openable(g)));
         }
         h.add(portable("repo=" + localRepo().value()));
         h.add(portable("args=" + String.join("\u0000", args())));
         h.add(portable("mvn=" + mvnDir));
         h.add(content(mavenConfigFile));
-        h.add(content(mvnDir == null ? null : mvnDir.resolve("extensions.xml")));
+        Path extensions = mvnDir == null ? null : mvnDir.resolve("extensions.xml");
+        h.add(content(extensions != null && NetworkPaths.isFile(extensions) ? extensions : null));
         h.add(portable("MAVEN_ARGS=" + String.join("\u0000", envTokens)));
         for (Path rc : MavenRc.files(rcSkipped())) h.add(portable("rc=" + rc)).add(content(rc));
         // A variable the settings use may come from the system environment: setting it must re-resolve.
@@ -536,7 +568,9 @@ public final class MavenSetup {
         h.add("plugin=" + pluginVersion());
         h.add("compile=" + compileAllowed());
         // A different Maven can resolve differently (e.g. Maven 3.9+ resolves modules without building them).
-        h.add(portable("home=" + config.entry().home() + "|" + customHome()));
+        Value ideaHome = ideaHome();
+        h.add(portable("home=" + config.entry().home() + "|"
+                + (ideaHome != null && notOpened(ideaHome) ? ideaHome.value() : customHome())));
         return h.hex();
     }
 
@@ -551,14 +585,16 @@ public final class MavenSetup {
         out.add("Maven: " + (ls.isEmpty() ? "NOT FOUND (no mvnw, no mvn on PATH; set one: jnav maven \"" + root + "\" --home <Maven directory>)"
                 : ls.get(0).label() + (ls.size() > 1 ? "; if it cannot start: " + String.join(", ",
                         ls.subList(1, ls.size()).stream().map(Launcher::label).toList()) : "")));
+        Value ideaHome = ideaHome();
+        if (ideaHome != null && notOpened(ideaHome)) {
+            out.add("Maven chosen in IDEA: " + ideaHome.value() + " (" + ideaHome.source() + ")" + NOT_OPENED);
+        }
         Value s = settings();
-        boolean exists = isFile(s.path());
-        out.add("settings.xml: " + s.value() + " (" + s.source() + ")"
-                + (exists ? "" : s.source().equals("Maven default") ? " - not present" : " - FILE DOES NOT EXIST")
+        out.add("settings.xml: " + s.value() + " (" + s.source() + ")" + state(s)
                 + (ownSettings == null ? "" : "; if Maven fails with it: " + otherSettings().value()
                         + "; to use another one: jnav maven \"" + root + "\" --settings <file>"));
         Value g = globalSettings();
-        if (g != null) out.add("global settings.xml: " + g.value() + " (" + g.source() + ")" + (isFile(g.path()) ? "" : " - FILE DOES NOT EXIST"));
+        if (g != null) out.add("global settings.xml: " + g.value() + " (" + g.source() + ")" + state(g));
         Value r = localRepo();
         out.add("local repository: " + r.value() + " (" + r.source() + ")");
         MavenConfig.Entry c = config.entry();
@@ -584,6 +620,15 @@ public final class MavenSetup {
         missingEnv().forEach((file, names) -> out.add(file + " uses " + String.join(", ", names.stream().map(n -> "${env." + n + "}").toList())
                 + ": NOT SET for Maven started by jnav"));
         return out;
+    }
+
+    private static final String NOT_OPENED = " - not opened: a network path set by the project, which is not trusted";
+
+    /** What to add to a settings file in a report when Maven will not simply read it. */
+    private String state(Value settings) {
+        if (notOpened(settings)) return NOT_OPENED;
+        if (isFile(settings.path())) return "";
+        return settings.source().equals("Maven default") ? " - not present" : " - FILE DOES NOT EXIST";
     }
 
     private String ideaSource() {
@@ -632,7 +677,7 @@ public final class MavenSetup {
     /** Like Maven: the nearest {@code .mvn/} at or above the build root. */
     static Path findMvnDir(Path root) {
         for (Path d = root; d != null; d = d.getParent()) {
-            if (Files.isDirectory(d.resolve(".mvn"))) return d.resolve(".mvn");
+            if (NetworkPaths.isDirectory(d.resolve(".mvn"))) return d.resolve(".mvn");
         }
         return null;
     }

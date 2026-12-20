@@ -14,7 +14,24 @@ public final class Text {
     private static final Pattern QUALIFIED = Pattern.compile("[A-Za-z_][\\w$]*(?:\\.[A-Za-z_][\\w$]*)+");
     private static final Pattern ANNOTATION = Pattern.compile("@[\\w.]+(\\([^)]*\\))?\\s*");
 
+    /** A drive letter follows: {@code file://C:\\dir} has no user. */
+    private static final String NOT_A_DRIVE = "(?![A-Za-z]:[/\\\\])";
+    /** {@code user:password@} of a URL, up to the last @ before the path (a password may hold an @ itself). */
+    private static final Pattern USERINFO = Pattern.compile("(://)" + NOT_A_DRIVE + "[^/\\s\"<>]*@");
+    /** A URL cut inside its password: nothing follows. {@code host:8080} and {@code [::1]:80} are not that. */
+    private static final Pattern CUT_USERINFO = Pattern.compile(
+            "(://)" + NOT_A_DRIVE + "[^/\\s@:'\"<>\\[]+:(?!\\d{1,5}(?!\\w))[^/\\s@'\"<>]++(?!/)");
+
     private Text() {}
+
+    /**
+     * Hides credentials in the URLs of a build tool's text (https://user:${env.TOKEN}@host/...): it goes to a model, the
+     * cache and the log. Call it before the text is cut: a cut can take the @ that shows what is a password.
+     */
+    public static String withoutCredentials(String text) {
+        if (text == null || !text.contains("://")) return text;
+        return CUT_USERINFO.matcher(USERINFO.matcher(text).replaceAll("$1***@")).replaceAll("$1***");
+    }
 
     public static int levenshtein(String a, String b) {
         a = a.toLowerCase(Locale.ROOT);

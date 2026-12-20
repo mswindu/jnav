@@ -278,16 +278,33 @@ function printMcpConfig(args) {
   );
 }
 
+/**
+ * PATH without the entries that a project decides: relative ones (they mean the current directory) and node_modules/.bin,
+ * which npx and npm put first. A program is looked for there by name: Java, node, claude, Maven, Gradle.
+ */
+function pathWithoutProject(value) {
+  return value.split(path.delimiter)
+    .filter((d) => path.isAbsolute(d.replace(/^"/, '')) && !/[\\/]node_modules[\\/]\.bin[\\/]?"?$/i.test(d))
+    .join(path.delimiter);
+}
+
 /** The command that runs the core with these arguments on the Java that {@link findJava} gave. */
 function coreCommand(java, args) {
   if (!fs.existsSync(JAR)) fail(`core jar not found at ${JAR}; reinstall the package`);
   const mode = args[0] === 'mcp' ? 'mcp' : 'cli';
+  const logs = path.join(cacheDir(), 'logs');
+  try {
+    // 0700: build logs are nobody else's business; the core corrects the permissions of existing directories
+    fs.mkdirSync(logs, { recursive: true, mode: 0o700 });
+  } catch (_) {
+    // the JVM then writes a crash report where it can
+  }
   let cds = null;
   if (!process.env.JNAV_NO_CDS) {
     // Class Data Sharing archive, created on first exit, makes later starts faster.
     try {
       const dir = path.join(cacheDir(), 'cds');
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       // The archive is valid only for this exact jar file: key it by path and modification time.
       const id = crypto.createHash('sha1').update(`${JAR}|${fs.statSync(JAR).mtimeMs}|${java.exe}`).digest('hex').slice(0, 12);
       cds = path.join(dir, `jnav-${VERSION}-java${java.major}-${mode}-${id}.jsa`);
@@ -295,10 +312,11 @@ function coreCommand(java, args) {
       // run without the archive
     }
   }
-  return { command: java.exe, args: [...jvmArgs(cds, java.major), '-jar', JAR, ...args] };
+  return { command: java.exe, args: [...jvmArgs(cds, java.major, logs), '-jar', JAR, ...args] };
 }
 
 function main() {
+  if (process.env.PATH) process.env.PATH = pathWithoutProject(process.env.PATH);
   const args = process.argv.slice(2);
   if (args[0] === 'mcp-config') return printMcpConfig(args.slice(1));
   if (args[0] === 'init' || args[0] === 'doctor') {
@@ -334,19 +352,25 @@ function main() {
 }
 
 /**
- * JVM flags, with the CDS archive file (null: none), the same for the MCP server and one-shot commands. Measured on a 260-jar project: a small
- * initial heap (the default is 1/64 of RAM, while ~100 MB is live) and C1 only (requests are short; C2 compiles cost
- * memory and time without paying back) took the MCP server from ~600 MB to ~300 MB, and it answered faster. No -Xmx:
- * large classpaths must not run out of heap. Instead, from JDK 25 on, a full collection shrinks the heap at once to little
- * more than what is live; the MCP server asks for one when it has much garbage (HeapCleanup). JDK 21 runs a full
- * collection whenever the old generation is full, so with a tight heap it runs many: 20 lookups took 2.0 s instead of 1.3 s.
+ * JVM flags, the same for the MCP server and one-shot commands.
+ *
+ * {@code cds}: the CDS archive file (null: none). {@code logs}: the directory for crash reports; by default the JVM writes
+ * them into the current directory, the user's project.
+ *
+ * Measured on a 260-jar project: a small initial heap (the default is 1/64 of RAM, while ~100 MB is live) and C1 only
+ * (requests are short; C2 compiles cost memory and time without paying back) took the MCP server from ~600 MB to ~300 MB,
+ * and it answered faster. No -Xmx: large classpaths must not run out of heap. Instead, from JDK 25 on, a full collection
+ * shrinks the heap at once to little more than what is live; the MCP server asks for one when it has much garbage
+ * (HeapCleanup). JDK 21 runs a full collection whenever the old generation is full, so with a tight heap it runs many: 20
+ * lookups took 2.0 s instead of 1.3 s.
  * JDK 22 to 24 were not measured.
  */
-function jvmArgs(cds, major) {
+function jvmArgs(cds, major, logs) {
   // JVM log output goes to stdout by default, which would break the MCP protocol: only errors, to stderr.
   const jvm = ['-Xlog:disable', '-Xlog:all=error:stderr', '-XX:+UseSerialGC', '-XX:-UsePerfData', '-Xss4m',
     '-Xms32m', '-XX:TieredStopAtLevel=1'];
   if (major >= 25) jvm.push('-XX:MinHeapFreeRatio=10', '-XX:MaxHeapFreeRatio=25', '-XX:-ShrinkHeapInSteps');
+  if (logs) jvm.push(`-XX:ErrorFile=${path.join(logs, 'hs_err_pid%p.log')}`, `-XX:ReplayDataFile=${path.join(logs, 'replay_pid%p.log')}`);
   if (cds) jvm.push('-XX:+AutoCreateSharedArchive', `-XX:SharedArchiveFile=${cds}`);
   return jvm;
 }

@@ -2,6 +2,7 @@ package dev.jnav.workspace;
 
 import dev.jnav.build.BuildRoot;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -50,11 +51,11 @@ public final class ProjectClasses {
                     String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
                     if (!dir.equals(root) && (SKIP.contains(name) || name.startsWith("."))) return FileVisitResult.SKIP_SUBTREE;
                     if (name.equals("src")) {
-                        addSources(dir.resolve("main").resolve("java"));
+                        if (NetworkPaths.isDirectory(dir.resolve("main"))) addSources(dir.resolve("main").resolve("java"));
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     Path pom = dir.resolve("pom.xml");
-                    if (Files.isRegularFile(pom)) addModule(root, pom);
+                    if (NetworkPaths.isFile(pom)) addModule(root, pom);
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -69,7 +70,7 @@ public final class ProjectClasses {
     }
 
     private void addSources(Path javaRoot) {
-        if (!Files.isDirectory(javaRoot)) return;
+        if (!NetworkPaths.isDirectory(javaRoot)) return;
         try (var files = Files.walk(javaRoot)) {
             files.filter(f -> f.toString().endsWith(".java") && !f.getFileName().toString().equals("package-info.java")
                             && !f.getFileName().toString().equals("module-info.java"))

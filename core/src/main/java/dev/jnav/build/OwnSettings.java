@@ -1,6 +1,7 @@
 package dev.jnav.build;
 
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -24,8 +25,8 @@ final class OwnSettings {
         List<Path> others = new ArrayList<>();
         for (String d : DIRS) {
             Path in = d.isEmpty() ? root : root.resolve(d);
+            if (!NetworkPaths.isDirectory(in)) continue;
             if (isMavenSettings(in.resolve("settings.xml"))) return in.resolve("settings.xml");
-            if (!Files.isDirectory(in)) continue;
             try (DirectoryStream<Path> files = Files.newDirectoryStream(in, "*.xml")) {
                 for (Path f : files) {
                     if (f.getFileName().toString().toLowerCase(Locale.ROOT).contains("settings") && isMavenSettings(f)) others.add(f);
@@ -38,7 +39,7 @@ final class OwnSettings {
     }
 
     private static boolean isMavenSettings(Path f) {
-        if (!Files.isRegularFile(f)) return false;
+        if (!NetworkPaths.isFile(f)) return false;
         try {
             return "settings".equals(MavenTarget.parse(f).getDocumentElement().getTagName());
         } catch (Exception e) {

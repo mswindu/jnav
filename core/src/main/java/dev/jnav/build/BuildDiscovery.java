@@ -1,8 +1,11 @@
 package dev.jnav.build;
 
+import dev.jnav.util.NetworkPaths;
+
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -76,7 +79,7 @@ public final class BuildDiscovery {
                 continue;
             }
             if (d >= MAX_DEPTH) continue;
-            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, Files::isDirectory)) {
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, NetworkPaths::isDirectory)) {
                 for (Path child : ds) {
                     String name = child.getFileName().toString();
                     if (name.startsWith(".") || SKIP_DIRS.contains(name) || skip.contains(name)) continue;
@@ -92,20 +95,20 @@ public final class BuildDiscovery {
     }
 
     static boolean hasBuildFiles(Path d) {
-        return isGradle(d) || Files.isRegularFile(d.resolve("pom.xml"));
+        return isGradle(d) || NetworkPaths.isFile(d.resolve("pom.xml"));
     }
 
-    /** Certainly none: false also when the directory cannot be read. */
+    /** Certainly none: false also when the directory cannot be read. A link counts, wherever it leads. */
     public static boolean hasNoBuildFiles(Path d) {
         return Stream.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml")
-                .allMatch(f -> Files.notExists(d.resolve(f)));
+                .allMatch(f -> Files.notExists(d.resolve(f), LinkOption.NOFOLLOW_LINKS));
     }
 
     static boolean isGradle(Path d) {
-        return Files.isRegularFile(d.resolve("settings.gradle"))
-                || Files.isRegularFile(d.resolve("settings.gradle.kts"))
-                || Files.isRegularFile(d.resolve("build.gradle"))
-                || Files.isRegularFile(d.resolve("build.gradle.kts"));
+        return NetworkPaths.isFile(d.resolve("settings.gradle"))
+                || NetworkPaths.isFile(d.resolve("settings.gradle.kts"))
+                || NetworkPaths.isFile(d.resolve("build.gradle"))
+                || NetworkPaths.isFile(d.resolve("build.gradle.kts"));
     }
 
     static BuildRoot.Kind kindOf(Path d) {

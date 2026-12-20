@@ -120,7 +120,7 @@ public final class Trust {
 
     private static void save(Set<String> entries) throws IOException {
         Path f = file();
-        Files.createDirectories(f.getParent());
+        Dirs.createPrivate(f.getParent());
         List<String> lines = new ArrayList<>();
         lines.add("# Directories where jnav may run Gradle/Maven (managed by `jnav init`, `jnav trust` and `jnav untrust`).");
         lines.addAll(entries);

@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Hashing;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.PathText;
 
 import java.io.IOException;
@@ -119,7 +120,7 @@ public final class ClasspathCache {
         if (!Files.isRegularFile(f)) return null;
         try {
             ResolvedBuild b = GSON.fromJson(Files.readString(f, StandardCharsets.UTF_8), ResolvedBuild.class);
-            return b == null || b.artifacts() == null ? null : b;
+            return b == null || b.artifacts() == null ? null : b.withoutCredentials();
         } catch (IOException | RuntimeException e) {
             Log.warn("cannot read cache entry " + f, e);
             return null;
@@ -157,10 +158,14 @@ public final class ClasspathCache {
         List<Artifact> artifacts = new ArrayList<>(b.artifacts().size());
         for (Artifact a : b.artifacts()) {
             String jar = move(a.jar(), from, to);
-            if (jar == null || !Files.isRegularFile(Path.of(jar))) return null; // a jar disappeared: list is stale
+            if (jar == null) return null;
+            Path file = Path.of(jar);
+            // the jar of a copy of the build, which may not be trusted, may be a link to another computer
+            boolean exists = jar.equals(a.jar()) ? Files.isRegularFile(file) : NetworkPaths.isFile(file);
+            if (!exists) return null; // a jar disappeared: the list is stale
             String sources = move(a.sources(), from, to);
             // another build of the jar may know its sources: a dead path here would hide them
-            if (sources != null && !Files.isRegularFile(Path.of(sources))) sources = null;
+            if (sources != null && !NetworkPaths.isFile(Path.of(sources))) sources = null;
             artifacts.add(jar.equals(a.jar()) && Objects.equals(sources, a.sources())
                     ? a : new Artifact(a.coords(), jar, sources, a.rank(), a.scope()));
         }

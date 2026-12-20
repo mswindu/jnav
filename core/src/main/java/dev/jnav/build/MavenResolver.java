@@ -301,8 +301,18 @@ public final class MavenResolver {
             Resolution res = new Resolution();
             List<String> failures = new ArrayList<>();
             MavenProbe.Output probe = MavenProbe.parse(outFile, res, failures);
+            deleteAnswer(outFile);
             if (r.timedOut()) failures.add("Maven timed out after " + TIMEOUT.toMinutes() + " min");
             return new Attempt(r, res, failures, probe);
+        }
+
+        /** The errors in it may hold credentials of repository URLs; what jnav needs was read. */
+        private static void deleteAnswer(Path outFile) {
+            try {
+                Files.deleteIfExists(outFile);
+            } catch (IOException e) {
+                Log.warn("cannot delete " + outFile, e);
+            }
         }
 
         /** The module graph from POMs only, or null if Maven could not produce it. */

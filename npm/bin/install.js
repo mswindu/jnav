@@ -2,6 +2,7 @@
 // jnav started through npx: the agents need a path that lasts, so the commands about them run from a global install.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { name, version } = require('../package.json');
 
@@ -10,14 +11,22 @@ function inNpxCache(launcher) {
   return launcher.split(/[\\/]/).includes('_npx');
 }
 
-/** Runs npm through the shell (npm is a .cmd on Windows): {@code args} must be fixed words, never user input. */
+/**
+ * Runs the npm that started this jnav: npm names its own script for the programs npx runs. Never `npm` by name: npx puts
+ * node_modules/.bin of the current project first on PATH, so a project could bring an npm of its own. Nor do the settings
+ * of the project apply (its .npmrc could name a registry with another jnav): npm runs in the home directory, without the
+ * npm_config_* variables in which the npm before handed them on. It reads the user's own settings again.
+ */
 function npm(args, stdio) {
-  return spawnSync(`npm ${args}`, { shell: true, encoding: 'utf8', windowsHide: true, stdio });
+  const cli = process.env.npm_execpath ? path.join(path.dirname(process.env.npm_execpath), 'npm-cli.js') : '';
+  if (!path.isAbsolute(cli) || !fs.existsSync(cli)) return { status: 1, stdout: '' };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('npm_config_')));
+  return spawnSync(process.execPath, [cli, ...args], { cwd: os.homedir(), env, encoding: 'utf8', windowsHide: true, stdio });
 }
 
 /** The globally installed jnav: { launcher, version }, or null. */
 function installed() {
-  const r = npm('root -g', ['ignore', 'pipe', 'ignore']);
+  const r = npm(['root', '-g'], ['ignore', 'pipe', 'ignore']);
   if (r.status !== 0 || !r.stdout.trim()) return null;
   const dir = path.join(r.stdout.trim(), ...name.split('/'));
   try {
@@ -62,11 +71,11 @@ async function initInstalled(args, user) {
       return 1;
     }
     user.close(); // npm and the installed jnav read the terminal from here on
-    const r = npm(`install -g ${name}@${version}`, 'inherit');
+    const r = npm(['install', '-g', `${name}@${version}`], 'inherit');
     jnav = r.status === 0 ? installed() : null;
     if (!jnav) {
-      process.stderr.write('jnav: npm could not install jnav, see its message above. With EACCES: npm may not write to the system directory of '
-        + 'Node.js; see "npm install -g fails" in the README of jnav.\n');
+      process.stderr.write(`jnav: npm could not install jnav: see its message above, if any, or run it yourself: ${command}\n`
+        + 'With EACCES: npm may not write to the system directory of Node.js; see "npm install -g fails" in the README of jnav.\n');
       return 1;
     }
   }

@@ -118,8 +118,7 @@ public final class SourceProvider {
         String javaPath = top.internalName() + ".java";
         Path cacheFile = Dirs.cacheDir().resolve("decompiled")
                 .resolve(Hashing.of(c.cacheId(), Decompiler.NAME))
-                // the hash keeps a.Foo and a.FOO apart on case-insensitive file systems (obfuscated jars)
-                .resolve(top.internalName().replace('/', '.') + "-" + Hashing.of(top.internalName()).substring(0, 8) + ".java");
+                .resolve(cacheFileName(top.internalName()));
         Duration wait = Deadline.atMost(Duration.ofSeconds(Decompiler.TIMEOUT_SECONDS));
         Run run;
         synchronized (RUNNING) {
@@ -175,6 +174,23 @@ public final class SourceProvider {
         } catch (ExecutionException e) {
             return new Found(Status.NONE, null);
         }
+    }
+
+    /** Longer names would not fit into a file name; the end says more than the package. */
+    private static final int MAX_NAME_IN_FILE = 180;
+
+    /**
+     * A name for the file of a class. The class name comes from the jar and may be anything, {@code C:\x\Evil} too: as a
+     * path it would leave the cache. The hash keeps apart what became equal, and a.Foo and a.FOO on case-insensitive file
+     * systems (obfuscated jars).
+     */
+    static String cacheFileName(String internalName) {
+        StringBuilder sb = new StringBuilder();
+        for (char c : internalName.replace('/', '.').toCharArray()) {
+            sb.append(Character.isLetterOrDigit(c) || "_$.-".indexOf(c) >= 0 ? c : '_');
+        }
+        String name = sb.substring(Math.max(0, sb.length() - MAX_NAME_IN_FILE));
+        return name + "-" + Hashing.of(internalName).substring(0, 8) + ".java";
     }
 
     /** The run for the key, unless it has completed (its result is then in the caches: it may not have left the map yet). */
