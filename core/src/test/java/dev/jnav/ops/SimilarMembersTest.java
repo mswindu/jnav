@@ -296,4 +296,23 @@ class SimilarMembersTest {
     void theConstantsOfAnEnumAreListed() {
         assertTrue(lookup("Thread.State.RUNING").contains("Enum constants: NEW, RUNNABLE, BLOCKED, WAITING, TIMED_WAITING, TERMINATED\n"));
     }
+
+    @Test
+    void swappedLettersAreOneTypo() {
+        for (String typo : List.of("lenght", "legnth")) assertEquals("length", similar(lookup("Numbers." + typo)).get(0), typo);
+        assertEquals("format", similar(lookup("java.lang.String.fomrat")).get(0));
+    }
+
+    @Test
+    void aMisspelledProtectedMemberIsRecognized() {
+        assertTrue(lookup("DocMapper._readAndClos").contains("_readAndClose("), lookup("DocMapper._readAndClos"));
+    }
+
+    @Test
+    void aCloseSpellingDoesNotHideNamesThatShareTheWords() {
+        assertTrue(similar(lookup("java.util.Map.computeIf")).containsAll(List.of("compute", "computeIfAbsent", "computeIfPresent")));
+        assertTrue(similar(lookup("java.util.List.last")).containsAll(List.of("getLast", "addLast", "removeLast")));
+        assertEquals("exists", similar(lookup("java.nio.file.Files.getExists")).get(0));
+        assertEquals("from", similar(lookup("java.time.LocalDate.getFrom")).get(0));
+    }
 }

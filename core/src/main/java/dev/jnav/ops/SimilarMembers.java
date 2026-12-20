@@ -151,10 +151,12 @@ final class SimilarMembers {
             double score = score(f) * (otherStyle ? CONSTANT_FOR_METHOD : 1);
             if (score >= MIN_SCORE) found.add(new Candidate(f, score, true, false));
         }
-        // what only subclasses can call is not for most callers
-        if (found.stream().anyMatch(Candidate::visible)) found.removeIf(c -> !c.visible());
+        // what only subclasses can call is not for most callers, unless they misspelled just that
+        if (found.stream().anyMatch(Candidate::visible)) found.removeIf(c -> !c.visible() && c.score() <= 1 + ARGUMENTS_BONUS);
         found.sort(Comparator.comparingDouble(Candidate::score).reversed());
-        return found.stream().filter(c -> c.score() >= found.get(0).score() / 2).limit(MAX_SIMILAR).toList();
+        // a close spelling may be a coincidence: it does not make the names with shared words worse
+        double best = found.isEmpty() ? 0 : Math.min(1, found.get(0).score());
+        return found.stream().filter(c -> c.score() >= best / 2).limit(MAX_SIMILAR).toList();
     }
 
     private static boolean isPublic(List<Resolver.Method> overloads) {
@@ -165,9 +167,9 @@ final class SimilarMembers {
     private double score(String name) {
         List<String> words = words(name);
         double direction = opposite(words) ? OPPOSITE : 1;
-        int distance = Text.levenshtein(name, wanted);
+        int distance = Text.typos(name, wanted);
         if (distance <= maxDistance() && direction == 1) return 2 - distance / (double) wanted.length();
-        if (name.equalsIgnoreCase("get" + wanted)) return 1.5; // a property
+        if (name.equalsIgnoreCase("get" + wanted) || wanted.equalsIgnoreCase("get" + name)) return 1.9; // a property
         if (wanted.length() >= 4 && startsAtAWord(words)) return direction * 2.0 * wanted.length() / (wanted.length() + name.length());
 
         double shared = 0;
