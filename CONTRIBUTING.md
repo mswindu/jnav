@@ -63,13 +63,26 @@ less often, loses the signatures of a class or answers with an error. Other chan
 lists (all of them with `--report <file>`): look through them and explain them in the pull request. It takes a few minutes; CI does the same for every pull request. If a lower number is
 intended, say why in the pull request: the check stays red there, and the numbers of the merged commit are the next base.
 
+### What do the tests not run?
+
+```
+node tools/coverage.mjs           # Node.js 22.5+
+```
+
+This runs all tests and prints the share of lines and branches they run, for the core (JaCoCo, details in
+`core/target/site/jacoco/index.html`) and the launcher, the files with the most untested lines first. CI shows the same table for
+every pull request. There is no threshold, and the badge counts only the core, on Linux. jnav's Maven extension is left out: it runs
+inside Maven, where JaCoCo does not see it, and `MavenProbeTest` checks it with a real Maven.
+
+Test helpers: `TestBuilds` (jars and projects without a build tool), `FakeTool` (a script in place of `mvn` or `gradlew`).
+
 ## Project layout
 
 | Path | Contents |
 |---|---|
 | `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
 | `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
-| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike), `regress.mjs` (compares the answers of two versions) |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike), `regress.mjs` (compares the answers of two versions), `coverage.mjs` (what the tests run) |
 | `docs/`, `docs/ru/` | user documentation in English and Russian; the READMEs are short introductions to it |
 | `assets/` | the GIF of the READMEs; `assets/demo/Dockerfile` says how to record it again |
 | `testprojects/` | fixture workspace for manual and CI checks, libraries for `regress.mjs` |

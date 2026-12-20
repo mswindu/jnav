@@ -30,7 +30,7 @@ for (const f of ['docs/setup.md', 'docs/ru/setup.md']) {
 }
 
 const skipTests = process.argv.includes('--skip-tests') ? ' -DskipTests' : '';
-if (!skipTests) run('node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs tools/docs.test.mjs tools/regress.test.mjs', root); // the launcher, the documentation and the comparison of answers
+if (!skipTests) run('node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs tools/docs.test.mjs tools/regress.test.mjs tools/coverage.test.mjs', root); // the launcher, the documentation and the tools
 run(`mvn -B -q package${skipTests}`, path.join(root, 'core'));
 
 // Documents shipped in the package live at the repository root.
