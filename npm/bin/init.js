@@ -381,7 +381,7 @@ function fileStep(agent, file, edit, what, remove, entryForHand, server) {
     const byHand = !remove && entryForHand !== null && [server.args[0], JSON.stringify(server.args[0]).slice(1, -1)].some((l) => text.includes(l));
     if (byHand) return { agent, kind: 'same', text: `${file}: has an entry for this jnav that cannot be checked, ${r.refuse}` };
     return { agent, kind: 'print', foreign: text.includes('jnav'), text: `${file}: not changed, ${r.refuse}; `
-      + (remove ? 'remove the jnav entry yourself' : entryForHand ? `add this yourself:\n${entryForHand.replace(/^/gm, '      ')}` : 'see the README') };
+      + (remove ? 'remove the jnav entry yourself' : entryForHand ? `add this yourself:\n${entryForHand.replace(/^/gm, '      ')}` : 'see https://github.com/mswindu/jnav/blob/main/docs/setup.md#tell-the-agent-when-to-use-it') };
   }
   if (r.same || r.text === text) {
     return { agent, kind: 'same', old: r.old, text: `${file}: ${r.note || (remove ? `no ${what}` : 'up to date')}` };

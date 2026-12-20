@@ -20,9 +20,9 @@ if (!pomVersion || pomVersion !== pkgVersion) {
   process.exit(1);
 }
 
-// The READMEs quote the agent instruction block that `jnav mcp-config` prints: they must not drift apart.
+// The setup pages quote the agent instruction block that `jnav mcp-config` prints: they must not drift apart.
 const { AGENT_INSTRUCTIONS } = createRequire(import.meta.url)(path.join(npmDir, 'bin', 'jnav.js'));
-for (const f of ['README.md', 'README.ru.md']) {
+for (const f of ['docs/setup.md', 'docs/ru/setup.md']) {
   if (!fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n').includes(AGENT_INSTRUCTIONS)) {
     console.error(`${f} does not quote the agent instruction block of npm/bin/jnav.js (AGENT_INSTRUCTIONS) verbatim.`);
     process.exit(1);
@@ -30,13 +30,15 @@ for (const f of ['README.md', 'README.ru.md']) {
 }
 
 const skipTests = process.argv.includes('--skip-tests') ? ' -DskipTests' : '';
-if (!skipTests) run('node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs', root); // the launcher
+if (!skipTests) run('node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs tools/docs.test.mjs', root); // the launcher and the documentation
 run(`mvn -B -q package${skipTests}`, path.join(root, 'core'));
 
 // Documents shipped in the package live at the repository root.
 for (const f of ['README.md', 'LICENSE', 'CHANGELOG.md', 'THIRD-PARTY-NOTICES.md']) {
   fs.copyFileSync(path.join(root, f), path.join(npmDir, f));
 }
+fs.rmSync(path.join(npmDir, 'docs'), { recursive: true, force: true }); // a page renamed since the last build
+fs.cpSync(path.join(root, 'docs'), path.join(npmDir, 'docs'), { recursive: true });
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 run('npm pack --pack-destination ../dist', npmDir);

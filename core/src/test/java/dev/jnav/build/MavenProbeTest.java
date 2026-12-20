@@ -347,7 +347,7 @@ class MavenProbeTest {
         }
         try (Stream<Path> s = Files.walk(root)) {
             // Maven 4 itself keeps the reactor's POMs in project-local-repo and makes empty target/ folders, whatever it
-            // runs (see the README); no other file may appear, so nothing was compiled or packaged
+            // runs (see docs/how-it-works.md); no other file may appear, so nothing was compiled or packaged
             List<Path> made = s.filter(p -> !p.getFileName().toString().equals("pom.xml") && Files.isRegularFile(p))
                     .filter(p -> !p.toString().contains("project-local-repo")).toList();
             assertEquals(List.of(), made, "files written into the project");

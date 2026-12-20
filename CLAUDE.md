@@ -2,17 +2,19 @@
 
 jnav: MCP server and CLI that shows AI agents the real code of a Java project's jar dependencies and JDK classes,
 in the exact versions on the project's classpath. Java core (`core/`) + thin Node.js launcher (`npm/`), shipped as
-one npm package. User docs: `README.md` (English) and `README.ru.md` (Russian) — keep both in sync.
+one npm package. User docs: `README.md`, a short introduction that is also the npm page, and the details in `docs/`;
+in Russian `README.ru.md` and `docs/ru/` — keep both languages in sync.
 
 ## Commands
 
 Need JDK 21+ (25 recommended), Maven, Node.js 20+. Run from the repository root unless noted.
 
 ```
-node tools/build.mjs                    # unit + launcher tests, shaded jar (npm/lib/jnav-core.jar), dist/jnav-<ver>.tgz
+node tools/build.mjs                    # unit, launcher and docs tests, shaded jar (npm/lib/jnav-core.jar), dist/jnav-<ver>.tgz
 node tools/build.mjs --skip-tests       # same without tests
 cd core && mvn -q test                  # unit tests only
 node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs  # launcher, no JVM
+node --test tools/docs.test.mjs         # user docs: links, both languages alike, size of the README
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -70,10 +72,11 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   `mcp-config`, `java` and `init` itself: `init.js` (agents' user-level settings, the flow), `init-project.js` (builds:
   trust and warm-up through the core, as a detached process), `check.js` (one lookup through the agent's entry),
   `install.js` (started through npx: global install first), `doctor.js` (reports, never writes; reuses init's plan). Its
-  `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md` (and `jnav init` writes); both READMEs quote it
+  `AGENT_INSTRUCTIONS` is the block users paste into `AGENTS.md` (and `jnav init` writes); both setup pages in `docs/` quote it
   verbatim and `build.mjs` fails if they drift apart.
 - `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs` and `doctor.test.mjs` (through `sandbox.mjs`: a fake home, and
-  `init-harness.cjs`, which fakes Java and the core), `check.test.mjs`, `launcher.test.mjs` (JVM flags, choice of Java).
+  `init-harness.cjs`, which fakes Java and the core), `check.test.mjs`, `launcher.test.mjs` (JVM flags, choice of Java),
+  `docs.test.mjs` (README and `docs/`).
   `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog, toolchain 17, extra source set) and
   multi-module Maven with an uninstalled sibling module.
 
@@ -99,7 +102,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   launcher's cleaned `PATH`, never by a bare name that the current directory could answer. For a project that may be
   untrusted use `NetworkPaths.isFile/isDirectory` instead of `Files`, and never open a network path that the project or an
   MCP call names. Text of a build tool goes through `Text.withoutCredentials` before it is cut, stored or shown. A name
-  from a jar never becomes a path. What README "Security" and `SECURITY.md` promise must stay true.
+  from a jar never becomes a path. What README "Security", `docs/permissions.md` and `SECURITY.md` promise must stay true.
 - **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR`, `user.home` and
   `USERPROFILE` under `target/` and clears `MAVEN_ARGS` (no developer `~/.mavenrc`/`settings.xml` leaks in); use
   `@TempDir` for files. Maven setup can still be found on the machine (`mvn` on PATH, IntelliJ installs): pass
@@ -125,6 +128,6 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   next to the code they test; prefer small synthetic inputs over the fixture workspace.
 - Version lives only in `core/pom.xml`; `npm/package.json` must match (`build.mjs` fails otherwise). The core reads
   it from the filtered `jnav/version.properties`. Do not enable resource filtering for `gradle-init.gradle`.
-- `README.md`, `LICENSE`, `CHANGELOG.md`, `THIRD-PARTY-NOTICES.md` are edited at the root; `build.mjs` copies them
+- `README.md`, `LICENSE`, `CHANGELOG.md`, `THIRD-PARTY-NOTICES.md` and `docs/` are edited at the root; `build.mjs` copies them
   into `npm/` (those copies are git-ignored).
 - User-visible changes go to `CHANGELOG.md` under `Unreleased`. Release steps: `CONTRIBUTING.md`.

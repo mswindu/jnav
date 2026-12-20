@@ -217,7 +217,7 @@ function cacheDir() {
   return path.join(env('XDG_CACHE_HOME') || path.join(home, '.cache'), 'jnav');
 }
 
-// Paste-ready block for the agent's instruction file (AGENTS.md, CLAUDE.md, ...). README.md and README.ru.md
+// Paste-ready block for the agent's instruction file (AGENTS.md, CLAUDE.md, ...). docs/setup.md and docs/ru/setup.md
 // quote it verbatim: tools/build.mjs checks that.
 const AGENT_INSTRUCTIONS = [
   '## Java libraries',
