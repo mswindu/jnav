@@ -15,6 +15,9 @@ node tools/build.mjs --skip-tests       # same without tests
 cd core && mvn -q test                  # unit tests only
 node --test tools/init.test.mjs tools/doctor.test.mjs tools/check.test.mjs tools/launcher.test.mjs  # launcher, no JVM
 node --test tools/docs.test.mjs         # user docs: links, both languages alike, size of the README
+node tools/regress.mjs                  # compares this tree's answers with those of the commit where it left origin/main
+node tools/regress.mjs v0.6.0           # the same against a release; two refs compare two versions
+node --test tools/regress.test.mjs      # tests of that comparison, no JVM
 cd core && mvn -q test -Dtest=QueryTest            # one class
 cd core && mvn -q test -Dtest='QueryTest#constructors'  # one method
 ```
@@ -34,7 +37,8 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 size of the tool descriptions in tokens. CI (`.github/workflows/ci.yml`) runs exactly this on Linux and Windows
 with JDK 21 + Node 20 and JDK 25 + Node 24, and on macOS with JDK 25, against the package installed from the `.tgz`;
 failures show up as annotations in the run summary; a second run with `--roots` starts the server in an empty
-directory and passes the project through MCP roots. `release.yml` runs the same CI before publishing that package.
+directory and passes the project through MCP roots. `regress.yml` runs `tools/regress.mjs` for every pull request and
+every push to `main`, with the report in the run summary. `release.yml` runs the same CI before publishing that package.
 Run the unit tests on JDK 21 too when touching JDK handling: the local default JDK is usually newer and hides
 release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
 
@@ -76,9 +80,11 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   verbatim and `build.mjs` fails if they drift apart.
 - `tools/` — `build.mjs`, `mcp-smoke.mjs`, `init.test.mjs` and `doctor.test.mjs` (through `sandbox.mjs`: a fake home, and
   `init-harness.cjs`, which fakes Java and the core), `check.test.mjs`, `launcher.test.mjs` (JVM flags, choice of Java),
-  `docs.test.mjs` (README and `docs/`).
+  `docs.test.mjs` (README and `docs/`), `regress.mjs` (two versions of jnav answer the same ~9,500 questions; `regress/questions.mjs`
+  = what is asked, `invented.txt` = invented methods, `answers.mjs` = reading answers, `compare.mjs` = judging and the report;
+  `regress.test.mjs`).
   `testprojects/workspace/` — fixture: Gradle Kotlin DSL (version catalog, toolchain 17, extra source set) and
-  multi-module Maven with an uninstalled sibling module.
+  multi-module Maven with an uninstalled sibling module. `testprojects/libraries/` — the pinned libraries `regress.mjs` asks about.
 
 ## Rules that are easy to break
 
@@ -89,6 +95,12 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   `Style`, never hardcode `java_lookup(...)` or `jnav lookup ...`. Every answer passes through `Lookup.cap`
   (hard limit 24k chars). Tool names, descriptions and schemas in `McpServer.toolsList` are product surface: keep
   them small (smoke test prints the size) and do not rename tools or parameters.
+- **Changed answers are compared before they are called done.** Unit tests use small synthetic classes; two regressions passed all of
+  them and showed only on real libraries. After a change that can alter an answer (ops, bytecode, source, index) run
+  `node tools/regress.mjs` (2-3 minutes): it must not say WORSE, and every changed answer it lists must be intended and
+  explained in the PR. If a worse number is the price of something better, say so in the PR; CI stays red for it and the next base
+  has the new number. Exit code 2 means nothing was compared. If the wording that `regress/answers.mjs` reads changes, teach it
+  the new one and keep the old. Never tune the suggestions for a name of the `blind` set in `invented.txt`.
 - **Negative answers must be trustworthy.** If any build is unresolved, stale or still resolving, the answer carries
   `results may be incomplete`; without it "not found" means "not on the classpath". Preserve this when touching
   `Workspace` or the ops.

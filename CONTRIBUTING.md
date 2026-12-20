@@ -50,16 +50,29 @@ node tools/mcp-smoke.mjs --strict testprojects/workspace "RestClient.Builder.bas
 `mcp-smoke.mjs` talks to the MCP server over stdio as an agent would and fails if anything but JSON-RPC appears on
 stdout. CI runs the same steps on Linux, macOS and Windows.
 
+### Did the answers get worse?
+
+```
+node tools/regress.mjs            # this tree against the commit where the branch left origin/main
+node tools/regress.mjs v0.6.0     # or against a release
+```
+
+This builds both versions and asks them the same questions about real libraries (`testprojects/libraries`) and the JDK: existing
+classes and methods, misspelled and invented names, compile errors. It fails if the new version finds less, suggests the right name
+less often, loses the signatures of a class or answers with an error. Other changes of the answers about existing things it only
+lists (all of them with `--report <file>`): look through them and explain them in the pull request. It takes a few minutes; CI does the same for every pull request. If a lower number is
+intended, say why in the pull request: the check stays red there, and the numbers of the merged commit are the next base.
+
 ## Project layout
 
 | Path | Contents |
 |---|---|
 | `core/` | Java core (Maven): dependency resolution, class index, bytecode and source reading, operations, MCP server, CLI |
 | `npm/` | npm package: Node.js launcher `bin/jnav.js` (`bin/init.js`: `jnav init`) and `package.json` |
-| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike) |
+| `tools/` | `build.mjs` (build and pack), `mcp-smoke.mjs` (MCP smoke test), `init.test.mjs` (tests of `jnav init`), `launcher.test.mjs` (JVM flags of the launcher), `docs.test.mjs` (links in the documentation, both languages alike), `regress.mjs` (compares the answers of two versions) |
 | `docs/`, `docs/ru/` | user documentation in English and Russian; the READMEs are short introductions to it |
 | `assets/` | the GIF of the READMEs; `assets/demo/Dockerfile` says how to record it again |
-| `testprojects/` | fixture workspace for manual and CI checks |
+| `testprojects/` | fixture workspace for manual and CI checks, libraries for `regress.mjs` |
 
 Packages of the core (`dev.jnav`):
 
