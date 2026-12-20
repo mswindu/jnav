@@ -4,70 +4,69 @@
 [![npm](https://img.shields.io/npm/v/@mswindu/jnav.svg)](https://www.npmjs.com/package/@mswindu/jnav)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/mswindu/jnav/blob/main/LICENSE)
 
-**Your AI agent writes Java against libraries it half-remembers. jnav shows it the real code.**
-
-A model knows popular libraries from memory, often in another version, and the internal libraries of your company not at
-all. With jnav the agent looks instead of guessing: one call returns the real signatures and code of a class or method, from
-the very jars your Gradle or Maven build uses, also when there are no sources.
-
-jnav is an [MCP](https://modelcontextprotocol.io) server for Claude Code, Codex, Cursor and others, and a command line tool.
-Everything runs locally, without an IDE. Install it once if your agent writes Java with internal or fast-changing libraries:
-the agent calls jnav by itself.
+**Your AI agent stops guessing the APIs of Java libraries: it reads their real code.**
 
 [Quick start](#quick-start) · [Documentation](#documentation) ·
 [Troubleshooting](https://github.com/mswindu/jnav/blob/main/docs/troubleshooting.md) ·
 [Changelog](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [Русская версия](https://github.com/mswindu/jnav/blob/main/README.ru.md)
 
+## The problem
+
+You write Java with an AI agent, and it calls libraries from memory. That goes wrong when
+
+- **the library is internal**: the model has never seen it, so it invents classes and methods;
+- **your project uses another version**: the method was renamed, the overload does not exist;
+- **your project targets an older Java**: the JDK method does not exist there yet.
+
+The build fails, and the agent guesses again or digs through jar files.
+
+## What jnav does
+
+jnav gives the agent a tool, `java_lookup`. The agent names a class, a method or a library and gets the real signatures and
+code in one call, from the exact jars and versions your Gradle or Maven build uses. If there are no sources, jnav decompiles.
+
 ![jnav lookup shows what is in an internal library without sources, the code of one of its methods, and the code of a Spring method in the version of the project](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
 
-## What it changes
+You install jnav once; after that the agent calls `java_lookup` by itself. jnav is an [MCP](https://modelcontextprotocol.io) server for
+Claude Code, Codex, Cursor and others. It runs on your machine, without an IDE.
 
-| The agent needs | Without jnav | With jnav |
-|---|---|---|
-| a class of your internal library | it cannot know it: it guesses, or unpacks jars | `java_lookup "BillingClient"`: its methods; a short class with its whole code, decompiled if there are no sources |
-| a method of Spring, Jackson, ... | it often writes from memory, maybe for another version | `java_lookup "RestClient.create(String)"`: signature, documentation and code from the version in your build |
-| a JDK method | it may take one that is newer than the Java of the project | `java_lookup "List.reversed"`: "NOT available in Java 17, which this project compiles for" |
-| a configuration file inside a jar | it looks for the jar and unpacks it | `java_source "META-INF/spring/*.imports"`: up to three matching files with their text, the others as a list |
+## An example
 
-## Tools
+1. You ask the agent: "Add a charge of 10 euros with `billing-client`." This is an internal library without sources.
+2. Before it writes code, the agent looks up `BillingClient`, then `Money`, and gets (shortened):
 
-### `java_lookup`: the main one
+   ```
+   public class BillingClient
+   From: com.acme:billing-client:3.2.0 (build: shop)
+   ...
+       public Receipt charge(String customerId, Money amount, String idempotencyKey) {
+           if (amount.cents() <= 0L) {
+               throw new IllegalArgumentException("amount must be positive");
+   ...
 
-The agent calls it before it writes code that uses a library. The query can be inexact: a class, a method with or without
-parameter types, a library, a package.
+   public record Money
+   ...
+       public static Money euros(long euros) {
+   ```
 
-- **Class** → its methods and fields; a short class → its whole code.
-- **Method or field** → its code, and its documentation if there are sources; many overloads → their signatures.
-- **Library or package** → its classes; a large library → its packages.
+3. Now it knows how to make the amount and that an idempotency key is required, and it writes:
 
-For example, the agent has to use `billing-client`, an internal library without sources. The same in a terminal:
+   ```java
+   billing.charge(customerId, Money.euros(10), orderId);
+   ```
 
-```
-$ jnav lookup BillingClient.charge
-Method com.acme.billing.BillingClient.charge
-From: com.acme:billing-client:3.2.0 (build: shop)
+Every name in this line comes from the library, none from memory.
 
-Code: decompiled (Vineflower 1.12.0, no sources available)
-// com/acme/billing/BillingClient.java, lines 10-16
-public Receipt charge(String customerId, Money amount, String idempotencyKey) {
-    if (amount.cents() <= 0L) {
-        throw new IllegalArgumentException("amount must be positive");
-    } else {
-        return this.gateway.send(new ChargeRequest(customerId, amount, idempotencyKey));
-    }
-}
-```
+## Questions you may have
 
-### `java_source`: to read on
-
-Shows a class by line numbers when `java_lookup` did not show enough, and files inside jars: `META-INF/services/*`,
-`*.properties` and others.
-
-### `java_explain_error`: when the build has already failed
-
-Takes the output of the compiler and shows for each error about a library class what really exists: the overloads, the right
-import, what may replace a removed method. An agent that looks things up first rarely needs it.
+- **The agent can unpack jars and run `javap` by itself.** It can, with several commands: find the jar, find the version your
+  build really uses, unpack it; and `javap` shows signatures, not code. With jnav it just names the class.
+- **Do I have to remind the agent?** `jnav init` adds a short instruction to the settings of your agents that says when to look
+  (for Cursor you add it yourself).
+- **Does my code leave the machine?** jnav sends nothing. Its answers go to the model your agent uses, like every file the agent
+  reads.
+- **Does it work with our Nexus or Artifactory?** The list of jars comes from your own Gradle or Maven build, with its settings.
 
 ## Quick start
 
@@ -76,7 +75,7 @@ macOS or Linux.
 
 ```
 npm install -g @mswindu/jnav
-cd <your project or workspace>
+cd <your project, or a folder of projects>
 jnav init
 ```
 
@@ -91,9 +90,28 @@ jnav init
 Then restart the agents. In another project run `jnav init` again: it only asks about the builds of that project.
 If something does not work, `jnav doctor` says what and how to fix it.
 
-Or let npx do it (it asks, then installs jnav globally): `npx -y @mswindu/jnav@latest init <your project>`, **from your home
-directory**: inside a project you do not trust, npx prefers a package of the same name that lies there. Every step in detail:
+Every step in detail, and how to start through npx:
 [Setup](https://github.com/mswindu/jnav/blob/main/docs/setup.md).
+
+## Tools
+
+**`java_lookup`** is the main one. What the agent can ask:
+
+| Question | Query | Answer |
+|---|---|---|
+| What can this class do? | `RestClient.Builder` | its methods and fields; a short class with its whole code |
+| What does this method do? | `RestClient.create(String)` | its code, and its documentation if there are sources |
+| What is in this library? | `com.acme:billing-client` | its classes; for a large library, its packages |
+| Is this JDK method available in my project? | `List.reversed` | the code, and a warning: "NOT available in Java 17, which this project compiles for" |
+
+The query can be inexact: simple or full names, with or without parameter types.
+
+Two more tools for special cases:
+
+- **`java_source`** shows more when `java_lookup` is not enough: a class by line numbers, or files inside jars, such as
+  `META-INF/spring/*.imports` and `*.properties`.
+- **`java_explain_error`** helps when the build has already failed: it takes the output of the compiler and shows what really
+  exists in the library. An agent that looks things up first rarely needs it.
 
 ## In a terminal
 
