@@ -4,57 +4,75 @@
 [![npm](https://img.shields.io/npm/v/@mswindu/jnav.svg)](https://www.npmjs.com/package/@mswindu/jnav)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/mswindu/jnav/blob/main/LICENSE)
 
-**Показывает ИИ-агенту реальный код Java-библиотек — в тех версиях, которые подключены к проекту.**
+**ИИ-агент пишет код на Java под библиотеки, которые помнит наполовину. jnav показывает ему настоящий код.**
 
-jnav — [MCP](https://modelcontextprotocol.io)-сервер и CLI. Агент получает классы, методы и ресурсы jar-зависимостей
-проекта (в том числе внутренних библиотек компании) и классов JDK. Classpath берётся из сборки Gradle или Maven,
-поэтому ответ совпадает с тем, что видит компилятор, а не с тем, что помнит модель. Без IDE и сетевых сервисов: всё
-работает локально.
+Популярные библиотеки модель знает по памяти, и часто в другой версии, а внутренние библиотеки вашей компании не знает
+вовсе. С jnav агент смотрит, а не угадывает: один вызов возвращает настоящие сигнатуры и код класса или метода из тех самых
+jar, с которыми собирается ваш проект на Gradle или Maven, даже если исходников нет.
+
+jnav — [MCP](https://modelcontextprotocol.io)-сервер для Claude Code, Codex, Cursor и других агентов и утилита командной
+строки. Всё работает локально, IDE не нужна.
 
 [Быстрый старт](#быстрый-старт) · [Документация](#документация) ·
 [Если что-то не работает](https://github.com/mswindu/jnav/blob/main/docs/ru/troubleshooting.md) ·
 [Список изменений](https://github.com/mswindu/jnav/blob/main/CHANGELOG.md) ·
 [English version](https://github.com/mswindu/jnav/blob/main/README.md)
 
-## Пример
+![jnav lookup показывает, что есть во внутренней библиотеке без исходников, код одного её метода и код метода Spring в версии проекта](https://raw.githubusercontent.com/mswindu/jnav/main/assets/demo.gif)
 
-Сборка падает на методе, которого нет. jnav показывает те, что есть:
+## Что меняется
+
+| Что нужно агенту | Без jnav | С jnav |
+|---|---|---|
+| класс вашей внутренней библиотеки | знать его он не может: угадывает или распаковывает jar | `java_lookup "BillingClient"`: методы и код, декомпилированный, если исходников нет |
+| метод Spring, Jackson, ... | пишет, что помнит, возможно, из другой версии | `java_lookup "RestClient.create(String)"`: сигнатура, документация и код из версии вашей сборки |
+| метод JDK | может взять метод новее, чем Java проекта | `java_lookup "List.reversed"`: "NOT available in Java 17, which this project compiles for" |
+| файл конфигурации внутри jar | ищет jar и распаковывает | `java_source "META-INF/spring/*.imports"`: сам файл |
+
+## Инструменты
+
+### `java_lookup` — основной
+
+Агент вызывает его, прежде чем писать код с библиотекой. Запрос может быть неточным: класс, метод с типами параметров или
+без них, библиотека, пакет.
+
+- **Класс** → его методы и поля; короткий класс → весь код.
+- **Метод или поле** → его код и документация.
+- **Библиотека или пакет** → список классов.
+
+Например, агенту нужна `billing-client` — внутренняя библиотека без исходников. Вот те же ответы в терминале:
 
 ```
-$ jnav explain-error build.log
-[1] App.java:10  cannot find symbol: method readValues(String,Class<Foo>) in ObjectMapper
-    Overloads of com.fasterxml.jackson.databind.ObjectMapper.readValues:
-      public <T> MappingIterator<T> readValues(com.fasterxml.jackson.core.JsonParser p, Class<T> valueType) throws java.io.IOException
-      ...
-    Code: jnav lookup "com.fasterxml.jackson.databind.ObjectMapper.readValues"
+$ jnav lookup billing-client
+Library com.acme:billing-client:3.2.0 (build: shop)
+Code: no sources, classes are decompiled on request
+5 classes (nested ones not counted):
+com.acme.billing: BillingClient, BillingGateway, ChargeRequest, Money, Receipt
+
+$ jnav lookup BillingClient.charge
+Method com.acme.billing.BillingClient.charge
+From: com.acme:billing-client:3.2.0 (build: shop)
+
+Code: decompiled (Vineflower 1.12.0, no sources available)
+// com/acme/billing/BillingClient.java, lines 10-16
+public Receipt charge(String customerId, Money amount, String idempotencyKey) {
+    if (amount.cents() <= 0L) {
+        throw new IllegalArgumentException("amount must be positive");
+    } else {
+        return this.gateway.send(new ChargeRequest(customerId, amount, idempotencyKey));
+    }
+}
 ```
 
-Метод JDK новее, чем версия Java в проекте:
+### `java_source` — чтобы читать дальше
 
-```
-$ jnav lookup "List.reversed"
-Method java.util.List.reversed
-From: JDK 25
+Показывает класс по номерам строк, если ответа `java_lookup` не хватило, и файлы внутри jar: `META-INF/services/*`,
+`*.properties` и другие.
 
-Code: source (src.zip)
-WARNING: reversed appeared in Java 21 and is NOT available in Java 17, which this project compiles for.
-// java/util/List.java, lines 885-903
-...
-```
+### `java_explain_error` — когда сборка уже упала
 
-Агент получает такие же ответы через MCP, ещё до того, как напишет код.
-
-## Зачем
-
-Агент пишет код по памяти: метод переименован две версии назад, такой перегрузки нет. Компиляция падает, агент
-угадывает снова. С jnav агент проверяет, а не угадывает:
-
-- **Точные версии.** Classpath — из самой сборки, отдельно для каждой сборки в workspace из нескольких репозиториев.
-- **Настоящий код.** Из `*-sources.jar` или `src.zip` JDK; декомпиляция, если исходников нет.
-- **Имя можно писать неточно.** `RestClient.Builder.baseUrl`, `ObjectMapper.readValue(String, Class)`, `new ObjectMapper`:
-  один вызов, простые и полные имена.
-- **Учёт версии Java.** API JDK сверяется с версией, под которую собирается проект.
-- **Для моделей, в том числе небольших.** Три инструмента, короткие текстовые ответы с явным следующим шагом.
+Берёт вывод компилятора и для каждой ошибки в классе библиотеки показывает, что есть на самом деле: перегрузки, правильный
+импорт, чем заменить удалённый метод. Агенту, который сначала смотрит, он нужен редко.
 
 ## Быстрый старт
 
@@ -83,18 +101,13 @@ jnav init
 подробно:
 [Настройка](https://github.com/mswindu/jnav/blob/main/docs/ru/setup.md).
 
-## Инструменты
+## В терминале
 
-| Инструмент | Что делает |
-|---|---|
-| `java_lookup` | Класс → его методы и поля, а короткий — весь код сразу. Метод или поле → его код (из sources или декомпилированный). Библиотека (`group:artifact`) или пакет → список классов. Принимает неточные имена. |
-| `java_source` | Код класса по номерам строк; файлы ресурсов внутри jar (`META-INF/spring/*.imports`, `META-INF/services/*`, `*.properties`). |
-| `java_explain_error` | Разбор ошибок компиляции по классам библиотек: что есть на самом деле, правильные сигнатуры и импорты, чем можно заменить удалённый метод. |
-
-То же из командной строки — для вас или для агентов без MCP:
+То же доступно вам и агентам без MCP:
 
 ```
 jnav lookup "ObjectMapper.readValue(String, Class)"
+jnav lookup com.acme:billing-client
 jnav source META-INF/services/java.sql.Driver
 ./gradlew build 2>&1 | jnav explain-error
 jnav status
