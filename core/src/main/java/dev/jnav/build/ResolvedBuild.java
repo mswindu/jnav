@@ -36,7 +36,7 @@ public record ResolvedBuild(String root, String key, long timestamp, List<Artifa
         return new ResolvedBuild(root, key, timestamp, artifacts, failures, error, notes, javaRelease, other, realRoot, local);
     }
 
-    /** Lists stored before jnav 0.6.1 may hold credentials of repository URLs in what the build tool said. */
+    /** Lists stored by jnav 0.6.0 and older may hold credentials of repository URLs in what the build tool said. */
     ResolvedBuild withoutCredentials() {
         return new ResolvedBuild(root, key, timestamp, artifacts, withoutCredentials(failures), Text.withoutCredentials(error),
                 withoutCredentials(notes), javaRelease, Text.withoutCredentials(hint), realRoot, local);

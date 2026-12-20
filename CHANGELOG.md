@@ -6,8 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-20
-
 A security release: please update, above all on Windows. Then run `jnav cache clean` once (see *Passwords* below) and
 restart the agents.
 
