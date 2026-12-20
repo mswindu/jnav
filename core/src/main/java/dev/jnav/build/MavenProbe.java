@@ -97,10 +97,10 @@ final class MavenProbe {
                     if (f.length >= 5 && !f[4].isEmpty()) res.sources(f[1] + ":" + f[2] + ":" + f[3], f[4]);
                 }
                 case "error" -> {
-                    if (f.length >= 3) failures.add("module " + f[1] + ": " + Text.oneLine(MavenErrors.withoutCredentials(f[2]), 300));
+                    if (f.length >= 3) failures.add("module " + f[1] + ": " + Text.oneLine(Text.withoutCredentials(f[2]), 300));
                 }
                 case "crash" -> {
-                    return new Output(State.CRASHED, f.length > 1 ? f[1] : "");
+                    return new Output(State.CRASHED, f.length > 1 ? Text.withoutCredentials(f[1]) : "");
                 }
                 case "end" -> end = true;
                 default -> { }

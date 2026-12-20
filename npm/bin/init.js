@@ -339,13 +339,18 @@ function quoteForCmd(a) {
   return /[\s&|<>^()",;=]/.test(a) ? `"${a}"` : a;
 }
 
+/**
+ * Runs the claude command in the home directory, not in the project: the claude.cmd of npm calls `node` by name, and
+ * Windows looks for it in the current directory first.
+ */
 function runClaude(exe, args) {
+  const options = { cwd: os.homedir(), encoding: 'utf8', windowsHide: true };
   if (IS_WIN && /\.(cmd|bat)$/i.test(exe)) {
     // a .cmd runs through cmd.exe, where % cannot be escaped and " ends a quoted argument
     if (args.some((a) => a.includes('"') || a.includes('%'))) return { status: -1, stderr: 'an argument contains " or %' };
-    return spawnSync([exe, ...args].map(quoteForCmd).join(' '), { shell: true, encoding: 'utf8', windowsHide: true });
+    return spawnSync([exe, ...args].map(quoteForCmd).join(' '), { ...options, shell: true });
   }
-  return spawnSync(exe, args, { encoding: 'utf8', windowsHide: true });
+  return spawnSync(exe, args, options);
 }
 
 function claudeAddArgs(server) {

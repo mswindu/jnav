@@ -163,6 +163,11 @@ class MavenEnvTest {
         String s = MavenErrors.summary("[ERROR] Could not transfer artifact a:b:pom:1 from/to corp (https://bob:t0ken@nexus.corp/repo): 401", 400);
         assertFalse(s.contains("t0ken") || s.contains("bob"), s);
         assertTrue(s.contains("https://***@nexus.corp/repo"), s);
+        assertEquals("http://***@h/x", MavenErrors.summary("http://bob:p@ss@h/x", 400));
+        assertEquals("http://***", MavenErrors.summary("http://bob:cut-off-passw", 400), "cut before the host");
+        for (String plain : List.of("http://h:8080/x", "'https://h:8443'", "http://h/a/b@1.0", "http://[::1]:80/x")) {
+            assertEquals(plain, MavenErrors.summary(plain, 400));
+        }
     }
 
     @Test

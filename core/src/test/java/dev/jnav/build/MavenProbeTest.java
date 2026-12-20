@@ -114,6 +114,8 @@ class MavenProbeTest {
         MavenProbe.Output crash = MavenProbe.parse(List.of("probe\t1", "crash\tjava.lang.NoSuchMethodError: x"), new Resolution(), failures);
         assertEquals(MavenProbe.State.CRASHED, crash.state());
         assertEquals("java.lang.NoSuchMethodError: x", crash.crash());
+        crash = MavenProbe.parse(List.of("probe\t1", "crash\tno answer from http://bob:S3cretPw@h/x"), new Resolution(), failures);
+        assertEquals("no answer from http://***@h/x", crash.crash());
     }
 
     @Test

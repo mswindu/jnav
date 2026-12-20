@@ -17,8 +17,6 @@ import java.util.regex.Pattern;
  * what the user has to do.
  */
 final class MavenErrors {
-    private static final Pattern USERINFO = Pattern.compile("(://)[^/\\s@]+@");
-
     private MavenErrors() {}
 
     /**
@@ -180,11 +178,6 @@ final class MavenErrors {
             sb.append(t);
             if (sb.length() > max) break;
         }
-        return Text.oneLine(withoutCredentials(sb.toString()), max);
-    }
-
-    /** Settings may put credentials into a repository URL (https://user:${env.TOKEN}@host/...): hide them. */
-    static String withoutCredentials(String text) {
-        return USERINFO.matcher(text).replaceAll("$1***@");
+        return Text.oneLine(Text.withoutCredentials(sb.toString()), max);
     }
 }

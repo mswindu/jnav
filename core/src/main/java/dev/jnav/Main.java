@@ -60,6 +60,7 @@ public final class Main {
             usage(); // "jnav explain-error --help" must not read a file named --help
             System.exit(0);
         }
+        Dirs.protect();
         try {
             switch (cmd) {
                 case "mcp" -> {
@@ -130,7 +131,7 @@ public final class Main {
                 case "cache" -> {
                     if (args.isEmpty() || !args.get(0).equals("clean")) code = usageError("jnav cache clean");
                     else {
-                        for (String sub : List.of("classpath", "decompiled")) deleteTree(Dirs.cacheDir().resolve(sub));
+                        for (String sub : List.of("classpath", "decompiled", "logs")) deleteTree(Dirs.cacheDir().resolve(sub));
                         out.println("Cache cleaned: " + Dirs.cacheDir());
                     }
                 }
@@ -324,7 +325,7 @@ public final class Main {
                                                             change with --settings <file>, --repo <dir>, --home <dir>,
                                                             --arg <arg>, --env NAME=value, --plugin-version <v>,
                                                             --compile, --reset
-                  jnav cache clean                          delete cached dependency lists and decompiled code
+                  jnav cache clean                          delete cached dependency lists, decompiled code and logs
                   jnav init [dir...]                        set up the coding agents found on this machine, allow the
                                                             builds in dir (default: current) and resolve them;
                                                             [--yes] [--trust <dir>] [--trust-folder] [--dry-run]
@@ -339,9 +340,9 @@ public final class Main {
 
                 Maven examples (run in the project root):
                   jnav maven .                              settings.xml, repository and Maven in use, and why
-                  jnav maven . --settings settings.xml      use the project's settings.xml for every build below;
-                                                            a settings.xml in the project is not used by itself
-                                                            (neither by mvn); the path is stored as absolute
+                  jnav maven . --settings settings.xml      use this file for every build below; the path is stored as
+                                                            absolute. Without it jnav tries a settings.xml next to a
+                                                            build's pom.xml first (mvn itself ignores that file)
                   jnav maven . --reset                      back to automatic detection
 
                 Update: npm install -g @mswindu/jnav@latest, then jnav init (if you set up the agents with it)

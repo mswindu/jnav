@@ -41,7 +41,7 @@ public final class Proc {
     public static List<String> toolCommand(Path dir, String unixWrapper, String winWrapper, String tool) throws IOException {
         List<String> cmd = new ArrayList<>();
         if (Dirs.isWindows()) {
-            cmd.add("cmd.exe");
+            cmd.add(cmdExe());
             cmd.add("/c");
             if (Files.isRegularFile(dir.resolve(winWrapper))) {
                 // ".\" because cmd may be told not to look in the current directory (NoDefaultCurrentDirectoryInExePath)
@@ -60,15 +60,24 @@ public final class Proc {
         return cmd;
     }
 
+    /**
+     * {@code cmd.exe} by its full path. For a bare name Windows looks in the directory jnav was started in before its own:
+     * that is the project the agent works in, which the user may not trust.
+     */
+    public static String cmdExe() {
+        String windows = System.getenv("SystemRoot");
+        return Path.of(windows == null ? "C:\\Windows" : windows, "System32", "cmd.exe").toString();
+    }
+
     private static final Pattern SECRET_PROPERTY =
             Pattern.compile("^(\"?-D[^=]*(?i:pass|secret|token|credential|auth|pwd|key)[^=]*=).+?(\"?)$");
 
     /**
      * A {@code -Dname=value} argument whose name looks like a secret, with the value hidden (for logs and
-     * reports); also when the argument is already wrapped in quotes for cmd.exe.
+     * reports); also when the argument is already wrapped in quotes for cmd.exe. Credentials in URLs are hidden too.
      */
     public static String masked(String arg) {
-        return SECRET_PROPERTY.matcher(arg).replaceFirst("$1***$2");
+        return Text.withoutCredentials(SECRET_PROPERTY.matcher(arg).replaceFirst("$1***$2"));
     }
 
     /**
@@ -109,7 +118,8 @@ public final class Proc {
             for (String n : names) {
                 try {
                     Path p = Path.of(d.trim(), n);
-                    if (Files.isRegularFile(p)) return p;
+                    // a relative entry means the directory jnav was started in, maybe a project the user does not trust
+                    if (p.isAbsolute() && Files.isRegularFile(p)) return p;
                 } catch (RuntimeException ignored) {
                     // invalid PATH entry
                 }
@@ -157,8 +167,21 @@ public final class Proc {
             p.descendants().forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();
         }
-        String out = readLog(logFile);
+        String out = hideCredentials(logFile, readLog(logFile));
         return new Result(finished ? p.exitValue() : -1, !finished, out);
+    }
+
+    /** The output without credentials in URLs; the log file is kept for the user, so it is written again without them. */
+    private static String hideCredentials(Path logFile, String output) {
+        String hidden = Text.withoutCredentials(output);
+        if (!hidden.equals(output)) {
+            try {
+                Files.writeString(logFile, hidden, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                Log.warn("cannot hide the credentials in " + logFile, e);
+            }
+        }
+        return hidden;
     }
 
     private static String readLog(Path f) {

@@ -1,5 +1,7 @@
 package dev.jnav.build;
 
+import dev.jnav.util.Text;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,6 +34,16 @@ public record ResolvedBuild(String root, String key, long timestamp, List<Artifa
 
     ResolvedBuild withHint(String other) {
         return new ResolvedBuild(root, key, timestamp, artifacts, failures, error, notes, javaRelease, other, realRoot, local);
+    }
+
+    /** Lists stored before jnav 0.6.1 may hold credentials of repository URLs in what the build tool said. */
+    ResolvedBuild withoutCredentials() {
+        return new ResolvedBuild(root, key, timestamp, artifacts, withoutCredentials(failures), Text.withoutCredentials(error),
+                withoutCredentials(notes), javaRelease, Text.withoutCredentials(hint), realRoot, local);
+    }
+
+    private static List<String> withoutCredentials(List<String> texts) {
+        return texts == null ? null : texts.stream().map(Text::withoutCredentials).toList();
     }
 
     /** A build without external dependencies is a valid result; a failed run with nothing found is not. */

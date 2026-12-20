@@ -2,6 +2,7 @@ package dev.jnav.build;
 
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -45,9 +46,10 @@ final class IdeaMaven {
     /** Settings of the nearest IDEA project at or above the build directory, or null. */
     static Settings of(Path buildDir) {
         for (Path d = buildDir.toAbsolutePath().normalize(); d != null; d = d.getParent()) {
-            Path ws = d.resolve(".idea").resolve("workspace.xml");
-            if (Files.isRegularFile(ws)) return read(ws);
-            if (Files.isDirectory(d.resolve(".idea"))) return null; // an IDEA project without Maven settings
+            Path idea = d.resolve(".idea");
+            if (!NetworkPaths.isDirectory(idea)) continue;
+            Path ws = idea.resolve("workspace.xml");
+            return NetworkPaths.isFile(ws) ? read(ws) : null; // null: an IDEA project without Maven settings
         }
         return null;
     }

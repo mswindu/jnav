@@ -1,7 +1,13 @@
 package dev.jnav.util;
 
+import java.io.IOException;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Locale;
+import java.util.Set;
 
 /** Per-user directories for cache and config, following each OS's conventions. */
 public final class Dirs {
@@ -52,6 +58,36 @@ public final class Dirs {
         if (isMac()) return home().resolve("Library").resolve("Caches").resolve("jnav");
         String xdg = env("XDG_CACHE_HOME");
         return (xdg != null ? Path.of(xdg) : home().resolve(".cache")).resolve("jnav");
+    }
+
+    /**
+     * Closes the cache and config directories to other users of the computer (Linux, macOS; on Windows they lie in the
+     * user's profile): build logs and the values of {@code jnav maven --env} are there. An existing directory that the
+     * user chose with JNAV_CACHE_DIR keeps its permissions.
+     */
+    public static void protect() {
+        try {
+            Path cache = cacheDir();
+            if (env("JNAV_CACHE_DIR") == null || !Files.exists(cache)) createPrivate(cache);
+            if (Files.isDirectory(configDir())) createPrivate(configDir());
+        } catch (IOException | RuntimeException e) {
+            Log.warn("cannot restrict the access to jnav's directories", e); // jnav works all the same
+        }
+    }
+
+    /** Creates the directory, or takes an existing one, with access for its owner only where the system has such permissions. */
+    public static void createPrivate(Path dir) throws IOException {
+        if (!hasPosixPermissions()) {
+            Files.createDirectories(dir);
+            return;
+        }
+        Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rwx------");
+        Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(ownerOnly));
+        Files.setPosixFilePermissions(dir, ownerOnly);
+    }
+
+    public static boolean hasPosixPermissions() {
+        return FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
     }
 
     public static Path configDir() {

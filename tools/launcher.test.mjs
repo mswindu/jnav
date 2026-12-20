@@ -2,6 +2,7 @@
 // Run: node --test tools/launcher.test.mjs (tools/build.mjs runs it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,11 @@ test('the CDS archive is used when there is one', () => {
   assert.ok(args.includes('-XX:+AutoCreateSharedArchive'), args.join(' '));
   assert.ok(args.includes('-XX:SharedArchiveFile=/cache/cds/jnav.jsa'), args.join(' '));
   assert.ok(!jvmArgs(null, 25).some((a) => a.includes('SharedArchive')));
+});
+
+test('a crash report of the JVM goes to the cache, not into the project', () => {
+  const report = `-XX:ErrorFile=${path.join('/cache/logs', 'hs_err_pid%p.log')}`;
+  assert.ok(jvmArgs(null, 25, '/cache/logs').includes(report), jvmArgs(null, 25, '/cache/logs').join(' '));
 });
 
 // ---- which Java ----
@@ -91,4 +97,19 @@ test("the runtime of an IDE is taken only when there is no other Java", () => {
   assert.equal(find({}, [j.a21], () => assert.fail('not looked for')).home, j.a21);
   const r = find({ JAVA_HOME: j.old17 }, [], () => [j.jbr25]);
   assert.deepEqual([r.home, r.from, r.standard], [j.jbr25, 'IntelliJ IDEA', true]);
+});
+
+test('a java of the project is not taken from PATH', () => {
+  // npx puts node_modules/.bin of the project on PATH; a relative entry means the current directory
+  const { node_modules: home } = jdks({ node_modules: [99, true] });
+  const java = process.platform === 'win32' ? 'java.exe' : 'java';
+  for (const bin of ['.bin', 'bin']) {
+    fs.mkdirSync(path.join(home, bin), { recursive: true });
+    fs.writeFileSync(path.join(home, bin, java), '');
+  }
+  for (const entry of [path.join(home, '.bin'), 'bin']) {
+    const env = { ...process.env, JNAV_JAVA_HOME: '', JAVA_HOME: '', PATH: [entry, process.env.PATH].join(path.delimiter) };
+    const r = spawnSync(process.execPath, [path.join(root, 'npm', 'bin', 'jnav.js'), 'java'], { cwd: home, env, encoding: 'utf8' });
+    assert.ok(!(r.stdout + r.stderr).includes('Java 99'), `${entry}: ${r.stdout}${r.stderr}`);
+  }
 });

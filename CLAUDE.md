@@ -63,7 +63,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     `StatusOp`, `TrustOp`, `InitOps` (hidden commands `init-probe` and `warm`: JSON lines for `jnav init`).
     `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,
-    `Text`, `Hashing`, `PathText` = a directory inside free text, `Deadline` = what is left of an MCP call's time).
+    `Text`, `Hashing`, `NetworkPaths` = Windows shares that must not be contacted, `PathText` = a directory inside free text, `Deadline` = what is left of an MCP call's time).
 - `npm/bin/jnav.js` — launcher: finds a JDK, adds JVM flags and a CDS archive, runs the jar; implements
   `mcp-config`, `java` and `init` itself: `init.js` (agents' user-level settings, the flow), `init-project.js` (builds:
   trust and warm-up through the core, as a detached process), `check.js` (one lookup through the agent's entry),
@@ -93,6 +93,11 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   the user allowed it with `jnav maven <dir> --compile`. `jnav init` writes agents' user-level settings (never a project),
   only after the user confirms or passes `--yes`. Never log env values or secret `-D` values
   (`Proc.masked`).
+- **Least privilege before trust.** Programs are started by their full path (`Proc.cmdExe`, `npm_execpath`) or from the
+  launcher's cleaned `PATH`, never by a bare name that the current directory could answer. For a project that may be
+  untrusted use `NetworkPaths.isFile/isDirectory` instead of `Files`, and never open a network path that the project or an
+  MCP call names. Text of a build tool goes through `Text.withoutCredentials` before it is cut, stored or shown. A name
+  from a jar never becomes a path. What README "Security" and `SECURITY.md` promise must stay true.
 - **Tests must not touch the user's home.** Surefire sets `JNAV_HOME`/`JNAV_CACHE_DIR`, `user.home` and
   `USERPROFILE` under `target/` and clears `MAVEN_ARGS` (no developer `~/.mavenrc`/`settings.xml` leaks in); use
   `@TempDir` for files. Maven setup can still be found on the machine (`mvn` on PATH, IntelliJ installs): pass

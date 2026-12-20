@@ -124,7 +124,7 @@ public final class GradleResolver {
                         if (t.length >= 3) res.sources(t[1], t[2]);
                     }
                     case "FAIL" -> res.failure("project " + project + ", configuration " + (t.length > 1 ? t[1] : "?")
-                            + ": " + (t.length > 2 ? Text.oneLine(t[2], 400) : ""));
+                            + ": " + (t.length > 2 ? Text.oneLine(Text.withoutCredentials(t[2]), 400) : ""));
                     default -> { }
                 }
             }

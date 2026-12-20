@@ -38,11 +38,11 @@ public final class Log {
     private static void write(String level, String msg, Throwable t) {
         StringBuilder sb = new StringBuilder();
         sb.append(LocalDateTime.now().format(TS)).append(" [").append(ProcessHandle.current().pid()).append("] ")
-                .append(level).append(' ').append(msg).append(System.lineSeparator());
+                .append(level).append(' ').append(Text.withoutCredentials(msg)).append(System.lineSeparator());
         if (t != null) {
             StringWriter sw = new StringWriter();
             t.printStackTrace(new PrintWriter(sw));
-            sb.append(sw);
+            sb.append(Text.withoutCredentials(sw.toString()));
         }
         synchronized (LOCK) {
             try {

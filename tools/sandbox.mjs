@@ -33,7 +33,7 @@ export const JAVA = { exe: '/jdk/bin/java', home: '/jdk', from: 'installed JDK',
 export function cleanEnv(sb) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (!/^(path|home|userprofile|codex_|claude|jnav_|gemini_cli|qwen_code|cursor_agent)/i.test(k)) env[k] = v;
+    if (!/^(path|home|userprofile|npm_execpath|nodefaultcurrent|codex_|claude|jnav_|gemini_cli|qwen_code|cursor_agent)/i.test(k)) env[k] = v;
   }
   return { ...env, HOME: sb.home, USERPROFILE: sb.home, JNAV_HOME: sb.file('jnav-home'),
     PATH: [sb.bin, path.dirname(process.execPath)].join(path.delimiter) };
@@ -81,7 +81,10 @@ process.exit(0);`);
   return () => (fs.existsSync(log) ? read(log).split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l)) : []);
 }
 
-/** jnav in the npx cache, and an `npm` whose global directory holds the jnav of this version (null: none). */
+/**
+ * jnav in the npx cache, and an npm whose global directory holds the jnav of this version (null: none); {@code env} names
+ * its npm-cli.js as npm does for the programs npx runs.
+ */
 export function npx(sb, globalVersion, installFails = false) {
   const global = sb.file('global');
   const log = sb.file('npm.log');
@@ -93,15 +96,23 @@ const put = (version) => { fs.mkdirSync(path.join(${JSON.stringify(pkg)}, 'bin')
 if (a[0] === 'put') put(a[1]);
 else if (a[0] === 'root') console.log(${JSON.stringify(global)});
 else { fs.appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n'); if (${installFails}) process.exit(1); put(a[2].split('@').pop()); }`;
-  write(sb.file('npm.js'), stub);
-  if (WIN) write(path.join(sb.bin, 'npm.cmd'), `@echo off\r\n"${process.execPath}" "${sb.file('npm.js')}" %*\r\n`);
-  else {
-    write(path.join(sb.bin, 'npm'), `#!/bin/sh\nexec '${process.execPath}' '${sb.file('npm.js')}' "$@"\n`);
-    fs.chmodSync(path.join(sb.bin, 'npm'), 0o755);
-  }
-  if (globalVersion) spawnSync(process.execPath, [sb.file('npm.js'), 'put', globalVersion]);
+  const cli = sb.file('npm', 'bin', 'npm-cli.js');
+  write(cli, stub);
+  if (globalVersion) spawnSync(process.execPath, [cli, 'put', globalVersion]);
   return {
+    env: { npm_execpath: cli },
     fakes: { launcher: sb.file('_npx', 'x', 'node_modules', '@mswindu', 'jnav', 'bin', 'jnav.js'), terminal: true },
     installs: () => (fs.existsSync(log) ? read(log).trim().split('\n') : []),
   };
+}
+
+/** Puts a program {@code name} into {@code dir} that only leaves the file {@code PLANTED} next to itself. */
+export function plant(dir, name) {
+  const mark = path.join(dir, 'PLANTED');
+  if (WIN) write(path.join(dir, `${name}.cmd`), `@echo off\r\necho ran> "${mark}"\r\n`);
+  else {
+    write(path.join(dir, name), `#!/bin/sh\necho ran > '${mark}'\n`);
+    fs.chmodSync(path.join(dir, name), 0o755);
+  }
+  return () => fs.existsSync(mark);
 }

@@ -18,6 +18,8 @@ import dev.jnav.workspace.WorkspacesAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
@@ -388,6 +390,28 @@ class McpServerTest {
         JsonObject r = call("java_lookup", "{\"query\": \"Greeter\", \"project_dir\": " + json(dir.resolve("missing")) + "}");
         assertTrue(isError(r));
         assertTrue(text(r).startsWith("project_dir does not exist: "), text(r));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aProjectDirOnAnotherComputerNeedsTheUsersTrust() throws IOException {
+        // opening \\host\share logs in to that host: a tool call must not decide that
+        String local = Files.createDirectories(dir.resolve("shared")).toAbsolutePath().toString();
+        Path shared = Path.of("\\\\localhost\\" + local.charAt(0) + "$" + local.substring(2));
+        assumeTrue(Files.isDirectory(shared), "no access to " + shared);
+        String uri = "file://127.0.0.1/share/app";
+        for (String there : List.of(shared.toString(), shared.toString().replace('\\', '/'), uri)) {
+            JsonObject r = call("java_lookup", "{\"query\": \"TimeUnit\", \"project_dir\": \"" + there.replace("\\", "\\\\") + "\"}");
+            assertTrue(isError(r), text(r));
+            assertTrue(text(r).contains("network") && text(r).contains("jnav init"), text(r));
+        }
+        Trust.add(shared);
+        try {
+            JsonObject r = call("java_lookup", "{\"query\": \"TimeUnit\", \"project_dir\": " + json(shared) + "}");
+            assertFalse(isError(r), text(r));
+        } finally {
+            Trust.remove(shared);
+        }
     }
 
     @Test

@@ -153,5 +153,14 @@ class GradleResolverTest {
         GradleResolver.parseOutput(out, res);
         assertTrue(GradleResolver.leavesRoot(res, root));
     }
-}
 
+    @Test
+    void credentialsInFailuresAreHidden() throws IOException {
+        Path out = Files.createDirectories(dir.resolve("secret-out"));
+        Files.writeString(out.resolve("root.tsv"), "PROJECT\t:\t" + dir + "\n"
+                + "FAIL\tcompileClasspath\tCould not get resource 'http://bob:S3cretPw@h/x.pom'\n");
+        Resolution res = new Resolution();
+        GradleResolver.parseOutput(out, res);
+        assertTrue(res.failures.get(0).contains("'http://***@h/x.pom'"), res.failures.toString());
+    }
+}

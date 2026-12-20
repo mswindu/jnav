@@ -157,13 +157,19 @@ test('advice that works: a bad JNAV_JAVA_HOME, a drive, a build in the home dire
   assert.match(problem(r, 'root of a drive'), /Fix: jnav untrust "C:\/"/);
 });
 
+/** Doctor run by npx, with an installed jnav of this version. */
+function throughNpx(sb, globalVersion) {
+  const n = npx(sb, globalVersion);
+  return doctor(sb, [], n.fakes, n.env);
+}
+
 test('through npx the installed jnav answers, unless it is older', () => {
   const sb = sandbox();
-  let r = doctor(sb, [], npx(sb, '99.0.0').fakes);
+  let r = throughNpx(sb, '99.0.0');
   assert.ok(r.out.includes(`INSTALLED ${JSON.stringify(['doctor', sb.project])}`), r.out);
-  r = doctor(sb, [], npx(sb, '0.0.1').fakes); // it may not know this command
+  r = throughNpx(sb, '0.0.1'); // it may not know this command
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /The installed jnav is 0\.0\.1.*npm install -g/);
   const none = sandbox();
-  assert.match(doctor(none, [], npx(none, null).fakes).out, /not installed/);
+  assert.match(throughNpx(none, null).out, /not installed/);
 });

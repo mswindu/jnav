@@ -10,6 +10,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.jnav.Main;
+import dev.jnav.config.Trust;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.ops.ExplainError;
 import dev.jnav.ops.Lookup;
@@ -18,6 +19,7 @@ import dev.jnav.ops.Style;
 import dev.jnav.util.Deadline;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.Text;
 import dev.jnav.workspace.Workspace;
 import dev.jnav.workspace.Workspaces;
@@ -94,6 +96,8 @@ public final class McpServer {
     /** Directory of calls without project_dir: the start directory, or the client's root once it answered. */
     private volatile CompletableFuture<Path> defaultDir;
     private volatile boolean clientRoots;
+    /** All folders the client named: a call may ask for any of them. */
+    private volatile List<Path> rootDirs = List.of();
     private volatile boolean initialized;
     /** Id of the last roots/list request; only its answer counts. */
     private volatile String rootsRequest;
@@ -328,8 +332,11 @@ public final class McpServer {
     private void rootsAnswer(String id, JsonObject msg) {
         Path chosen = null;
         try {
-            if (msg.has("result") && msg.get("result").isJsonObject()) chosen = chooseRoot(msg.getAsJsonObject("result"), startDir);
-            else Log.info("mcp client gave no roots: " + brief(msg));
+            if (msg.has("result") && msg.get("result").isJsonObject()) {
+                JsonObject result = msg.getAsJsonObject("result");
+                rootDirs = rootDirs(result);
+                chosen = chooseRoot(result, startDir);
+            } else Log.info("mcp client gave no roots: " + brief(msg));
         } catch (RuntimeException e) {
             Log.warn("cannot read the client's roots: " + brief(msg), e);
         }
@@ -358,16 +365,7 @@ public final class McpServer {
      * one of the roots (the agent runs in a module of it); else the first root with a build at its top, else the first.
      */
     static Path chooseRoot(JsonObject result, Path startDir) {
-        JsonElement roots = result.get("roots");
-        if (roots == null || !roots.isJsonArray()) return null;
-        List<Path> dirs = new ArrayList<>();
-        for (JsonElement r : roots.getAsJsonArray()) {
-            if (!r.isJsonObject()) continue;
-            JsonElement uri = r.getAsJsonObject().get("uri");
-            if (uri == null || !uri.isJsonPrimitive() || !uri.getAsJsonPrimitive().isString()) continue;
-            Path d = rootDir(uri.getAsString());
-            if (d != null && Files.isDirectory(d)) dirs.add(d);
-        }
+        List<Path> dirs = rootDirs(result).stream().filter(Files::isDirectory).toList();
         if (dirs.isEmpty()) return null;
         if (dirs.size() > 1) Log.info("client roots: " + dirs + "; one is searched by default, the others with project_dir");
         Path start = real(startDir);
@@ -381,6 +379,21 @@ public final class McpServer {
             }
         }
         return real(dirs.get(0));
+    }
+
+    /** The folders in the client's answer to {@code roots/list}. */
+    private static List<Path> rootDirs(JsonObject result) {
+        JsonElement roots = result.get("roots");
+        if (roots == null || !roots.isJsonArray()) return List.of();
+        List<Path> dirs = new ArrayList<>();
+        for (JsonElement r : roots.getAsJsonArray()) {
+            if (!r.isJsonObject()) continue;
+            JsonElement uri = r.getAsJsonObject().get("uri");
+            if (uri == null || !uri.isJsonPrimitive() || !uri.getAsJsonPrimitive().isString()) continue;
+            Path d = rootDir(uri.getAsString());
+            if (d != null) dirs.add(d);
+        }
+        return dirs;
     }
 
     /** A {@code file:} URI as a path, or null: other schemes, malformed URIs. {@code file:///c%3A/x} and localhost work. */
@@ -587,6 +600,10 @@ public final class McpServer {
 
     private String runTool(String name, JsonObject args, long arrived) {
         Path dir = projectDir(str(args, "project_dir"));
+        if (onUnknownShare(dir)) {
+            throw new BadRequest("project_dir is a network path that the user has not allowed: " + dir + ". Use the project folder "
+                    + "(no project_dir), or ask the user to run in a terminal: jnav init " + Trust.quoted(dir));
+        }
         if (!Files.isDirectory(dir)) throw new BadRequest("project_dir does not exist: " + dir);
         Workspace ws = workspaces.get(dir);
         // what is left of the wait after the queue and the discovery of the builds
@@ -633,6 +650,18 @@ public final class McpServer {
             throw new BadRequest("project_dir is not a valid path: " + pd);
         }
         return p.isAbsolute() ? p : defaultDir(Deadline.atMost(rootsWait)).resolve(p).normalize();
+    }
+
+    /**
+     * On a share of another computer where neither the project folders nor a trusted directory lie. Opening it would make
+     * Windows log in there, and agents run read-only tools without asking. Compares the text of the paths only.
+     */
+    private boolean onUnknownShare(Path dir) {
+        if (!NetworkPaths.isForeign(dir, startDir)) return false;
+        List<Path> known = new ArrayList<>(Trust.list());
+        known.add(defaultDir(Deadline.atMost(rootsWait))); // waits for the client's roots
+        known.addAll(rootDirs);
+        return known.stream().allMatch(k -> NetworkPaths.isForeign(dir, k));
     }
 
     /** A tool call with wrong arguments: the message is the answer, marked as an error. */

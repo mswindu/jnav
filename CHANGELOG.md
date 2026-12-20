@@ -6,6 +6,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-20
+
+A security release: please update, above all on Windows. Then run `jnav cache clean` once (see *Passwords* below) and
+restart the agents.
+
+### Security
+
+- `npx @mswindu/jnav init` or `doctor` in a project could run programs that lie in that project (`npm`, `java`, on Windows
+  also `node` and `taskkill`), before any question. jnav now takes programs only from places the project does not
+  control. `npx` itself still prefers a package of the same name in the current project: run it in your home directory, as
+  the README now says.
+- Windows: a `cmd.exe` in the directory where the agent started the MCP server was run instead of the one of Windows.
+- Windows: an untrusted project could make jnav open a file on another computer (`\\host\share` in `.mvn/maven.config`,
+  `.idea/workspace.xml` or a link), and so could a `project_dir` of an MCP call. Windows then offers the user's login to that
+  computer. Such paths are opened only once the project is trusted; WSL, projects on a share and paths set by the user
+  work as before.
+- Windows: a class with a name like `C:\x\Evil` in a jar made jnav write its decompiled code there, outside the cache.
+- Passwords in the URL of a repository were shown in answers and kept in the cache and the logs when Gradle, or
+  Maven through maven-dependency-plugin, could not reach it. They are hidden now. Files written by older versions keep them
+  until `jnav cache clean`, which now deletes the logs too.
+- Linux and macOS: the cache and config directories are accessible to their owner only.
+
+### Changed
+
+- The READMEs have a *Security* section: what jnav runs, reads, writes and sends, and how to restrict it further.
+- When a project's own files name a `settings.xml` on a network share, a change of that file alone no longer resolves
+  the dependencies again.
+- Windows: links in a workspace folder that lead to another computer are not searched for builds. Name the linked
+  directory itself instead.
+
+### Fixed
+
+- A crash report of the JVM is written to jnav's log directory, not into the project.
+- `jnav doctor` said that a pinned server does not search other projects: it does when a call names them.
+- `jnav help` said that a `settings.xml` in a project is not used by itself: since 0.5.2 it is.
+
 ## [0.6.0] - 2026-12-19
 
 ### Changed

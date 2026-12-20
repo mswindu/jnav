@@ -55,7 +55,7 @@ async function doctor(args, ctx) {
     else problem(text, 'jnav init');
     const pin = s.old && s.old.pin;
     if (pin && !fs.existsSync(pin)) problem(`${s.agent.name}: pinned to ${pin}, which does not exist`, 'jnav init (without a pin jnav searches the open project)');
-    else if (pin) say(`           pinned to ${pin}: other projects are not searched; \`jnav init\` removes the pin`);
+    else if (pin) say(`           pinned to ${pin}: calls without project_dir search there, not in the open project; \`jnav init\` removes the pin`);
   }
 
   if (!java.error) {
