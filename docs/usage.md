@@ -8,8 +8,9 @@ The operations of the [MCP tools](../README.md#tools) are available without MCP 
 
 ```
 jnav lookup <class or member> [--all]                 class outline or member code; library or package: its classes
-jnav source <class|resource> [from] [to] [--artifact <text>]
-                                                      class code by lines, or a resource file in a jar
+jnav source <class|resource> [from] [to] [--find <text>] [--artifact <text>]
+                                                      class code by lines, or a resource file in a jar; with
+                                                      --find only the lines that contain the text
 jnav explain-error [file|-]                           explain compile errors (stdin by default)
 jnav status                                           builds, coverage, cache, JDK
 jnav trust [dir] [--folder] [--force]                 allow running the builds in dir
@@ -27,6 +28,17 @@ The options of `jnav maven` are described in [Maven](maven.md), `jnav init` and 
 
 `lookup`, `source`, `explain-error` and `status` accept `--project <dir>` (default: the current directory or
 `JNAV_PROJECT_DIR`).
+
+## Searching in the code
+
+`--find` (in MCP the parameter `find` of `java_source`) shows the lines of a class that contain a text, with their neighbours: who calls a
+method, where a property is read. The text is searched as it is, in any case; `a|b` finds either. A pattern such as
+`META-INF/*.properties` searches all files that match.
+
+```
+jnav source org.springframework.core.env.AbstractEnvironment --find "getProperty|containsProperty"
+jnav source "META-INF/*.properties" --find "server.port"
+```
 
 ## Explaining a failed build
 

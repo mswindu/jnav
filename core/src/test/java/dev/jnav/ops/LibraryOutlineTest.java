@@ -103,10 +103,10 @@ class LibraryOutlineTest {
     void sourceOfALibraryOrAPackageListsItsClasses() throws IOException {
         Workspace ws = new Workspace(billingProject(), false);
         for (String name : List.of("com.acme.billing-client", "com.acme:billing-client:2.1", "billing-client", "com.acme.pay", "com/acme/pay")) {
-            String out = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, name, null, null, null, Style.MCP);
+            String out = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, name, null, null, null, null, Style.MCP);
             assertTrue(out.contains("com.acme.pay: Invoice, Payments\n"), name + ": " + out);
         }
-        String code = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "invoice", null, null, null, Style.MCP);
+        String code = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "invoice", null, null, null, null, Style.MCP);
         assertTrue(code.startsWith("com/acme/pay/Invoice.java"), code);
     }
 

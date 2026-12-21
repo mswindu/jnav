@@ -28,6 +28,11 @@ restart the agents.
 - If a build is set up to publish a build scan of every run (Develocity, formerly Gradle Enterprise), it published one for the runs
   of jnav too. jnav now runs Gradle with `--no-scan` and Maven with the extension of Develocity turned off.
 
+### Added
+
+- `java_source` searches: with `find` (`jnav source ... --find <text>`) it shows only the lines of a class that contain a text, with their
+  neighbours, in any case; `a|b` finds either. It works for files inside jars too: `META-INF/*.properties` searches all of them.
+
 ### Changed
 
 - The outline of an enum shows what its constants are created with, also without sources: `Enum constants (boolean defaultState):

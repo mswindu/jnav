@@ -68,7 +68,7 @@ class AnswerLimitsTest {
     }
 
     private static String source(Workspace ws, String name, Integer from, Integer to, String artifact) {
-        return SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, name, from, to, artifact, Style.CLI);
+        return SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, name, from, to, null, artifact, Style.CLI);
     }
 
     private static String explain(Workspace ws, String output) {
@@ -330,7 +330,7 @@ class AnswerLimitsTest {
         assertTrue(out.startsWith("40 files match"), out);
         assertFalse(out.contains("answer cut"), out);
         assertTrue(out.contains("--artifact \"org.x:lib0:1.0\""), out);
-        String tool = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "data/**", null, null, null, Style.MCP);
+        String tool = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "data/**", null, null, null, null, Style.MCP);
         assertTrue(tool.contains(", artifact=\"org.x:lib0:1.0\")"), tool);
     }
 
@@ -422,7 +422,7 @@ class AnswerLimitsTest {
         // the caller's own artifact fits all jars
         assertEquals(2, matches(narrowed(ws, "META-INF/?.txt", "org.x")));
 
-        String tool = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "META-INF/*", null, null, null, Style.MCP);
+        String tool = SourceOp.run(ws.index(Duration.ofSeconds(10)), ws, "META-INF/*", null, null, null, null, Style.MCP);
         assertTrue(tool.contains("e.g. java_source(\"META-INF/*\", artifact=\"org.x:lib16:1.0\")\n"), tool);
     }
 

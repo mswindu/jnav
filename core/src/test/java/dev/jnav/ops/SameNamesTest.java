@@ -62,7 +62,7 @@ class SameNamesTest {
 
     @Test
     void theSourceOfAnAmbiguousNameAsksForTheFullNameToo() {
-        assertTrue(SourceOp.run(ix, ws, "Zwidget", null, null, null, Style.MCP).startsWith(ZWIDGETS));
+        assertTrue(SourceOp.run(ix, ws, "Zwidget", null, null, null, null, Style.MCP).startsWith(ZWIDGETS));
     }
 
     @Test

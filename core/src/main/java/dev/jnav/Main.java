@@ -99,13 +99,14 @@ public final class Main {
                 case "source" -> {
                     Path dir = projectDir(args);
                     String artifact = option(args, "--artifact");
-                    if (args.isEmpty()) code = usageError("jnav source <class or resource> [from_line] [to_line]");
+                    String find = option(args, "--find");
+                    if (args.isEmpty()) code = usageError("jnav source <class or resource> [from_line] [to_line] [--find <text>]");
                     else {
                         Integer from = args.size() > 1 ? parseInt(args.get(1)) : null;
                         Integer to = args.size() > 2 ? parseInt(args.get(2)) : null;
                         Workspace ws = new Workspace(dir, true);
                         ClassIndex ix = ws.index(CLI_WAIT);
-                        out.println(SourceOp.run(ix, ws, args.get(0), from, to, artifact, Style.CLI));
+                        out.println(SourceOp.run(ix, ws, args.get(0), from, to, find, artifact, Style.CLI));
                     }
                 }
                 case "explain-error" -> {
@@ -335,7 +336,7 @@ public final class Main {
                   jnav mcp                                  MCP server on stdio (started by the agent)
                   jnav lookup <class or member> [--all]     class outline or member code; library (group:artifact) or
                                                             package: its classes
-                  jnav source <class|resource> [from] [to] [--artifact <text>]
+                  jnav source <class|resource> [from] [to] [--find <text>] [--artifact <text>]
                   jnav explain-error [file|-]               explain compile errors (reads stdin by default)
                   jnav status                               builds, coverage, cache, JDK
                   jnav trust [dir] [--folder] [--force]     allow running Gradle/Maven for the builds in dir (default:
