@@ -34,6 +34,8 @@ restart the agents.
   FAIL_ON_UNKNOWN_PROPERTIES(false), ...`. The default of a setting took a lookup of each constant before. Arguments that are long
   or no literals are shown as `(...)`; if the line gets too long, only the names are shown. The outline of an enum no longer
   suggests to look up `values()`.
+- `java_source` and `jnav source` without a first line leave out the license comment at the start of a file and say which lines
+  that are. Line numbers are those of the file, as before.
 - For a member that does not exist `java_lookup` and `java_explain_error` suggest what the class has instead, also when the name is
   invented and not just misspelled: they compare the words of the names (`readJson` → `readValue`) and, for a compile error or a
   query with parameter types, the types of the arguments. Measured on 40 invented methods of the JDK and well-known libraries: the

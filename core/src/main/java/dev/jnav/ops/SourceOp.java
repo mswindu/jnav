@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
 public final class SourceOp {
     private static final int DEFAULT_LINES = 300;
     private static final int MAX_LINES = 400;
+    /** A shorter comment at the start of a file is shown: to say that it is there costs as much. */
+    private static final int MIN_SKIPPED_LINES = 4;
     private static final int MAX_RESOURCE_CHARS = 8_000;
     /** Files listed after the ones whose content is shown. */
     private static final int MAX_LISTED_FILES = 30;
@@ -90,6 +92,13 @@ public final class SourceOp {
             a = from == null ? 1 : from;
             b = to == null ? a + DEFAULT_LINES - 1 : to;
         }
+        int comment = from == null && !nested ? commentBeforePackage(lines) : 0;
+        if (comment >= MIN_SKIPPED_LINES && (to == null || to > comment)) {
+            a = comment + 1;
+            if (to == null) b = a + DEFAULT_LINES - 1;
+        } else {
+            comment = 0;
+        }
         a = Math.max(1, Math.min(a, total));
         b = Math.max(a, Math.min(b, total));
         Shown shown = show(lines, a, Math.min(b, a + MAX_LINES - 1), Lookup.MAX_CHARS);
@@ -97,11 +106,33 @@ public final class SourceOp {
         String file = ref.topLevelBinary();
         StringBuilder sb = new StringBuilder();
         sb.append(stx.path).append(" — ").append(stx.originLabel()).append(", from ").append(rs.where(ref)).append('\n');
-        sb.append("Lines ").append(a).append('-').append(shown.last()).append(" of ").append(total).append(":\n");
+        sb.append("Lines ").append(a).append('-').append(shown.last()).append(" of ").append(total)
+                .append(comment > 0 ? " (1-" + comment + ": a comment, not shown)" : "").append(":\n");
         sb.append(shown.text());
         if (nested && shown.last() == b) sb.append(ref.simpleName()).append(" ends here. The rest of the file: ").append(st.source(file)).append('\n');
         else if (shown.last() < total) sb.append("More: ").append(st.source(file, shown.last() + 1, Math.min(total, shown.last() + DEFAULT_LINES))).append('\n');
         return Lookup.answer(sb.toString(), note);
+    }
+
+    /** Number of lines before the declaration of the package if they hold only comments, such as a license; else 0. */
+    private static int commentBeforePackage(String[] lines) {
+        boolean inComment = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].strip();
+            if (!inComment && line.startsWith("package ")) return i;
+            if (!inComment && line.startsWith("/*")) {
+                inComment = true;
+                line = line.substring(2);
+            }
+            if (inComment) {
+                int end = line.indexOf("*/");
+                if (end < 0) continue;
+                inComment = false;
+                line = line.substring(end + 2).strip();
+            }
+            if (!line.isEmpty() && !line.startsWith("//")) return 0;
+        }
+        return 0;
     }
 
     /** @param last number of the last line in the text */
