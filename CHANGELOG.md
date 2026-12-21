@@ -30,6 +30,10 @@ restart the agents.
 
 ### Changed
 
+- The outline of an enum shows what its constants are created with, also without sources: `Enum constants (boolean defaultState):
+  FAIL_ON_UNKNOWN_PROPERTIES(false), ...`. The default of a setting took a lookup of each constant before. Arguments that are long
+  or no literals are shown as `(...)`; if the line gets too long, only the names are shown. The outline of an enum no longer
+  suggests to look up `values()`.
 - For a member that does not exist `java_lookup` and `java_explain_error` suggest what the class has instead, also when the name is
   invented and not just misspelled: they compare the words of the names (`readJson` → `readValue`) and, for a compile error or a
   query with parameter types, the types of the arguments. Measured on 40 invented methods of the JDK and well-known libraries: the
