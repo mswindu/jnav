@@ -177,6 +177,7 @@ public final class Lookup {
         List<FieldNode> fields = cm.fields(all);
         if (!inherited.isEmpty()) example = queryWithCode(rs, ref, inherited);
         else if (whole != null) return sb.toString(); // the code of its members is above
+        else if (cm.kind().equals("enum")) return sb.toString(); // its first method is values(), which has no code
         else if (!methods.isEmpty()) example = queryWithCode(rs, ref, methods.stream().map(m -> new Resolver.Method(cm, m)).toList());
         else if (!fields.isEmpty()) example = ref.javaName() + "." + fields.get(0).name;
         if (example != null) sb.append("Next: ").append(st.lookup(example)).append(" shows the code of a member.\n");

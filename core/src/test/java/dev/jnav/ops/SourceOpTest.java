@@ -31,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SourceOpTest {
     /** A class longer than the 400 lines one call may show. */
     private static final String BIG = big();
+    /** With a line that looks like the declaration of the package. */
+    private static final String LICENSE = "/*\n * Licensed under some license.\npackage deal: none;\n */\n\n// generated\n";
 
     @TempDir
     static Path base;
@@ -43,6 +45,8 @@ class SourceOpTest {
         Path lib = TestBuilds.jarWithSources(repo, "lib-1.0", Map.of(
                 "org/lib/Greeter.java", TestBuilds.GREETER,
                 "org/lib/Big.java", BIG,
+                "org/lib/Licensed.java", LICENSE + "package org.lib;\n\npublic class Licensed {\n    public int one() { return 1; }\n}\n",
+                "org/lib/Noted.java", "/* one line */\npackage org.lib;\n\npublic class Noted {}\n",
                 "META-INF/lib.properties", "greeting=hi\n",
                 "META-INF/shared.properties", "from=lib\n"));
         // no bin-2.0-sources.jar anywhere: its classes are decompiled
@@ -275,5 +279,31 @@ class SourceOpTest {
             String out = source(name, null, null);
             assertTrue(out.startsWith("Nothing named '" + name + "' was found"), name + ": " + out);
         }
+    }
+
+    // ---- the comment before the package ----
+
+    @Test
+    void theLicenseIsNotShownUnlessItsLinesAreAskedFor() {
+        String out = source("org.lib.Licensed", null, null);
+        assertTrue(out.contains("Lines 7-11 of 11 (1-6: a comment, not shown):\n 7| package org.lib;\n"), out);
+        assertFalse(out.contains("Licensed under"), out);
+        assertTrue(out.contains("11| }"), out);
+
+        String asked = source("org.lib.Licensed", 1, null);
+        assertTrue(asked.contains("Lines 1-11 of 11:\n 1| /*\n 2|  * Licensed under some license.\n"), asked);
+    }
+
+    @Test
+    void theEndOfTheRangeIsKept() {
+        assertTrue(source("org.lib.Licensed", null, 9).contains("Lines 7-9 of 11 (1-6: a comment, not shown):"));
+        // nothing else would be left
+        assertTrue(source("org.lib.Licensed", null, 3).contains("Lines 1-3 of 11:\n1| /*"));
+    }
+
+    /** To say that a line is missing costs as much as the line. */
+    @Test
+    void aShortCommentIsShown() {
+        assertTrue(source("org.lib.Noted", null, null).contains("Lines 1-4 of 4:\n1| /* one line */\n"));
     }
 }

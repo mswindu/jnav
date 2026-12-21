@@ -473,7 +473,7 @@ public final class McpServer {
                         + "(for example META-INF/spring/*.imports, META-INF/services/*, *.properties, *.xml). Use it when java_lookup "
                         + "did not show enough context.",
                 prop("name", "string", "Class name (same forms as java_lookup) or resource path; '*' wildcards are allowed in paths."),
-                prop("from_line", "integer", "First line to show. Default 1."),
+                prop("from_line", "integer", "First line to show. Default: the beginning."),
                 prop("to_line", "integer", "Last line to show. At most 400 lines per call."),
                 prop("artifact", "string", "For resources: only jars whose name contains this text, e.g. \"spring-boot-autoconfigure\"."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));

@@ -18,10 +18,16 @@ import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Structure of one class from its bytecode, rendered in Java terms. */
 public final class ClassModel {
+    /** Characters of the arguments of one enum constant: a flag, a number, a short name. */
+    private static final int MAX_ENUM_ARGUMENTS = 60;
+
     public final ClassRef ref;
     public final ClassNode node;
     private final int access;
@@ -204,6 +210,36 @@ public final class ClassModel {
             if ((f.access & Opcodes.ACC_ENUM) != 0) out.add(f.name);
         }
         return out;
+    }
+
+    /**
+     * The constants of an enum with what they are created with.
+     *
+     * @param parameters of the constructor, if it is the same one for all of them; else empty
+     * @param constants  {@code NAME(true)}; {@code NAME(...)} if the arguments are long or no literals
+     */
+    public record EnumConstants(List<String> parameters, List<String> constants) {}
+
+    /** Null if there are no arguments that can be shown. */
+    public EnumConstants enumConstantsWithArguments() {
+        Map<String, EnumArguments.Creation> creations = EnumArguments.of(node);
+        List<String> constants = new ArrayList<>();
+        Set<String> constructors = new HashSet<>();
+        boolean known = false;
+        for (String name : enumConstants()) {
+            EnumArguments.Creation c = creations.get(name);
+            constructors.add(c == null ? "" : c.constructor());
+            String arguments = c == null || c.arguments() == null ? null : String.join(", ", c.arguments());
+            boolean shown = arguments != null && arguments.length() <= MAX_ENUM_ARGUMENTS;
+            known |= shown;
+            constants.add(c == null ? name : name + "(" + (shown ? arguments : "...") + ")");
+        }
+        if (!known) return null;
+        List<String> parameters = List.of();
+        for (MethodNode m : methodsNamed("<init>")) {
+            if (constructors.equals(Set.of(m.desc))) parameters = signature(m).params();
+        }
+        return new EnumConstants(parameters, constants);
     }
 
     /** Member classes declared directly in this class, as {@code kind Name}. */

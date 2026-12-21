@@ -27,6 +27,9 @@ final class MemberList {
     private static final int MAX_CHARS = 10_000;
     /** Nested types in a list: an ANTLR parser has 270 of them, other classes up to 3,300 characters. */
     private static final int MAX_NESTED_CHARS = 4_000;
+    private static final int MAX_CONSTANTS = 80;
+    /** Constants of an enum with their arguments. */
+    private static final int MAX_CONSTANTS_CHARS = 3_000;
     /** Overloads shown of a name that has more than {@link Lookup#MAX_OVERLOADS_WITH_CODE}, if the list would be cut. */
     private static final int FEW = 3;
     /** Room for the names of methods that are not shown, if even they do not all fit. */
@@ -75,10 +78,7 @@ final class MemberList {
 
     void addOwn(ClassModel cm, boolean all) {
         List<String> consts = cm.enumConstants();
-        if (!consts.isEmpty()) {
-            constantsAndTypes.add(Row.title("Enum constants: " + String.join(", ", consts.subList(0, Math.min(80, consts.size())))
-                    + (consts.size() > 80 ? ", ... (" + consts.size() + " total)" : "")));
-        }
+        if (!consts.isEmpty()) constantsAndTypes.add(Row.title(enumConstants(cm, consts)));
         List<String> nested = cm.nestedClasses(all);
         if (!nested.isEmpty()) constantsAndTypes.add(Row.title("Nested types: " + joined(nested, MAX_NESTED_CHARS)));
         for (FieldNode f : cm.fields(all)) {
@@ -91,6 +91,22 @@ final class MemberList {
         for (MethodNode m : cm.methods(all)) (ClassModel.isConstructor(m) ? ctors : methods).add(new Resolver.Method(cm, m));
         if (!ctors.isEmpty() && !cm.kind().equals("enum")) sections.add(new Section("Constructors:", "  ", ctors));
         if (!methods.isEmpty()) sections.add(new Section("Methods (" + methods.size() + "):", "  ", methods));
+    }
+
+    /** With their arguments, where the default of a setting is found, unless that makes the line too long. */
+    private static String enumConstants(ClassModel cm, List<String> names) {
+        ClassModel.EnumConstants with = cm.enumConstantsWithArguments();
+        if (with != null) {
+            String parameters = with.parameters().isEmpty() ? "" : " (" + String.join(", ", with.parameters()) + ")";
+            String line = "Enum constants" + parameters + ": " + firstConstants(with.constants());
+            if (line.length() <= MAX_CONSTANTS_CHARS) return line;
+        }
+        return "Enum constants: " + firstConstants(names);
+    }
+
+    private static String firstConstants(List<String> constants) {
+        return String.join(", ", constants.subList(0, Math.min(MAX_CONSTANTS, constants.size())))
+                + (constants.size() > MAX_CONSTANTS ? ", ... (" + constants.size() + " total)" : "");
     }
 
     void addInherited(List<Resolver.Method> inherited) {
