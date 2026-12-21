@@ -31,6 +31,9 @@ import java.util.regex.Pattern;
 /**
  * {@code java_explain_error}: for compile errors about library classes, shows what really exists
  * (members with similar names, overloads, the right import).
+ *
+ * <p>Frozen since 2026-12: bugs are fixed, nothing new is added. In three long runs with an agent it was never called, although
+ * compilation failed 33 times. The tool stays, because its name is in the settings and instructions of users.
  */
 public final class ExplainError {
     private static final int MAX_PROBLEMS = 8;
