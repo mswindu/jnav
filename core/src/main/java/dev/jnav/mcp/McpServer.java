@@ -70,7 +70,7 @@ public final class McpServer {
     /** Tool calls run at the same time: clients call read-only tools in parallel, and most of a call is waiting. */
     static final int POOL_SIZE = 4;
 
-    private static final Set<String> OTHER_PARAMETERS = Set.of("project_dir", "all_members", "artifact", "from_line", "to_line");
+    private static final Set<String> OTHER_PARAMETERS = Set.of("project_dir", "all_members", "artifact", "from_line", "to_line", "find");
 
     static final String INSTRUCTIONS = "jnav shows the real code of the Java libraries (jar dependencies, including internal "
             + "company libraries) and JDK classes used by this project, in the exact versions on the project's classpath. "
@@ -469,18 +469,19 @@ public final class McpServer {
                 prop("all_members", "boolean", "Also list private and package-private members. Default false."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_source",
-                "Read the source code of a dependency or JDK class by line numbers, or read resource files inside dependency jars "
+                "Read the source code of a dependency or JDK class by line numbers, or search it for a text (who calls a method, "
+                        + "where a property is read). Also reads and searches resource files inside dependency jars "
                         + "(for example META-INF/spring/*.imports, META-INF/services/*, *.properties, *.xml). Use it when java_lookup "
-                        + "did not show enough context.",
+                        + "did not show enough context, and instead of unzip and grep.",
                 prop("name", "string", "Class name (same forms as java_lookup) or resource path; '*' wildcards are allowed in paths."),
+                prop("find", "string", "Show only the lines with this text, in any case; \"a|b\" finds either."),
                 prop("from_line", "integer", "First line to show. Default: the beginning."),
                 prop("to_line", "integer", "Last line to show. At most 400 lines per call."),
                 prop("artifact", "string", "For resources: only jars whose name contains this text, e.g. \"spring-boot-autoconfigure\"."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
         tools.add(tool("java_explain_error",
-                "Explain Java compile errors about library classes, all of them in one call: call it after a failed build, before "
-                        + "looking up the classes one by one. Pass the compiler output (javac, Gradle or Maven). For errors like 'cannot find symbol', 'cannot be applied to given types', 'no suitable method found', "
-                        + "'package does not exist' it shows what really exists in the library: similar methods with correct signatures, "
+                "Explain Java compile errors about library classes, all of them in one call: pass the output of the failed build "
+                        + "(javac, Gradle or Maven). It shows what really exists in the library: similar methods with correct signatures, "
                         + "overloads, the right import, and what may replace a removed method.",
                 prop("compiler_output", "string", "The error output of the build, including the 'symbol:' and 'location:' lines."),
                 prop("project_dir", "string", "Project or workspace directory. Default: the project folder.")));
@@ -621,7 +622,7 @@ public final class McpServer {
             case "java_source" -> {
                 String n = mainArgument(args, "name", "class", "query", "path");
                 yield SourceOp.run(ws.index(firstWait), ws, n, integer(args, "from_line"), integer(args, "to_line"),
-                        str(args, "artifact"), Style.MCP);
+                        textToFind(args), str(args, "artifact"), Style.MCP);
             }
             case "java_explain_error" -> {
                 String o = mainArgument(args, "compiler_output", "output", "error", "text");
@@ -710,6 +711,13 @@ public final class McpServer {
         if (known != null) return known;
         List<String> others = args.keySet().stream().filter(k -> !OTHER_PARAMETERS.contains(k) && str(args, k) != null).toList();
         return others.size() == 1 ? str(args, others.get(0)) : null;
+    }
+
+    /** Other names only next to one for the class: alone such an argument names the class ({@link #mainArgument}). */
+    private static String textToFind(JsonObject args) {
+        String find = str(args, "find");
+        if (find != null || first(args, "name", "class", "query", "path") == null) return find;
+        return first(args, "pattern", "search", "grep", "text");
     }
 
     private static String first(JsonObject o, String... keys) {

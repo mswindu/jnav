@@ -109,8 +109,8 @@ The query can be inexact: simple or full names, with or without parameter types.
 
 Two more tools for special cases:
 
-- **`java_source`** shows more when `java_lookup` is not enough: a class by line numbers, or files inside jars, such as
-  `META-INF/spring/*.imports` and `*.properties`.
+- **`java_source`** shows more when `java_lookup` is not enough: a class by line numbers, a search inside it, or files inside jars,
+  such as `META-INF/spring/*.imports` and `*.properties`.
 - **`java_explain_error`** helps when the build has already failed: it takes the output of the compiler and shows what really
   exists in the library. An agent that looks things up first rarely needs it.
 

@@ -269,7 +269,7 @@ class LookupDepsTest {
         assertTrue(cls.contains("From: org.x:x:1 (build: projA) [" + TEST_ONLY + "]\n"), cls);
         String method = lookup(wa, "org.x.Tool.run");
         assertTrue(method.contains("From: org.x:x:1 (build: projA) [" + TEST_ONLY + "]\n"), method);
-        String resource = SourceOp.run(wa.index(Duration.ofSeconds(10)), wa, "META-INF/x.properties", null, null, null, Style.CLI);
+        String resource = SourceOp.run(wa.index(Duration.ofSeconds(10)), wa, "META-INF/x.properties", null, null, null, null, Style.CLI);
         assertTrue(resource.contains("== META-INF/x.properties  (org.x:x:1 (build: projA) [" + TEST_ONLY + "])\n"), resource);
         for (String out : new String[] {cls, method, resource}) assertFalse(out.contains("projB"), out);
 

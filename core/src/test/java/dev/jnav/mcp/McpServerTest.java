@@ -309,7 +309,7 @@ class McpServerTest {
         for (JsonElement t : tools) names.add(t.getAsJsonObject().get("name").getAsString());
         assertEquals(List.of("java_lookup", "java_source", "java_explain_error"), names);
         assertEquals(List.of("query", "all_members", "project_dir"), parameters(tools.get(0)));
-        assertEquals(List.of("name", "from_line", "to_line", "artifact", "project_dir"), parameters(tools.get(1)));
+        assertEquals(List.of("name", "find", "from_line", "to_line", "artifact", "project_dir"), parameters(tools.get(1)));
         assertEquals(List.of("compiler_output", "project_dir"), parameters(tools.get(2)));
         assertEquals("[\"query\"]", tools.get(0).getAsJsonObject().getAsJsonObject("inputSchema").get("required").toString());
     }
@@ -448,6 +448,19 @@ class McpServerTest {
         JsonObject r = call("java_explain_error", "{\"file\": \"App.java\", \"message\": \"cannot find symbol\"}");
         assertTrue(isError(r));
         assertTrue(text(r).startsWith("Missing 'compiler_output'."), text(r));
+    }
+
+    /** Whatever name of the parameter a model guesses: an ignored one would show the class and not say why. */
+    @Test
+    void sourceSearchesForAText() {
+        for (String parameter : List.of("find", "pattern", "search", "grep", "text")) {
+            String r = text(call("java_source", "{\"name\": \"org.lib.Greeter\", \"" + parameter + "\": \"repeat\", \"project_dir\": "
+                    + json(project) + "}"));
+            assertTrue(r.contains(" lines contains \"repeat\":") && r.contains(".repeat(times)"), parameter + ": " + r);
+        }
+        // the only text there is names the class
+        String named = text(call("java_source", "{\"search\": \"org.lib.Greeter\", \"project_dir\": " + json(project) + "}"));
+        assertTrue(named.contains("public class Greeter") && !named.contains(" contains "), named);
     }
 
     @Test

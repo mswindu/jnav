@@ -9,8 +9,9 @@
 
 ```
 jnav lookup <класс или член> [--all]                   оглавление класса или код члена; библиотека или пакет: список классов
-jnav source <класс|ресурс> [from] [to] [--artifact <текст>]
-                                                       код класса по строкам или файл ресурса из jar
+jnav source <класс|ресурс> [from] [to] [--find <текст>] [--artifact <текст>]
+                                                       код класса по строкам или файл ресурса из jar; с --find —
+                                                       только строки, в которых есть этот текст
 jnav explain-error [файл|-]                            разбор ошибок компиляции (по умолчанию stdin)
 jnav status                                            сборки, покрытие, кэш, JDK
 jnav trust [dir] [--folder] [--force]                  разрешить запуск сборок в dir
@@ -28,6 +29,17 @@ jnav java | jnav version
 
 `lookup`, `source`, `explain-error` и `status` принимают `--project <dir>` (по умолчанию — текущий каталог или
 `JNAV_PROJECT_DIR`).
+
+## Поиск в коде
+
+`--find` (в MCP — параметр `find` инструмента `java_source`) показывает строки класса, в которых есть заданный текст, вместе с
+соседними: кто вызывает метод, где читается свойство. Текст ищется как есть, без учёта регистра; `a|b` находит любой из двух.
+По шаблону вроде `META-INF/*.properties` поиск идёт во всех подходящих файлах.
+
+```
+jnav source org.springframework.core.env.AbstractEnvironment --find "getProperty|containsProperty"
+jnav source "META-INF/*.properties" --find "server.port"
+```
 
 ## Разбор упавшей сборки
 

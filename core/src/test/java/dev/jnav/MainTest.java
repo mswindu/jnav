@@ -120,6 +120,8 @@ class MainTest {
         assertTrue(answer("source", "org.lib.Greeter", "2", "4", "--project", p).contains("Lines 2-4 of "));
         String file = answer("source", "META-INF/lib.properties", "--artifact", "other", "--project", p);
         assertTrue(file.contains("greeting=bye") && !file.contains("greeting=hi"), file);
+        assertTrue(answer("source", "org.lib.Greeter", "--find", "repeat", "--project", p).contains(" lines contains \"repeat\":"));
+        assertTrue(answer("source", "org.lib.Greeter", "1", "3", "--find", "repeat", "--project", p).contains("None of the lines 1-3 contains"));
         rejected("source", "--project", p);
     }
 

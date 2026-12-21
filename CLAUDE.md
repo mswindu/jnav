@@ -69,7 +69,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `Members`
     (lines of types and members via JavaParser; the syntax tree is not kept).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
-    `Lookup`, `SourceOp`, `ExplainError` (`TypeChoice`: which class a simple name in javac output means),
+    `Lookup`, `SourceOp` (`TextSearch`: its `find`), `ExplainError` (frozen since 2026-12: fix bugs, add nothing, keep the tool and
+    its name; `TypeChoice`: which class a simple name in javac output means),
     `StatusOp`, `TrustOp`, `InitOps` (hidden commands `init-probe` and `warm`: JSON lines for `jnav init`).
     `Style` renders next-step hints as MCP calls or CLI commands.
   - `config/` (`Trust`, `MavenConfig` = `maven.json` overrides from `jnav maven`), `util/` (`Dirs`, `Log`, `Proc`,

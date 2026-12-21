@@ -77,7 +77,7 @@ class SourceOpTest {
     }
 
     private static String source(String name, Integer from, Integer to) {
-        return SourceOp.run(ix, ws, name, from, to, null, Style.CLI);
+        return SourceOp.run(ix, ws, name, from, to, null, null, Style.CLI);
     }
 
     private static final String SLOW = "package org.s; public class Slow { public int run() { return 1; } }";
@@ -96,7 +96,7 @@ class SourceOpTest {
     }
 
     private static String source(Workspace w, Duration budget) {
-        return within(budget, () -> SourceOp.run(w.index(Duration.ZERO), w, "org.s.Slow", null, null, null, Style.CLI));
+        return within(budget, () -> SourceOp.run(w.index(Duration.ZERO), w, "org.s.Slow", null, null, null, null, Style.CLI));
     }
 
     @Test
@@ -167,7 +167,7 @@ class SourceOpTest {
         TestBuilds.build(own, TestBuilds.testDep(TestBuilds.TOOL, x));
 
         Workspace w = new Workspace(own, false);
-        String out = SourceOp.run(w.index(Duration.ofSeconds(10)), w, "org.x.Tool", null, null, null, Style.CLI);
+        String out = SourceOp.run(w.index(Duration.ofSeconds(10)), w, "org.x.Tool", null, null, null, null, Style.CLI);
         assertTrue(out.startsWith("org/x/Tool.java — source (sources.jar), from org.x:x:1 (build: own) "
                 + "[test classpath only: NOT available to main code]\n"), out);
     }
@@ -255,7 +255,7 @@ class SourceOpTest {
         String both = source("META-INF/shared.properties", null, null);
         assertTrue(both.startsWith("2 files match"), both);
 
-        String out = SourceOp.run(ix, ws, "META-INF/shared.properties", null, null, "org.bin", Style.CLI);
+        String out = SourceOp.run(ix, ws, "META-INF/shared.properties", null, null, null, "org.bin", Style.CLI);
         assertTrue(out.startsWith("1 file matches"), out);
         assertTrue(out.contains("from=bin"), out);
         assertFalse(out.contains("from=lib"), out);

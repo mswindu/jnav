@@ -1,5 +1,6 @@
 package dev.jnav.ops;
 
+import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
 import dev.jnav.index.Container;
@@ -21,7 +22,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** {@code java_source}: a line range of a dependency class, or resource files from dependency jars. */
+/** {@code java_source}: a line range of a dependency class, or resource files from dependency jars; or a text in them. */
 public final class SourceOp {
     private static final int DEFAULT_LINES = 300;
     private static final int MAX_LINES = 400;
@@ -30,19 +31,25 @@ public final class SourceOp {
     private static final int MAX_RESOURCE_CHARS = 8_000;
     /** Files listed after the ones whose content is shown. */
     private static final int MAX_LISTED_FILES = 30;
+    /** All that a search shows. */
+    private static final int MAX_FOUND_CHARS = 8_000;
+    private static final int MAX_SEARCHED_FILES = 1_000;
     private static final Set<String> RESOURCE_EXT = Set.of(
             "xml", "properties", "json", "imports", "factories", "yml", "yaml", "txt", "sql", "mf", "conf",
             "xsd", "dtd", "handlers", "schemas", "list", "html", "md", "toml", "provider", "processor");
 
     private SourceOp() {}
 
-    public static String run(ClassIndex ix, Workspace ws, String name, Integer from, Integer to, String artifact, Style st) {
+    /** @param find show only the lines with this text, see {@link TextSearch}; null: show the lines from..to */
+    public static String run(ClassIndex ix, Workspace ws, String name, Integer from, Integer to, String find, String artifact, Style st) {
+        TextSearch search = TextSearch.of(find);
         String note = ws.incompleteNote(ix);
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return "Empty name. Examples: " + st.source("org.springframework.web.client.RestClient")
                 + ", " + st.source("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports");
         // files are chosen by artifact, classes are not: LICENSE of a jar is not a class named License
         List<Hit> files = isResource(n) || artifact != null && !artifact.isBlank() ? files(ix, n, artifact) : List.of();
+        if (search != null && !files.isEmpty()) return Lookup.answer(searchFiles(ix, n, files, from, to, search, st), note);
         if (isResource(n) || !files.isEmpty()) return Lookup.answer(resource(ix, n, files, from, to, artifact, st), note);
         // file names as jnav prints them: org/x/Foo.java
         n = n.replaceFirst("\\.(java|class)$", "");
@@ -80,6 +87,11 @@ public final class SourceOp {
         }
         String[] lines = withoutLastLineBreak(stx.lines());
         int total = lines.length;
+        if (search != null) {
+            String title = stx.path + " — " + stx.originLabel() + ", from " + rs.where(ref) + "\n";
+            String matches = searched(lines, from, to, search, MAX_FOUND_CHARS, ref.topLevelBinary(), null, st);
+            return Lookup.answer(title + matches + (isNone(matches) ? superclass(rs, ref, search, st) : ""), note);
+        }
         int a;
         int b;
         boolean nested = false;
@@ -110,8 +122,99 @@ public final class SourceOp {
                 .append(comment > 0 ? " (1-" + comment + ": a comment, not shown)" : "").append(":\n");
         sb.append(shown.text());
         if (nested && shown.last() == b) sb.append(ref.simpleName()).append(" ends here. The rest of the file: ").append(st.source(file)).append('\n');
-        else if (shown.last() < total) sb.append("More: ").append(st.source(file, shown.last() + 1, Math.min(total, shown.last() + DEFAULT_LINES))).append('\n');
+        else if (shown.last() < total) sb.append("More: ").append(st.source(file, shown.last() + 1, Math.min(total, shown.last() + DEFAULT_LINES)))
+                .append(". To search in the file: ").append(st.find()).append('\n');
         return Lookup.answer(sb.toString(), note);
+    }
+
+    /** The lines with the text, or that there are none. @param artifact the jar of a file, null for a class */
+    private static String searched(String[] lines, Integer from, Integer to, TextSearch search, int maxChars, String name, String artifact,
+                                   Style st) {
+        int total = lines.length;
+        int a = from == null ? 1 : Math.max(1, Math.min(from, total));
+        int b = to == null ? total : Math.max(a, Math.min(to, total));
+        boolean all = a == 1 && b == total;
+        TextSearch.Found found = search.in(lines, a, b, maxChars);
+        String where = all ? total + " lines" : "the lines " + a + "-" + b;
+        if (found.count() == 0) {
+            return "None of " + (all ? "the " : "") + where + " contains " + search.quoted() + " (searched as plain text in any case; a|b finds either).\n";
+        }
+        String more = found.more() == 0 ? "" : "... " + found.more() + " more: " + st.search(name, search.text(), found.next(), to, artifact) + "\n";
+        return found.count() + " of " + where + (found.count() == 1 ? " contains " : " contain ") + search.quoted() + ":\n" + found.text() + more;
+    }
+
+    private static boolean isNone(String searched) {
+        return searched.startsWith("None ");
+    }
+
+    /** Where to search on: the inherited code is in another file. Empty if there is none. */
+    private static String superclass(Resolver rs, ClassRef ref, TextSearch search, Style st) {
+        String name;
+        try {
+            name = ClassModel.readLight(ref).node.superName;
+        } catch (IOException e) {
+            return ""; // only a hint
+        }
+        if (name == null || Set.of("java/lang/Object", "java/lang/Enum", "java/lang/Record").contains(name)) return "";
+        String superclass = name.replace('/', '.');
+        if (rs.index().refs(superclass).isEmpty() || rs.ref(superclass).topLevelBinary().equals(ref.topLevelBinary())) return "";
+        String shown = superclass.replace('$', '.');
+        return ref.simpleName() + " extends " + shown + ", whose code is in another file: " + st.search(shown, search.text()) + "\n";
+    }
+
+    /** Of one file what is found in it, of several only those with the text. */
+    private static String searchFiles(ClassIndex ix, String name, List<Hit> hits, Integer from, Integer to, TextSearch search, Style st) {
+        StringBuilder found = new StringBuilder();
+        List<Hit> notShown = new ArrayList<>();
+        int withText = 0;
+        int binary = 0;
+        List<String> unreadable = new ArrayList<>();
+        for (Hit h : hits.subList(0, Math.min(MAX_SEARCHED_FILES, hits.size()))) {
+            String title = "\n== " + h.path() + "  (" + ix.where(h.c()) + ")\n";
+            byte[] b;
+            try {
+                b = h.c().readResource(h.path());
+            } catch (IOException ex) {
+                unreadable.add(h.path() + " (" + ex.getMessage() + ")");
+                continue;
+            }
+            String text = b == null ? null : decodeText(b);
+            if (text == null) {
+                binary++;
+                if (hits.size() == 1) found.append(title).append("(binary file, ").append(b == null ? 0 : b.length).append(" bytes, not searched)\n");
+                continue;
+            }
+            int room = MAX_FOUND_CHARS - found.length() - title.length();
+            String[] lines = withoutLastLineBreak(Text.lines(text));
+            String part = searched(lines, from, to, search, Math.max(room, 0), h.path(), h.c().label(), st);
+            boolean none = isNone(part);
+            if (none && hits.size() > 1) continue;
+            if (!none) withText++;
+            if (withText > 1 && part.length() > room) notShown.add(h);
+            else found.append(title).append(part);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(hits.size()).append(hits.size() == 1 ? " file matches '" : " files match '").append(name).append('\'');
+        if (hits.size() > 1) {
+            sb.append(", ").append(withText == 0 ? "none" : withText).append(" of them ").append(withText > 1 ? "contain " : "contains ").append(search.quoted());
+            if (withText == 0) sb.append(" (searched as plain text in any case; a|b finds either)");
+        }
+        sb.append(".\n");
+        if (hits.size() > MAX_SEARCHED_FILES) {
+            sb.append("Only the first ").append(MAX_SEARCHED_FILES).append(" files were searched: name a directory or, with artifact, a jar.\n");
+        }
+        if (binary > 0 && hits.size() > 1) sb.append(binary).append(binary == 1 ? " binary file was" : " binary files were").append(" not searched.\n");
+        if (!unreadable.isEmpty()) sb.append("Cannot be read: ").append(Lookup.firstOf(unreadable, 5)).append('\n');
+        sb.append(found);
+        if (!notShown.isEmpty()) {
+            sb.append("\nAlso in ").append(notShown.size()).append(notShown.size() == 1 ? " other file:\n" : " other files:\n");
+            for (Hit h : notShown.subList(0, Math.min(MAX_LISTED_FILES, notShown.size()))) {
+                sb.append("- ").append(h.path()).append("  (").append(h.c().label()).append(")\n");
+            }
+            if (notShown.size() > MAX_LISTED_FILES) sb.append("... and ").append(notShown.size() - MAX_LISTED_FILES).append(" more\n");
+        }
+        return sb.toString();
     }
 
     /** Number of lines before the declaration of the package if they hold only comments, such as a license; else 0. */

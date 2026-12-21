@@ -26,6 +26,29 @@ public enum Style {
         return this == MCP ? "java_source(\"" + path + "\", artifact=\"" + artifact + "\")" : source(path) + " --artifact \"" + artifact + "\"";
     }
 
+    /** A search in a whole class. */
+    public String search(String name, String find) {
+        String text = find.replace("\"", "\\\"");
+        return this == MCP ? "java_source(\"" + name + "\", find=\"" + text + "\")" : "jnav source \"" + name + "\" --find \"" + text + "\"";
+    }
+
+    /** @param to       null: to the end
+     *  @param artifact null for a class */
+    public String search(String name, String find, int from, Integer to, String artifact) {
+        if (this == MCP) {
+            String call = search(name, find);
+            return call.substring(0, call.length() - 1) + ", from_line=" + from + (to == null ? "" : ", to_line=" + to)
+                    + (artifact == null ? "" : ", artifact=\"" + artifact + "\"") + ")";
+        }
+        return "jnav source \"" + name + "\" " + from + (to == null ? "" : " " + to) + " --find \"" + find.replace("\"", "\\\"") + "\""
+                + (artifact == null ? "" : " --artifact \"" + artifact + "\"");
+    }
+
+    /** The parameter of a source call that searches. */
+    public String find() {
+        return this == MCP ? "find=\"<text>\"" : "--find \"<text>\"";
+    }
+
     public String source(String name) {
         return this == MCP ? "java_source(\"" + name + "\")" : "jnav source \"" + name + "\"";
     }
