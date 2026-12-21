@@ -87,6 +87,7 @@ public final class GradleResolver {
         cmd.add("-q");
         cmd.add("--console=plain");
         cmd.add("--continue");
+        cmd.add("--no-scan"); // Develocity may be set up to send a report of every build; every Gradle the init script needs has it
         if (ccFlag) cmd.add("--no-configuration-cache");
         cmd.add("-I");
         cmd.add(init.toString());

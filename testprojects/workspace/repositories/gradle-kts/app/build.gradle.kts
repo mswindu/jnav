@@ -14,6 +14,7 @@ java {
 val integrationTest: SourceSet by sourceSets.creating
 
 dependencies {
+    implementation(platform(project(":platform")))
     implementation(libs.spring.web)
     implementation(libs.jackson.databind)
     "integrationTestImplementation"(libs.assertj)
