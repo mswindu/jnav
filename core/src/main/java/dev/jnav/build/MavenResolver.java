@@ -38,6 +38,11 @@ public final class MavenResolver {
     /** Plugin "version" meaning: let Maven choose (the project's pluginManagement or Maven's default). */
     static final String PROJECT_PLUGIN_VERSION = "";
     private static final Duration TIMEOUT = Duration.ofMinutes(20);
+    /**
+     * Turns off the extension of Develocity, under its new and its old name: it may be set up to send a report of every
+     * build. Not {@code develocity.scan.disabled}, with which it still contacts its server.
+     */
+    private static final List<String> NO_BUILD_SCAN = List.of("-Ddevelocity.enabled=false", "-Dgradle.enterprise.enabled=false");
     private static final Set<String> SCOPES = Set.of("compile", "provided", "runtime", "test", "system", "import");
     private static final Pattern FAILED_PROJECT = Pattern.compile("Failed to execute goal(?: .*?)? on project ([^:\\s]+): (.*)");
     private static final Pattern FOR_PROJECT = Pattern.compile("(?:for|on) project \\S+?:\\s");
@@ -347,6 +352,7 @@ public final class MavenResolver {
                 List<String> cmd = setup.command(l);
                 cmd.addAll(List.of("-B", "-q", "-fae"));
                 List<String> mavenArgs = new ArrayList<>(setup.args());
+                mavenArgs.addAll(NO_BUILD_SCAN);
                 mavenArgs.addAll(goals.apply(v.isEmpty() ? PLUGIN_GA + ":" : PLUGIN_GA + ":" + v + ":"));
                 for (String a : mavenArgs) {
                     String safe = Dirs.isWindows() ? Proc.forCmd(a) : a;

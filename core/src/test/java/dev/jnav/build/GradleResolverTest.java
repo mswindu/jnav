@@ -306,6 +306,15 @@ class GradleResolverTest {
         assertEquals(2, gradle.calls().size(), gradle.calls().toString());
     }
 
+    /** A build may be set up to send a report of every run (Develocity): what jnav runs must not. */
+    @Test
+    void noRunOfGradlePublishesABuildScan() throws IOException {
+        resolve(Rule.fails("--no-configuration-cache", "> Unknown command-line option '--no-configuration-cache'.\n"),
+                Rule.writes("", projectFile(), jars() + NO_TOOLCHAIN));
+        assertEquals(4, gradle.calls().size(), gradle.calls().toString()); // each of the two attempts without the option too
+        for (String call : gradle.calls()) assertTrue(call.contains("--no-scan"), call);
+    }
+
     @Test
     void withoutTheJdkOfTheToolchainTheListIsReadForItsVersion() throws IOException {
         ResolvedBuild b = resolve(

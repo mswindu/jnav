@@ -133,6 +133,18 @@ class MavenFallbacksTest {
         assertNull(b.hint());
     }
 
+    /** A build may be set up to send a report of every run (Develocity): what jnav runs must not. */
+    @Test
+    void noRunOfMavenPublishesABuildScan() throws IOException {
+        resolve("3.8.1", true, NO_EXTENSION,
+                Rule.writes(":tree", work.resolve("tree.txt"), TREE),
+                Rule.fails("", NO_SIBLING));
+        assertEquals(5, maven.calls().size(), maven.calls().toString()); // extension, list, tree, list with stand-ins, compile
+        for (String call : maven.calls()) {
+            assertTrue(call.contains("-Ddevelocity.enabled=false") && call.contains("-Dgradle.enterprise.enabled=false"), call);
+        }
+    }
+
     @Test
     void permissionToCompileIsNotUsedWhenStandInsAreEnough() throws IOException {
         resolve("3.8.1", true, NO_EXTENSION,

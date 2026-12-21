@@ -25,9 +25,10 @@ Other guarantees:
   and macOS these directories are accessible to their owner only (an existing directory you choose with
   `JNAV_CACHE_DIR` keeps its permissions).
 - All MCP tools are read-only. jnav makes no network connections itself; Gradle and Maven download dependencies as
-  they normally would. On Windows opening a path like `\\host\share` connects to that host and offers it the user's
-  login, so jnav does not open one that an untrusted project or an MCP call names. Excepted are WSL, the share the
-  project itself lies on and trusted directories.
+  they normally would. jnav runs them with build scans turned off, so a build set up to publish a report of every run
+  (Develocity, formerly Gradle Enterprise) publishes none for the runs of jnav. On Windows opening a path like
+  `\\host\share` connects to that host and offers it the user's login, so jnav does not open one that an untrusted
+  project or an MCP call names. Excepted are WSL, the share the project itself lies on and trusted directories.
 - jnav starts programs by their full path or from `PATH` without the entries a project controls (relative ones and
   `node_modules/.bin`), never from the current directory.
 - Classes from jars are parsed and decompiled, never loaded or executed. Names inside a jar do not decide where jnav

@@ -25,6 +25,8 @@ restart the agents.
   Maven through maven-dependency-plugin, could not reach it. They are hidden now. Files written by older versions keep them
   until `jnav cache clean`, which now deletes the logs too.
 - Linux and macOS: the cache and config directories are accessible to their owner only.
+- If a build is set up to publish a build scan of every run (Develocity, formerly Gradle Enterprise), it published one for the runs
+  of jnav too. jnav now runs Gradle with `--no-scan` and Maven with the extension of Develocity turned off.
 
 ### Changed
 
