@@ -63,9 +63,12 @@ allprojects { p ->
         } catch (Throwable ignored) {
             // no such jar
         }
+        // A module of versions only (java-platform) has no code that its classpath could be for, and often no repositories to
+        // resolve it with: that failure says nothing about the other modules. Its other configurations are the build's own.
+        def platform = p.pluginManager.hasPlugin('java-platform') && !p.pluginManager.hasPlugin('java-base')
         def views = []
         p.configurations.toList().each { c ->
-            if (c.canBeResolved) {
+            if (c.canBeResolved && !(platform && c.name == 'classpath')) {
                 try {
                     def coll = c.incoming.artifactView { v ->
                         v.lenient(true)

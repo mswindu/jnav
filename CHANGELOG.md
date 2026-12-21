@@ -59,6 +59,8 @@ restart the agents.
   the path of such a jar in the build. If one does not exist (yet), answers say that they may be incomplete and name it, until
   it appears. A jar added to a `fileTree` directory of the build is noticed. After the update the dependencies of each Gradle
   build are resolved once more.
+- Gradle: a module that only holds versions (`java-platform`) and has no repositories made every answer say that it may be
+  incomplete, although nothing was missing.
 - A crash report of the JVM is written to jnav's log directory, not into the project.
 - `jnav doctor` said that a pinned server does not search other projects: it does when a call names them.
 - `jnav help` said that a `settings.xml` in a project is not used by itself: since 0.5.2 it is.

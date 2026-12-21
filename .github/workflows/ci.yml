@@ -129,6 +129,14 @@ jobs:
               "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed" "LocalGreeting.greet" "TreeGreeting.greet"
             node tools/mcp-smoke.mjs --strict --roots --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               "RestClient.Builder.baseUrl"
+            # the fixture's platform module has no repositories, and that is no gap; in a module with code it is one
+            gap="$RUNNER_TEMP/no-repositories"
+            cp -r testprojects/workspace/repositories/gradle-kts "$gap"
+            sed -i.bak '/^repositories {/,/^}/d' "$gap/app/build.gradle.kts"
+            node "$JNAV_LAUNCHER" trust "$gap"
+            node "$JNAV_LAUNCHER" status --project "$gap" | tee "$RUNNER_TEMP/gap.log"
+            grep -F "results may be incomplete" "$RUNNER_TEMP/gap.log"
+            grep -F "project :app, configuration compileClasspath" "$RUNNER_TEMP/gap.log"
           } 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
       - name: Upload package
