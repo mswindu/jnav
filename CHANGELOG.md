@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 A security release: please update, above all on Windows. Then run `jnav cache clean` once (see *Passwords* below) and
 restart the agents.
 
@@ -393,7 +395,8 @@ First public release.
 - Node.js launcher that finds the newest suitable JDK on Windows, macOS and Linux and uses a CDS archive for faster
   start.
 
-[Unreleased]: https://github.com/mswindu/jnav/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/mswindu/jnav/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/mswindu/jnav/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mswindu/jnav/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/mswindu/jnav/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/mswindu/jnav/compare/v0.5.0...v0.5.1
