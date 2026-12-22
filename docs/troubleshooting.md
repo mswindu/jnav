@@ -19,7 +19,8 @@ The notes in jnav's answers name the build and the command that fixes it.
 - **`project_dir does not exist: <dir>`.** The directory in the call or in `jnav mcp-config --project` is wrong.
   Run `jnav mcp-config --project <full path>` again and update the agent's entry.
 - **A class is "not found", but the project uses it.** If the answer has no `results may be incomplete`, the class is
-  not on the classpath of this build: check the dependency, or pass `project_dir` of the build that has it. If the note
+  not on the classpath of this build: check the dependency, or pass `project_dir` of the build that has it. It may also be a
+  class of the project itself in a file with another name, which jnav does not find: search the sources. If the note
   is there, `jnav status` shows which build failed and why.
 - **Maven fails: 401/403, unknown host, certificate, no access to Maven Central.** The note names the `settings.xml`
   that was used and the command to fix it. Usually it is the wrong `settings.xml`: set yours with

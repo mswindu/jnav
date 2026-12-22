@@ -1,2 +1,2 @@
 rootProject.name = "gradle-kts"
-include("app", "platform")
+include("app", "platform", "tools:text", "tools_text")

@@ -8,6 +8,7 @@ import dev.jnav.index.Container;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.util.NetworkPaths;
 import dev.jnav.util.Text;
+import dev.jnav.workspace.ProjectClasses;
 import dev.jnav.workspace.Workspace;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.MethodNode;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -352,9 +354,8 @@ public final class ExplainError {
             }
         } else {
             String name = p.getFileName().toString();
-            for (String bin : ws.projectClasses().find(name.replaceFirst("\\.java$", ""))) {
-                Path f = ws.projectClasses().file(bin);
-                if (f != null && f.getFileName().toString().equals(name)) found.add(f.toAbsolutePath().normalize());
+            for (ProjectClasses.SourceFile s : ws.projectClasses().find(name.replaceFirst("\\.java$", ""))) {
+                if (s.file().getFileName().toString().equals(name)) found.add(s.file().toAbsolutePath().normalize());
             }
         }
         return found;
@@ -436,10 +437,17 @@ public final class ExplainError {
         }
         List<String> classes = rs.findClasses(p.type());
         if (classes.isEmpty()) {
-            List<String> own = ws.projectClasses().find(p.type());
-            String s = own.isEmpty()
-                    ? p.type() + " is not a class from the dependencies or the JDK (probably project code); jnav covers only dependencies.\n"
-                    : p.type() + " is a class of this project; read its source file:" + Lookup.projectFiles(ws, own);
+            ws.rescanSources();
+            List<ProjectClasses.SourceFile> own = ws.projectClasses().find(p.type());
+            String s;
+            if (own.isEmpty()) {
+                s = p.type() + " is not a class from the dependencies or the JDK (probably project code); jnav covers only dependencies.\n";
+            } else if (Lookup.onlyJava(own)) {
+                s = p.type() + " is a class of this project; read its source file:" + Lookup.projectFiles(ws, own);
+            } else {
+                s = p.type() + " is not in the dependencies or the JDK, but the project itself has a source file with this name; read it:"
+                        + Lookup.projectFiles(ws, own);
+            }
             if (kind.startsWith("symbol:variable") && Character.isUpperCase(p.name().charAt(0))) s += explainClass(rs, ws, p.name(), st);
             return s;
         }
@@ -563,10 +571,13 @@ public final class ExplainError {
             sb.append("Details: ").append(st.lookup(rs.ref(classes.get(0)).javaName())).append('\n');
             return sb.toString();
         }
-        List<String> own = ws.projectClasses().find(name);
+        ws.rescanSources();
+        List<ProjectClasses.SourceFile> own = ws.projectClasses().find(name);
         if (!own.isEmpty()) {
-            StringBuilder sb = new StringBuilder("A class of this project (not a library):\n");
-            for (String b : own.subList(0, Math.min(5, own.size()))) sb.append("  import ").append(b).append(";\n");
+            StringBuilder sb = new StringBuilder(Lookup.onlyJava(own) ? "A class of this project (not a library):\n"
+                    : "The project itself has a source file with this name (in Kotlin, Scala and Groovy its classes may have other names):\n");
+            own.stream().filter(ProjectClasses.SourceFile::isJava).map(ProjectClasses.SourceFile::name).filter(Objects::nonNull).distinct().limit(5)
+                    .forEach(n -> sb.append("  import ").append(n).append(";\n"));
             sb.append("Source:").append(Lookup.projectFiles(ws, own));
             sb.append("If it is in another module, check that this module depends on it.\n");
             return sb.toString();
@@ -627,7 +638,11 @@ public final class ExplainError {
             if (p.equals(last) || p.endsWith("." + last)) similar.add(p);
             if (similar.size() >= 8) break;
         }
-        StringBuilder sb = new StringBuilder("No package " + pkg + " on the project's classpath: no dependency has it. "
+        ws.rescanSources();
+        Path own = ws.projectClasses().folderOf(pkg);
+        StringBuilder sb = new StringBuilder(own == null ? "" : "The project itself has code in package " + pkg + " ("
+                + Lookup.pathInWorkspace(ws, own) + "). If the class is there, make the failing module depend on that module. Otherwise:\n");
+        sb.append("No package " + pkg + " on the project's classpath: no dependency has it. "
                 + "Add the library that provides it to the build file (the user may need to approve it).\n");
         if (!similar.isEmpty()) {
             sb.append("Packages with the same last name (e.g. javax -> jakarta after a migration):\n");

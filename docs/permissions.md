@@ -9,7 +9,7 @@ jnav has only the rights it needs to show library code:
 | | What jnav does | Limit |
 |---|---|---|
 | Runs | Gradle or Maven, to list the jars; its own Java; `claude` and `npm` during `jnav init` | Gradle and Maven only for builds you allowed. An MCP call cannot allow one |
-| Reads | build files, names of your source files (and the lines a compile error points to), dependency jars, the JDK; Maven, Gradle and IntelliJ IDEA settings | jars are parsed and decompiled, never executed |
+| Reads | build files and the data files they read, also build files outside the project that they name; names of your source files (and the lines a compile error points to), dependency jars, the JDK; Maven, Gradle and IntelliJ IDEA settings | jars are parsed and decompiled, never executed |
 | Writes | its cache and config directories, closed to other users of the computer (except a cache directory you made yourself for `JNAV_CACHE_DIR`) | `jnav init` also writes the settings of your agents, after you confirm or with `--yes`. Gradle and Maven write their own files (`.gradle/`, `~/.m2`) |
 | Network | no connections of its own | network drives and shares are read if your project or settings are there. Gradle and Maven download dependencies as usual; they send no build scan (Develocity) when jnav runs them |
 

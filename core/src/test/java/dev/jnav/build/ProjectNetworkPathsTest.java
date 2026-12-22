@@ -103,6 +103,43 @@ class ProjectNetworkPathsTest {
         assertNotEquals(before, key());
     }
 
+    /** The key is computed before anyone trusted the project, so the content must not matter: it was not read. */
+    @Test
+    void filesThatBuildFilesNameOnTheNetworkAreNotOpened() throws IOException {
+        Path local = dir.resolve("share");
+        for (String f : List.of("x.xml", "x.json", "x.gradle")) Files.writeString(local.resolve(f), "first");
+        String unc = share.toString().replace('\\', '/');
+        Files.writeString(project.resolve("pom.xml"), "<project><modules><module>" + unc + "/x.xml</module></modules></project>");
+        Files.writeString(project.resolve("build.gradle"), "apply from: '" + unc + "/x.gradle'\n"
+                + "def d = new groovy.json.JsonSlurper().parse(new File('" + unc + "/x.json'))\nincludeBuild('" + unc + "')\n");
+        BuildRoot gradle = new BuildRoot(project, BuildRoot.Kind.GRADLE);
+        String mavenKey = key();
+        String gradleKey = BuildInputs.key(gradle);
+        for (String f : List.of("x.xml", "x.json", "x.gradle")) Files.writeString(local.resolve(f), "second");
+        assertEquals(mavenKey, key());
+        assertEquals(gradleKey, BuildInputs.key(gradle));
+    }
+
+    /** A folder in the path may be a link to a share, inside the project or beside it in the same repository. */
+    @Test
+    void filesBehindALinkToTheNetworkAreNotOpened() throws IOException {
+        Files.writeString(dir.resolve("share/x.json"), "first");
+        Files.writeString(dir.resolve("share/x.gradle"), "first");
+        try {
+            Files.createSymbolicLink(project.resolve("config"), share);
+            Files.createSymbolicLink(dir.resolve("beside"), share);
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "cannot create links here: " + e);
+        }
+        Files.writeString(project.resolve("build.gradle"), "apply from: '../beside/x.gradle'\n"
+                + "def d = new groovy.json.JsonSlurper().parse(file('config/x.json'))\n");
+        BuildRoot gradle = new BuildRoot(project, BuildRoot.Kind.GRADLE);
+        String before = BuildInputs.key(gradle);
+        Files.writeString(dir.resolve("share/x.json"), "second");
+        Files.writeString(dir.resolve("share/x.gradle"), "second");
+        assertEquals(before, BuildInputs.key(gradle));
+    }
+
     @Test
     void ideaSettingsAndMavenOnTheNetworkAreNotOpenedBeforeTrust() throws IOException {
         // an IDEA path cannot hold the $ of this machine's share; "not opened" is said without looking whether a file exists

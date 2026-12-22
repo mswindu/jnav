@@ -33,6 +33,8 @@ final class OutsidePaths {
             "(?:rootDir|projectDir|settingsDir|(?:project|settings)Directory\\.asFile)\\.(?:parentFile|parent)\\b"
                     + "|\\$\\{user\\.dir}|\\$\\{project\\.parent\\.basedir}"
                     + "|<activation>(?:(?!</activation>).)*<file>", Pattern.DOTALL);
+    /** Text and data among the files of a build ({@code build-logic/README.md}): dots there are no paths. */
+    private static final Pattern NO_PATHS = Pattern.compile(".*\\.(?:md|adoc|txt|html|json|ya?ml|sh|bat)");
     private static final Pattern PARENT = Pattern.compile("<parent>(.*?)</parent>", Pattern.DOTALL);
     private static final Pattern RELATIVE_PATH = Pattern.compile("<relativePath\\s*(/>|>\\s*</relativePath>|>)");
 
@@ -42,7 +44,8 @@ final class OutsidePaths {
     static void scan(Path root, Path file, String text, Set<String> out) {
         if (text.indexOf('\0') >= 0) return; // a binary file (the Maven wrapper jar, classes in buildSrc)
         String name = file.getFileName().toString();
-        boolean pom = name.equals("pom.xml");
+        if (NO_PATHS.matcher(name).matches()) return;
+        boolean pom = name.equals("pom.xml") || name.endsWith(".xml") && text.contains("<project");
         // Gradle resolves paths against the project of the script, Maven against the pom's directory. Other scripts
         // (applied files, convention plugins in buildSrc) may run for any project: the root is the base that reaches
         // highest, so it finds the most.

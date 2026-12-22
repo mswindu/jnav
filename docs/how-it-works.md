@@ -7,11 +7,12 @@
 1. jnav finds the Gradle and Maven builds under the directory: a single build, or a *workspace* — a folder with several
    builds below it, for example `repositories/app1`, `repositories/app2`.
 2. For a [trusted](setup.md#trust-your-workspace) build it runs the build tool once to get the jars on the classpath
-   and their `*-sources.jar`. The list is cached and resolved again only when build files change (in a Gradle build
-   that uses `fileTree` or the like, also when a jar is added or removed). Copies of a build with the same build files
+   and their `*-sources.jar`. The list is cached and resolved again only when build files change: build scripts, POMs, version
+   catalogs, `gradle.properties`, the code of convention plugins, data files that a script reads. If a Gradle build
+   uses `fileTree` or the like, a jar added or removed counts as a change too. Copies of a build with the same build files
    (git worktrees, clones) share the cached list, so a new worktree is ready at once, without running Gradle or Maven.
 3. It indexes the class names of these jars and of the JDK jnav runs on. Classes of the project itself are not indexed:
-   for them jnav answers with the path to the source file.
+   for them jnav answers with the path to the source file, which it finds by its name.
 4. The structure of a class — methods, fields, signatures, supertypes — is read from bytecode, so it is exact whether
    or not the library has sources. Code comes from `*-sources.jar` (JDK: `src.zip`); without sources the class is
    decompiled to Java with Vineflower, and the result is cached.

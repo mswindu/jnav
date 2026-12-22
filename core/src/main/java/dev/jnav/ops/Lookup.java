@@ -7,6 +7,7 @@ import dev.jnav.index.Container;
 import dev.jnav.source.Members;
 import dev.jnav.source.SourceProvider;
 import dev.jnav.source.SourceText;
+import dev.jnav.workspace.ProjectClasses;
 import dev.jnav.workspace.Workspace;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -44,10 +45,10 @@ public final class Lookup {
         if (found == null && query.contains(".")) found = LibraryOutline.run(ix, query, note, st);
         if (found == null) found = tryInterpretations(rs, ws, qs, all, st, true);
         if (found != null) return answer(found, note);
-        String redirect = projectRedirect(ws, qs);
+        String redirect = projectRedirect(ws, qs, note);
         if (redirect != null) return redirect;
         String library = LibraryOutline.run(ix, query, note, st);
-        return answer(library != null ? library : notFound(rs, query, qs, note), note);
+        return answer(library != null ? library : notFound(rs, ws, query, qs, note), note);
     }
 
     private static String tryInterpretations(Resolver rs, Workspace ws, List<Query> qs, boolean all, Style st, boolean ignoreCase) {
@@ -70,8 +71,10 @@ public final class Lookup {
             } catch (IOException e) {
                 body = "Cannot read the class: " + e.getMessage();
             }
-            List<String> own = ws.projectClasses().find(q.classPart());
-            if (!own.isEmpty()) body += "\nThe project itself also has a class with this name: " + projectFiles(ws, own);
+            List<ProjectClasses.SourceFile> own = ws.projectClasses().find(q.classPart());
+            if (!own.isEmpty()) {
+                body += "\nThe project itself also has a " + (onlyJava(own) ? "class" : "source file") + " with this name: " + projectFiles(ws, own);
+            }
             return body;
         }
         return null;
@@ -105,27 +108,41 @@ public final class Lookup {
         return withNote(cap(body, HARD_LIMIT - n.length() - 2), n);
     }
 
-    /** Answer for a class of the project itself: where its source file is. Null if no project class matches. */
-    static String projectRedirect(Workspace ws, List<Query> qs) {
+    /** Answer for a class that no jar has but the project itself: where its source file is. Null if no project class matches. */
+    static String projectRedirect(Workspace ws, List<Query> qs, String note) {
+        ws.rescanSources();
         for (Query q : qs) {
-            List<String> own = ws.projectClasses().find(q.classPart());
+            List<ProjectClasses.SourceFile> own = ws.projectClasses().find(q.classPart());
             if (own.isEmpty()) continue;
             String what = q.member() == null ? "'" + q.classPart() + "'" : "'" + q.classPart() + "' (asked for '" + q.member() + "')";
-            return what + " is a class of this project, not a library: " + projectFiles(ws, own)
+            if (!onlyJava(own)) {
+                return answer(what + " is not in the project's dependencies or the JDK, but the project itself has a source file with this name: "
+                        + projectFiles(ws, own) + "Read the file (in Kotlin, Scala and Groovy its classes may have other names); "
+                        + "jnav shows only libraries (jar dependencies) and the JDK.\n", note);
+            }
+            String redirect = what + " is a class of this project, not a library: " + projectFiles(ws, own)
                     + "Read the source file directly; jnav shows only libraries (jar dependencies) and the JDK.\n";
+            // a library that is not resolved yet may have a class of the same simple name, but none of the same full name
+            return q.classPart().equals(own.get(0).name()) ? redirect : answer(redirect, note);
         }
         return null;
     }
 
-    static String projectFiles(Workspace ws, List<String> own) {
+    static boolean onlyJava(List<ProjectClasses.SourceFile> own) {
+        return own.stream().allMatch(ProjectClasses.SourceFile::isJava);
+    }
+
+    static String projectFiles(Workspace ws, List<ProjectClasses.SourceFile> own) {
         StringBuilder sb = new StringBuilder("\n");
-        for (String bin : own.subList(0, Math.min(5, own.size()))) {
-            Path f = ws.projectClasses().file(bin);
-            String shown = f == null ? "?" : (f.startsWith(ws.dir()) ? ws.dir().relativize(f).toString() : f.toString()).replace('\\', '/');
-            sb.append("- ").append(bin).append("  ->  ").append(shown).append('\n');
+        for (ProjectClasses.SourceFile s : own.subList(0, Math.min(5, own.size()))) {
+            sb.append("- ").append(s.name() == null ? "" : s.name() + "  ->  ").append(pathInWorkspace(ws, s.file())).append('\n');
         }
         if (own.size() > 5) sb.append("... and ").append(own.size() - 5).append(" more\n");
         return sb.toString();
+    }
+
+    static String pathInWorkspace(Workspace ws, Path f) {
+        return (f.startsWith(ws.dir()) ? ws.dir().relativize(f) : f).toString().replace('\\', '/');
     }
 
     static String withNote(String body, String note) {
@@ -535,7 +552,7 @@ public final class Lookup {
         return false;
     }
 
-    static String notFound(Resolver rs, String query, List<Query> qs, String note) {
+    static String notFound(Resolver rs, Workspace ws, String query, List<Query> qs, String note) {
         Set<String> sugg = new LinkedHashSet<>();
         for (Query q : qs) {
             for (String seg : q.classPart().split("\\.")) {
@@ -546,10 +563,21 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder();
         sb.append("Nothing named '").append(query.trim()).append("' was found in the project's dependencies or the JDK.\n");
         String pkg = packageOf(qs.isEmpty() ? query : qs.get(0).classPart());
-        if (pkg != null && !packageExists(rs, pkg)) {
-            sb.append("No class at all in package ").append(pkg).append(note == null ? ": the library that has it is not a dependency of "
-                    + "this project. Add the dependency to the build file first (the user may need to approve it).\n"
-                    : " in the dependency list resolved so far.\n");
+        boolean unknownPackage = pkg != null && !packageExists(rs, pkg);
+        String own = perhapsOwnCode(ws, pkg, qs);
+        if (own != null) sb.append(own);
+        if (unknownPackage) {
+            sb.append(own == null ? "No" : "Otherwise: no").append(" class at all in package ").append(pkg);
+            if (note == null) {
+                sb.append(": the library that has it is not a dependency of this project. Add the dependency to the build file first "
+                        + "(the user may need to approve it).\n");
+            } else {
+                sb.append(" in the dependency list resolved so far.\n");
+            }
+        }
+        if (own == null && (pkg == null || unknownPackage) && ws.projectClasses().classesInAnyFile()) {
+            sb.append("jnav knows the project's own classes by the names of their files: it does not find one that is declared in a file "
+                    + "with another name. If it may be the project's class, search the sources for it.\n");
         }
         if (note == null) {
             int jars = rs.index().containers().size() - 1;
@@ -566,5 +594,20 @@ public final class Lookup {
             }
         }
         return sb.toString();
+    }
+
+    /** What speaks for a class of the project that jnav cannot find for sure by the names of its files, or null. */
+    private static String perhapsOwnCode(Workspace ws, String pkg, List<Query> qs) {
+        for (Query q : qs) {
+            List<ProjectClasses.SourceFile> files = ws.projectClasses().findInAnyPackage(q.classPart());
+            if (!files.isEmpty()) {
+                return "The project itself has a source file with this name in another folder than the package you asked for:"
+                        + projectFiles(ws, files) + "If you mean this class, read the file: jnav shows only libraries (jar dependencies) and the JDK.\n";
+            }
+        }
+        Path folder = pkg == null ? null : ws.projectClasses().folderOf(pkg);
+        return folder == null ? null : "The project itself has code in package " + pkg + " (" + pathInWorkspace(ws, folder)
+                + "), but no source file of this name. If you mean a class of the project, it is declared in a file with another name, "
+                + "or not generated yet: search the project's sources for it.\n";
     }
 }

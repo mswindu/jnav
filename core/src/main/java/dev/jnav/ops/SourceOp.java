@@ -64,9 +64,9 @@ public final class SourceOp {
             classes = rs.findClasses(n);
         }
         if (classes.isEmpty()) {
-            String redirect = Lookup.projectRedirect(ws, Query.interpretations(n));
+            String redirect = Lookup.projectRedirect(ws, Query.interpretations(n), note);
             if (redirect != null) return redirect;
-            return Lookup.answer(Lookup.notFound(rs, n, Query.interpretations(n), note), note);
+            return Lookup.answer(Lookup.notFound(rs, ws, n, Query.interpretations(n), note), note);
         }
         if (classes.size() > 1) return Lookup.answer(Lookup.classList(rs, n, classes, st), note);
         ClassRef ref = rs.ref(classes.get(0));
