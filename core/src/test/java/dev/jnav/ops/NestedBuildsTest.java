@@ -99,6 +99,7 @@ class NestedBuildsTest {
 
     @Test
     void anIncludedBuildBesideTheProjectIsNamedToo() throws IOException {
+        file("side/settings.gradle", "");
         TestBuilds.buildOf(dir.resolve("app"), List.of(""), List.of("../side"));
         String answer = lookup(new Workspace(dir.resolve("app"), false), MISSING);
         assertTrue(notSearched(answer).get(0).endsWith("pass project_dir with its directory: " + dir.resolve("side")), answer);

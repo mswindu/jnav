@@ -2,6 +2,8 @@ package dev.jnav.build;
 
 import dev.jnav.TestBuilds;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -222,7 +224,7 @@ class BuildDiscoveryTest {
     /** The usual parent beside the modules, and Maven 4, which takes the folders if the POM names none. */
     @Test
     void aMavenModuleMayBeNamedByAnotherModuleOrByNobody() throws IOException {
-        file("app/pom.xml", "<project><modules><module>parent</module><module>D:/elsewhere</module></modules></project>");
+        file("app/pom.xml", "<project><modules><module>parent</module></modules></project>");
         file("app/parent/pom.xml", "<project><modules><module>../core</module><module>../parent</module></modules></project>");
         file("app/core/pom.xml", "<project/>");
         assertEquals(List.of("MAVEN app"), builds("app/core"));
@@ -233,6 +235,16 @@ class BuildDiscoveryTest {
         file("four/docs/readme.txt", "");
         assertEquals(List.of("MAVEN four"), builds("four/core"));
         assertEquals(List.of("", "core"), BuildDiscovery.modules(home.resolve("four")));
+    }
+
+    /** No path leads there from the root. Elsewhere {@code D:} is the name of a folder. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aMavenModuleOnAnotherDriveOrComputerIsLeftOut() throws IOException {
+        file("app/pom.xml", "<project><modules><module>Q:/other</module><module>//host/share/m</module><module>core</module></modules></project>");
+        file("app/core/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app"), builds("app/core"));
+        assertEquals(List.of("", "core"), BuildDiscovery.modules(home.resolve("app")));
     }
 
     /** Added by code, by a profile that is on, by another module: the text above does not say so, but the last run had them. */
