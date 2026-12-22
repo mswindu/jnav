@@ -146,6 +146,22 @@ class TrustOpTest {
         assertTrue(Trust.isTrusted(shop), a.text());
     }
 
+    /** The second is a module of the build above, so the entry of the folder alone would not allow its Gradle run. */
+    @Test
+    void theFolderScopeCoversTheBuildAboveOfAModuleInIt() throws IOException {
+        Path shop = Files.createDirectories(dir.resolve("shop"));
+        Files.writeString(shop.resolve("settings.gradle"), "include 'samples:two'");
+        Path one = gradleBuild("shop/samples/one");
+        Files.writeString(Files.createDirectories(shop.resolve("samples/two")).resolve("build.gradle"), "");
+
+        TrustOp.Answer a = TrustOp.trust(shop.resolve("samples"), TrustOp.Scope.FOLDER, false);
+
+        assertTrue(Trust.isTrusted(one), a.text());
+        assertTrue(Trust.isTrusted(gradleBuild("shop/samples/later")), a.text());
+        assertTrue(Trust.isTrusted(shop), a.text());
+        assertTrue(a.text().contains("Trusted: " + shop.toRealPath() + "\n"), a.text());
+    }
+
     @Test
     void untrustSaysWhenAParentStillCoversTheDirectory() throws IOException {
         Path one = gradleBuild("work/one");

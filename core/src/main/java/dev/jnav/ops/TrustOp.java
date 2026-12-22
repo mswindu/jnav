@@ -34,9 +34,14 @@ public final class TrustOp {
                     + "To trust the directory for builds that appear in it later: jnav trust \"" + start + "\" --folder\n");
         }
         List<Path> roots = builds.stream().map(BuildRoot::dir).toList();
-        // in a module trusting the folder alone would allow nothing: trust is checked on the root of the build above it
-        boolean inBuild = !roots.isEmpty() && !roots.get(0).startsWith(start);
-        List<Path> targets = scope == Scope.FOLDER && !inBuild ? List.of(start) : roots;
+        List<Path> above = roots.stream().filter(r -> !r.startsWith(start)).toList();
+        boolean inBuild = !above.isEmpty() && above.size() == roots.size();
+        List<Path> targets = roots;
+        if (scope == Scope.FOLDER && !inBuild) {
+            targets = new ArrayList<>(List.of(start));
+            // trusting the folder alone would not allow these: trust is checked on the root of the build above a module
+            targets.addAll(above);
+        }
         if (!evenIfTooBroad) {
             for (Path t : targets) {
                 if (Trust.tooBroad(t) != null) return refused(t);

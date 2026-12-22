@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProjectClassesTest {
@@ -31,10 +32,57 @@ class ProjectClassesTest {
         assertTrue(pc.isModule(root, "g:api:1.0.0-SNAPSHOT"));
         assertFalse(pc.isModule(root.resolve("other"), "g:api:1.0.0-SNAPSHOT"));
         assertFalse(pc.isModule(root, "org.springframework:spring-web:7.0.0"));
-        assertEquals(List.of("g.dto.PageQuery"), pc.find("PageQuery"));
-        assertEquals(List.of("g.dto.PageQuery"), pc.find("dto.PageQuery"));
-        assertEquals(List.of("g.dto.PageQuery"), pc.find("PageQuery.page"));
+        List<ProjectClasses.SourceFile> pageQuery = List.of(new ProjectClasses.SourceFile("g.dto.PageQuery", src.resolve("PageQuery.java")));
+        assertEquals(pageQuery, pc.find("PageQuery"));
+        assertEquals(pageQuery, pc.find("dto.PageQuery"));
+        assertEquals(pageQuery, pc.find("PageQuery.page"));
         assertTrue(pc.find("RestClient").isEmpty());
+    }
+
+    private ProjectClasses scan(String... files) throws IOException {
+        for (String f : files) {
+            Files.createDirectories(root.resolve(f).getParent());
+            Files.writeString(root.resolve(f), "");
+        }
+        return ProjectClasses.scan(List.of(new BuildRoot(root, BuildRoot.Kind.GRADLE)));
+    }
+
+    @Test
+    void theFilesOfAClassAreListedFromTheMainCodeToTheGeneratedOnes() throws IOException {
+        ProjectClasses pc = scan("a/build/generated/com/app/Shop.java", "b/src/androidTest/java/com/app/Shop.java",
+                "c/src/debug/java/com/app/Shop.java", "d/src/main/java/com/app/Shop.java");
+        assertEquals(List.of("d", "c", "b", "a"), pc.find("Shop").stream().map(s -> root.relativize(s.file()).getName(0).toString()).toList());
+    }
+
+    @Test
+    void foldersThatHoldNoSourcesOfTheProjectAreLeftOut() throws IOException {
+        ProjectClasses pc = scan("out/src/main/java/com/app/Shop.java", "bin/src/main/java/com/app/Shop.java",
+                ".claude/worktrees/x/src/main/java/com/app/Shop.java", "node_modules/x/src/main/java/com/app/Shop.java");
+        assertEquals(List.of(), pc.find("Shop"));
+    }
+
+    @Test
+    void theFolderOfAPackageIsFoundInGeneratedCodeToo() throws IOException {
+        ProjectClasses pc = scan("build/generated/sources/x/com/app/db/QShop.java");
+        assertEquals(root.resolve("build/generated/sources/x/com/app/db"), pc.folderOf("com.app.db"));
+        assertNull(pc.folderOf("app.d"));
+        assertNull(pc.folderOf("com.app"));
+    }
+
+    /** Another build of the workspace may use a released jar with this class. */
+    @Test
+    void theMainCodeIsThatOfOneBuild() throws IOException {
+        ProjectClasses pc = scan("a/src/main/java/com/app/Shop.java", "a/src/test/java/com/app/Stub.java");
+        assertTrue(pc.isMainClass(root.resolve("a"), "com.app.Shop"));
+        assertFalse(pc.isMainClass(root.resolve("b"), "com.app.Shop"));
+        assertFalse(pc.isMainClass(root.resolve("a"), "com.app.Stub"));
+    }
+
+    @Test
+    void aPackageOrAMethodIsNotTakenForAFile() throws IOException {
+        ProjectClasses pc = scan("src/main/java/com/app/Shop.java");
+        assertEquals(1, pc.findInAnyPackage("org.other.Shop").size());
+        assertEquals(List.of(), pc.findInAnyPackage("org.other.shop"));
     }
 
     /** POMs are read before the user trusts the project. */

@@ -245,6 +245,21 @@ class GradleResolverTest {
                 new Artifact("g:second:1", second, null, Artifact.MAIN_RUNTIME, "runtimeClasspath")), res.artifacts());
     }
 
+    /** The files have numbers for names ({@code :a:b} and {@code :a_b} once shared one), but the order decides which jar wins. */
+    @Test
+    void projectsAreReadInTheOrderOfTheirPaths() throws IOException {
+        Path out = Files.createDirectories(dir.resolve("out"));
+        List<String> paths = List.of(":b", ":", ":a_b", ":a:b", ":a");
+        for (int i = 0; i < paths.size(); i++) {
+            String name = "of" + paths.get(i).replace(':', '-');
+            Files.writeString(out.resolve(i + ".tsv"), line("PROJECT", paths.get(i), dir.toString()) + line("CONF", "compileClasspath")
+                    + line("ART", "g:" + name + ":1", file(name + ".jar").toString()));
+        }
+        Resolution res = new Resolution();
+        assertEquals(5, GradleResolver.parseOutput(out, res, dir));
+        assertEquals(List.of("g:of-:1", "g:of-a:1", "g:of-a-b:1", "g:of-a_b:1", "g:of-b:1"), res.artifacts().stream().map(Artifact::coords).toList());
+    }
+
     /** Of two jars with the same class the compiler takes the first one. */
     @Test
     void theOrderOfTheClasspathIsKept() throws IOException {
@@ -313,6 +328,18 @@ class GradleResolverTest {
                 Rule.writes("", projectFile(), jars() + NO_TOOLCHAIN));
         assertEquals(4, gradle.calls().size(), gradle.calls().toString()); // each of the two attempts without the option too
         for (String call : gradle.calls()) assertTrue(call.contains("--no-scan"), call);
+    }
+
+    /** Gradle refuses {@code --no-configuration-cache} in a project that turned Isolated Projects on. */
+    @Test
+    void everyRunOfGradleTurnsIsolatedProjectsOff() throws IOException {
+        resolve(Rule.fails("--no-configuration-cache", "> Unknown command-line option '--no-configuration-cache'.\n"),
+                Rule.writes("", projectFile(), jars("lib")));
+        assertEquals(2, gradle.calls().size(), gradle.calls().toString());
+        for (String call : gradle.calls()) {
+            assertTrue(call.contains("-Dorg.gradle.isolated-projects=false"), call);
+            assertTrue(call.contains("-Dorg.gradle.unsafe.isolated-projects=false"), call); // the name in older versions
+        }
     }
 
     @Test

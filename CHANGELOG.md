@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A class of the project itself was called a missing dependency ("Add the dependency to the build file") unless it was a `.java`
+  file in `src/main/java`. Now jnav answers with the path of the file for Kotlin, Scala and Groovy, for tests and other source sets, and
+  for generated code, also for a file created after the start of the server. If only the name of the file or the package fits, the
+  answer names it before it advises to add a dependency.
+- A dependency added in some files was not noticed until `jnav cache clean`, and jnav said for sure that its classes do not exist:
+  convention plugins of included builds outside `buildSrc` and `build-logic`, `versions.properties` (refreshVersions), JSON, YAML,
+  TOML and properties files that a build script reads, POMs with a name of their own, build files outside the project, modules in a
+  folder named `build`, `target` or `out`.
+- Gradle: of two projects such as `:a:b` and `:a_b` one lost its dependencies.
+- Gradle: projects with Isolated Projects turned on could not be resolved ("Configuration Cache cannot be disabled when Isolated
+  Projects is enabled").
+- `project_dir` of a module works when the folder above it has no build file (`core/network` in many Android projects), and so
+  does the folder of such modules.
+
+After the update each Gradle build is resolved once more.
+
 ## [0.7.0] - 2026-12-21
 
 A security release: please update, above all on Windows. Then run `jnav cache clean` once (see *Passwords* below) and

@@ -24,6 +24,9 @@ def jnavOneLine = { Throwable e ->
     m.length() > 700 ? m.substring(0, 700) : m
 }
 
+// One file per project, named by a number: the paths :a:b and :a_b would give the same file name.
+def jnavFiles = new java.util.concurrent.atomic.AtomicInteger()
+
 allprojects { p ->
     if (jnavJvm != null) {
         // The target JVM of classpaths comes from the compile task, which asks the toolchain for a JDK.
@@ -40,6 +43,7 @@ allprojects { p ->
     }
     p.tasks.register('jnavDeps') { t ->
         def projectPath = p.path
+        def fileName = "${jnavFiles.incrementAndGet()}.tsv"
         def projectDir = p.projectDir.absolutePath
         def deps = p.dependencies
         // Java release the main code compiles for: JDK APIs newer than it must not be suggested.
@@ -82,7 +86,6 @@ allprojects { p ->
             }
         }
         t.doLast {
-            def fileName = (projectPath == ':' ? 'root' : projectPath.replace(':', '_')) + '.tsv'
             def ids = new LinkedHashSet()
             new File(jnavOut, fileName).withWriter('UTF-8') { w ->
                 w.write("PROJECT\t${projectPath}\t${projectDir}\n")

@@ -75,9 +75,15 @@ outside it in paths become `?`; this does not stop jnav from finding the errors.
 - `Note: results may be incomplete` — some dependencies are not resolved yet (build failed, directory not trusted,
   resolution still running, or build files just changed), or a jar the build names by file does not exist. A negative
   answer **without** this note means the class is not on the project's classpath.
-- Classes of the project itself are not indexed: jnav answers with the path to their source file.
-- Not covered, without a note: directories of class files (`files("build/classes")`), Android libraries (`.aar`), and a jar
-  added later to a `fileTree` directory outside the build or in its `build/` (`jnav cache clean` makes jnav look again).
+- Classes of the project itself are not indexed: jnav answers with the path to their source file. It finds the file by its
+  name, for tests and generated code too, in the usual folders: `src/<source set>/java` (or `kotlin`, `scala`, `groovy`),
+  `build/generated*`, `target/generated*`. Two kinds of classes it does not find: those in other folders (`src/com/app`), and
+  those declared in a file with another name, as is common in Kotlin and Scala. If the project has code in Kotlin, Scala or
+  Groovy besides tests, the answer mentions the second kind.
+- Not covered, without a note: directories of class files (`files("build/classes")`) and Android libraries (`.aar`). Changes
+  that jnav does not notice until `jnav cache clean`: a jar added to a `fileTree` directory outside the build or in its
+  `build/`, and versions that a Gradle script reads from a `.txt` or `.xml` file, from a file outside the build or larger than
+  1 MB, from one whose name it puts together, or if the script writes files too.
 
 ## Which project a tool call uses
 

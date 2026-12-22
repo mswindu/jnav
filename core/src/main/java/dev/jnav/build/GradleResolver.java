@@ -89,6 +89,9 @@ public final class GradleResolver {
         cmd.add("--continue");
         cmd.add("--no-scan"); // Develocity may be set up to send a report of every build; every Gradle the init script needs has it
         if (ccFlag) cmd.add("--no-configuration-cache");
+        // A project with Isolated Projects on refuses that option. The second is the name in older versions.
+        cmd.add("-Dorg.gradle.isolated-projects=false");
+        cmd.add("-Dorg.gradle.unsafe.isolated-projects=false");
         cmd.add("-I");
         cmd.add(init.toString());
         cmd.add("-PjnavOut=" + outDir);
@@ -102,9 +105,10 @@ public final class GradleResolver {
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(outDir, "*.tsv")) {
             ds.forEach(files::add);
         }
-        files.sort(Comparator.comparing(p -> p.getFileName().toString().equals("root.tsv") ? "" : p.getFileName().toString()));
         List<List<String>> projects = new ArrayList<>();
         for (Path f : files) projects.add(Files.readAllLines(f, StandardCharsets.UTF_8));
+        // The first jar with a class wins, so the order must be the same in every run. The first line names the project.
+        projects.sort(Comparator.comparing(lines -> lines.isEmpty() ? "" : lines.get(0)));
         Set<Path> ownJars = ownJars(projects);
         List<Path> roots = List.of(root.toAbsolutePath().normalize(), realPath(root)); // Gradle may report either
         for (List<String> lines : projects) {

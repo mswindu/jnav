@@ -127,6 +127,7 @@ public final class Workspace {
     });
     private final Object settled = new Object();
     private volatile ProjectClasses projectClasses;
+    private volatile long nextSourceScan;
     private volatile boolean started;
     private volatile long lastCheck;
     private volatile long nextDiscovery;
@@ -412,8 +413,8 @@ public final class Workspace {
     /**
      * Whether a build's list differs from the one the index was built from. A resolution that ends with the same list
      * object (untrusted or failed without a list, or a failure that keeps the current list) skips the rebuild; the
-     * project's own classes are then not rescanned either, which only a rebuild does. A list read again from the cache
-     * is a new object and rebuilds.
+     * project's own classes are then rescanned only for an answer that does not find a class ({@link #rescanSources}).
+     * A list read again from the cache is a new object and rebuilds.
      */
     private boolean indexOutdated() {
         if (indexed == null) return true;
@@ -439,11 +440,28 @@ public final class Workspace {
         ProjectClasses pc = projectClasses;
         if (pc == null) {
             synchronized (this) {
-                if (projectClasses == null) projectClasses = ProjectClasses.scan(roots(builds));
+                if (projectClasses == null) scanSources(builds);
                 pc = projectClasses;
             }
         }
         return pc;
+    }
+
+    /**
+     * Looks again for the project's source files, for an answer that a class does not exist: one that was written or generated
+     * since the index was built is not a missing dependency. Like {@link #discover}, takes a small part of the time at most.
+     */
+    public void rescanSources() {
+        if (System.currentTimeMillis() < nextSourceScan) return;
+        nextSourceScan = Long.MAX_VALUE; // calls at the same time go on with the last scan
+        scanSources(builds);
+    }
+
+    private void scanSources(List<BuildState> builds) {
+        long t0 = System.currentTimeMillis();
+        projectClasses = ProjectClasses.scan(roots(builds));
+        long end = System.currentTimeMillis();
+        nextSourceScan = end - t0 > MAX_DISCOVERY_MS ? Long.MAX_VALUE : end + Math.max(RECHECK_MS, DISCOVERY_SHARE * (end - t0));
     }
 
     private static List<BuildRoot> roots(List<BuildState> builds) {
@@ -456,6 +474,7 @@ public final class Workspace {
     void forgetLastCheck() {
         lastCheck = 0;
         nextDiscovery = 0;
+        nextSourceScan = 0;
     }
 
     int indexBuilds() {
@@ -465,7 +484,7 @@ public final class Workspace {
     private synchronized void rebuildIndex() {
         indexBuilds.incrementAndGet();
         List<BuildState> builds = this.builds;
-        projectClasses = ProjectClasses.scan(roots(builds));
+        scanSources(builds);
         List<Container> cs = new ArrayList<>();
         cs.add(JdkContainer.get());
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
@@ -509,14 +528,14 @@ public final class Workspace {
     }
 
     /**
-     * Classes of the jar whose sources are in the build: a jar the build makes of its own code (a fat jar) may be older
-     * than the sources, and questions about project code are answered with the source file.
+     * Classes of the jar whose sources are in the main code of the build: a jar the build makes of its own code (a fat jar) may
+     * be older than the sources, and questions about project code are answered with the source file. Not classes of tests: a
+     * stub there with the name of a library class must not hide the library.
      */
     private Set<String> ownClasses(BuildState b, Container jar) {
         Set<String> own = new HashSet<>();
         for (String internal : jar.classNames()) {
-            Path source = projectClasses.file(internal.replaceFirst("\\$.*", "").replace('/', '.'));
-            if (source != null && source.startsWith(b.root.dir())) own.add(internal);
+            if (projectClasses.isMainClass(b.root.dir(), internal.replaceFirst("\\$.*", "").replace('/', '.'))) own.add(internal);
         }
         return own;
     }

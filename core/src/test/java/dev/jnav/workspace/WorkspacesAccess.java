@@ -17,6 +17,11 @@ public final class WorkspacesAccess {
         ResolvedBuild run(Path root, String key) throws IOException;
     }
 
+    /** The next call looks at the project again, as it does some seconds after the last one. */
+    public static void forgetLastCheck(Workspace ws) {
+        ws.forgetLastCheck();
+    }
+
     public static Workspaces with(FakeTool tool) {
         return new Workspaces(false, (root, key, work) -> tool.run(root.dir(), key));
     }

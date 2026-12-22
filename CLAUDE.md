@@ -50,10 +50,10 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `Main` — CLI entry and command dispatch. `mcp/McpServer` — stdio JSON-RPC: tools, plus `roots/list`
     to the client for the default project folder.
   - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
-    "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes
-    (never indexed as dependencies; lookups redirect to the source file).
+    "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes of all source sets
+    and generated code, by file names only, contents are not read (never indexed as dependencies; lookups redirect to the source file).
   - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs` (cache key =
-    hash of build files, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
+    hash of build files, plugin code of included builds and data files that scripts read, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
     paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`),
     `GradleResolver` (runs `resources/jnav/gradle-init.gradle`; a jar named by file, `Artifact.file`, stays in the list when it
     does not exist: `ResolvedBuild.absentJars` is checked when the index is built and makes answers incomplete),

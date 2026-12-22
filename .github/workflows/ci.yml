@@ -126,7 +126,12 @@ jobs:
             node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               --expect "From: app/libs/local-greeting.jar" --expect "From: app/extra/tree-greeting.jar" \
               --expect "WARNING: reversed appeared in Java 21 and is NOT available in Java 17" \
-              "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed" "LocalGreeting.greet" "TreeGreeting.greet"
+              --expect "From: javax.inject:javax.inject:1" --expect "From: org.opentest4j:opentest4j:1.3.0" \
+              "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed" "LocalGreeting.greet" "TreeGreeting.greet" \
+              "javax.inject.Inject" "org.opentest4j.AssertionFailedError"
+            # a module below a folder without a build file belongs to the build above
+            node "$JNAV_LAUNCHER" lookup "javax.inject.Inject" --project testprojects/workspace/repositories/gradle-kts/tools/text \
+              | grep -F "From: javax.inject:javax.inject:1 (build: gradle-kts)"
             node tools/mcp-smoke.mjs --strict --roots --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               "RestClient.Builder.baseUrl"
             # the fixture's platform module has no repositories, and that is no gap; in a module with code it is one
