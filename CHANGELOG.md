@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names the builds that were not searched (`Not searched:`), also Maven modules of a profile that is off. A build without a
   wrapper uses the nearest one above it, if that folder is trusted too.
 - Maven: a released version of one of the project's own modules, used by another module, was called a missing dependency.
+- Modules of one build may use different versions of a library and compile for different Java releases. jnav mixed them up: `has no
+  member` said nothing of a version that has it, the advice to pass `project_dir` named the directory just searched, and a JDK
+  method was `NOT available in Java 11` for all modules if one of them compiles for 11, or if just a parent POM without code
+  says so. Now the answers name the modules of each version and release, and `project_dir` of a module shows the library as
+  this module sees it, also in `java_source`. A class that moved to another library (`net.jpountz.lz4` to `org.lz4`) is
+  shown from the one that the module uses.
+- Maven: the Java release that a profile sets was ignored; now Maven itself tells it. Android modules were judged by the release of
+  other modules.
+- `project_dir` of a Gradle module without a build file showed the build of a sample inside its folder (`streams` in Kafka).
+- A jar in a folder beside thousands of others slowed the first look at its code by seconds.
 - For a class that both a dependency and the project's main code have, `java_lookup` and `java_source` say first where the
   project's own source is: the code of the jar may be older.
 

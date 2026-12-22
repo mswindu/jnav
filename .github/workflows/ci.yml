@@ -125,13 +125,20 @@ jobs:
             [ "$code" -eq 2 ]
             node tools/mcp-smoke.mjs --strict --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               --expect "From: app/libs/local-greeting.jar" --expect "From: app/extra/tree-greeting.jar" \
-              --expect "WARNING: reversed appeared in Java 21 and is NOT available in Java 17" \
+              --expect "WARNING: reversed appeared in Java 21 and is NOT available in Java 11 or 17, which the modules of this project compile for" \
               --expect "From: javax.inject:javax.inject:1" --expect "From: org.opentest4j:opentest4j:1.3.0" \
               "RestClient.Builder.baseUrl" "TimeUnit" "List.reversed" "LocalGreeting.greet" "TreeGreeting.greet" \
               "javax.inject.Inject" "org.opentest4j.AssertionFailedError"
             # a module below a folder without a build file belongs to the build above
             node "$JNAV_LAUNCHER" lookup "javax.inject.Inject" --project testprojects/workspace/repositories/gradle-kts/tools/text \
               | grep -F "From: javax.inject:javax.inject:1 (build: gradle-kts)"
+            # this module has a Java release and a version of a library of its own
+            node "$JNAV_LAUNCHER" lookup "Stream.toList" --project testprojects/workspace/repositories/gradle-kts/tools/text \
+              | grep -F "NOT available in Java 11, which module tools/text compiles for"
+            node "$JNAV_LAUNCHER" lookup "JsonNode.requiredAt" --project testprojects/workspace/repositories/gradle-kts/tools/text \
+              | grep -F "Another version in this project has it: com.fasterxml.jackson.core:jackson-databind:2.22.4, used by module app."
+            node "$JNAV_LAUNCHER" lookup "JsonNode.requiredAt" --project testprojects/workspace/repositories/gradle-kts/app \
+              | grep -F "From: com.fasterxml.jackson.core:jackson-databind:2.22.4"
             # an included build is searched only when asked for, and the answer for the build around it says so
             node "$JNAV_LAUNCHER" lookup "org.apache.commons.cli.Option" --project testprojects/workspace/repositories/gradle-kts \
               | grep -F "Not searched: convention, a build of its own"

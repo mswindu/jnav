@@ -17,6 +17,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -102,6 +103,19 @@ class MainTest {
     }
 
     // ---- answers ----
+
+    /** Without it the next command would be about the whole project, where another version of the library may be shown. */
+    @Test
+    void theCommandsInAnAnswerForOneModuleNameItsDirectory() throws IOException {
+        Path app = dir.resolve("app");
+        TestBuilds.buildOf(app, List.of("a", "b"), List.of(), TestBuilds.mainDep("org.lib:lib:1.0", dir.resolve("repo/lib-1.0.jar")));
+        String a = Files.createDirectories(app.resolve("a")).toString();
+        String shown = " --project \"" + a.replace('\\', '/') + "\"";
+        assertTrue(answer("lookup", "org.lib.Greeter.helo", "--project", a).contains("jnav lookup \"org.lib.Greeter\"" + shown));
+        assertTrue(answer("source", "org.lib.Greeter", "1", "2", "--project", a).contains("jnav source \"org.lib.Greeter\" 3 "));
+        assertTrue(answer("source", "org.lib.Greeter", "1", "2", "--project", a).contains(shown));
+        assertFalse(answer("lookup", "org.lib.Greeter.helo", "--project", app.toString()).contains("--project"));
+    }
 
     @Test
     void lookupReadsOptionsInAnyPlaceAndTheQueryFromSeveralWords() {

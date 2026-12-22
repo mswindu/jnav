@@ -5,6 +5,7 @@ import dev.jnav.index.Container;
 import dev.jnav.workspace.Workspace;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -64,12 +65,13 @@ final class LibraryOutline {
      * Null if the query names neither a library nor a package; coordinates always get an answer. {@code note}: what is
      * missing from the dependency list, see {@link Lookup#withNote}.
      */
-    static String run(ClassIndex ix, Workspace ws, String query, String note, Style st) {
+    static String run(Resolver rs, Workspace ws, String query, String note, Style st) {
+        ClassIndex ix = rs.index();
         String q = withoutJar(Query.stripWrapping(query.trim()));
         List<Container> libraries = libraries(ix, q);
-        if (!libraries.isEmpty()) return library(ix, q, libraries, st);
+        if (!libraries.isEmpty()) return library(rs, q, libraries, st);
         if (isCoordinates(q)) return noLibrary(ix, q, note) + Lookup.notSearched(ws);
-        return packageClasses(ix, q.replace('/', '.').replaceFirst("[.*]+$", ""), st);
+        return packageClasses(rs, q.replace('/', '.').replaceFirst("[.*]+$", ""), st);
     }
 
     // ---- libraries ----
@@ -95,24 +97,24 @@ final class LibraryOutline {
         return name.toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
-    private static String library(ClassIndex ix, String q, List<Container> found, Style st) {
+    private static String library(Resolver rs, String q, List<Container> found, Style st) {
         Set<String> names = new LinkedHashSet<>();
         for (Container c : found) names.add(Coordinates.of(c.label()).library());
         // two jars of one path are in two builds: no versions of one library, as their paths tell nothing about that
         boolean samePath = names.size() == 1 && found.size() > 1 && Coordinates.of(found.get(0).label()).isPath();
         if (samePath) {
             StringBuilder sb = new StringBuilder(found.size() + " libraries are named '" + q + "'. Pass project_dir with the directory of the build you need:\n");
-            for (Container c : found) sb.append("- ").append(ix.where(c)).append('\n');
+            for (Container c : found) sb.append("- ").append(rs.index().where(c)).append('\n');
             return sb.toString();
         }
         if (names.size() > 1) {
             StringBuilder sb = new StringBuilder(names.size() + " libraries are named '" + q + "'. Call again with the full name of the one you need:\n");
-            for (Container c : found) sb.append("- ").append(ix.where(c)).append('\n');
+            for (Container c : found) sb.append("- ").append(rs.index().where(c)).append('\n');
             return sb.append("Example: ").append(st.lookup(names.iterator().next())).append('\n').toString();
         }
 
         String version = q.contains(":") ? Coordinates.of(q).version() : "";
-        Container shown = found.get(0);
+        Container shown = rs.preferred(found);
         for (Container c : found) if (Coordinates.of(c.label()).version().equals(version)) shown = c;
         String shownVersion = Coordinates.of(shown.label()).version();
 
@@ -120,10 +122,12 @@ final class LibraryOutline {
         if (!version.isEmpty() && !version.equals(shownVersion)) {
             sb.append("The project uses version ").append(shownVersion).append(" of this library, not ").append(version).append(".\n");
         }
-        sb.append("Library ").append(ix.where(shown)).append('\n');
+        sb.append("Library ").append(rs.index().where(shown)).append('\n');
+        String notUsed = LibraryVersions.notUsedHere(rs, shown);
+        if (notUsed != null) sb.append(notUsed);
         List<String> others = new ArrayList<>();
-        for (Container c : found) if (c != shown) others.add(ix.where(c));
-        if (!others.isEmpty()) sb.append("Other versions in this workspace: ").append(String.join("; ", others)).append('\n');
+        for (Container c : found) if (c != shown) others.add(LibraryVersions.describe(rs, c));
+        if (!others.isEmpty()) sb.append("Other versions in this workspace: ").append(Lookup.firstOf(others, 10)).append('\n');
         sb.append(resources(shown, st));
 
         List<String> classes = new ArrayList<>();
@@ -157,14 +161,19 @@ final class LibraryOutline {
 
     // ---- packages ----
 
-    private static String packageClasses(ClassIndex ix, String pkg, Style st) {
+    private static String packageClasses(Resolver rs, String pkg, Style st) {
         if (pkg.isEmpty()) return null;
-        List<String> classes = ix.allNames().stream().filter(n -> n.startsWith(pkg + ".")).toList();
-        Map<String, List<String>> byPackage = byPackage(classes);
+        Map<Container, List<String>> byJar = new LinkedHashMap<>();
+        for (String n : rs.index().allNames()) {
+            if (n.startsWith(pkg + ".")) byJar.computeIfAbsent(rs.ref(n).container(), k -> new ArrayList<>()).add(n);
+        }
+        // a class that only another version of the library has would not compile in the module asked about
+        if (rs.modules().narrowed()) byJar.keySet().removeIf(c -> LibraryVersions.usedInstead(rs, c) != null);
+        Map<String, List<String>> byPackage = byPackage(byJar.values().stream().flatMap(List::stream).toList());
         if (byPackage.isEmpty()) return null;
 
         Set<String> from = new LinkedHashSet<>();
-        for (String n : classes) from.add(ix.where(ix.primary(n).container()));
+        for (Container c : byJar.keySet()) from.add(rs.index().where(c));
         List<String> sources = from.stream().sorted().toList();
         return "Package " + pkg + "\nFrom: " + String.join("; ", sources.subList(0, Math.min(5, sources.size())))
                 + (sources.size() > 5 ? "; ... " + (sources.size() - 5) + " more" : "") + '\n'

@@ -528,7 +528,7 @@ class WorkspaceTest {
             runs.add(root.dir());
             ResolvedBuild b = root.dir().equals(it) ? list(root.dir(), key, d) : list(root.dir(), key);
             return new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), b.error(), b.notes(), b.javaRelease(),
-                    b.hint(), null, false, List.of(""), List.of());
+                    b.hint(), null, false, List.of(new ResolvedBuild.Module("", null, false)), List.of());
         };
         try {
             Trust.add(app);

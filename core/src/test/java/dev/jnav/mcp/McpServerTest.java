@@ -119,6 +119,18 @@ class McpServerTest {
         return "{\"query\": \"Greeter\", \"project_dir\": " + json(projectDir) + "}";
     }
 
+    /** Without it the next call would be about the whole project, where another version of the library may be shown. */
+    @Test
+    void theCallsInAnAnswerForOneModuleNameItsDirectory() throws IOException {
+        Path app = dir.resolve("app");
+        TestBuilds.buildOf(app, List.of("a", "b"), List.of(), TestBuilds.mainDep("org.lib:lib:1.0", fixture.resolve("repo/lib-1.0.jar")));
+        Path a = Files.createDirectories(app.resolve("a"));
+        String shown = ", project_dir=\"" + a.toString().replace('\\', '/') + "\")";
+        String query = "{\"query\": \"Greeter.helo\", \"project_dir\": ";
+        assertTrue(call("java_lookup", query + json(a) + "}").toString().replace("\\", "").contains(shown));
+        assertFalse(call("java_lookup", query + json(app) + "}").toString().contains("project_dir"));
+    }
+
     @Test
     void garbageIsCollectedAfterTheReplyOnceNoCallRuns() throws Exception {
         BlockingQueue<Integer> repliesBeforeCollection = new LinkedBlockingQueue<>();

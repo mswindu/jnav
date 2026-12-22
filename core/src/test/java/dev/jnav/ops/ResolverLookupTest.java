@@ -1,5 +1,6 @@
 package dev.jnav.ops;
 
+import dev.jnav.TestBuilds;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.JdkApi;
 import dev.jnav.index.JdkContainer;
@@ -77,8 +78,9 @@ class ResolverLookupTest {
     @Test
     void jdkMembersNewerThanTheProjectTargetAreMarked() throws Exception {
         assumeTrue(JdkApi.get().available() && JdkApi.get().current() >= 21, "needs ct.sym");
+        TestBuilds.buildForJava(dir, 17);
         Workspace ws = new Workspace(dir, false);
-        Resolver rs = new Resolver(ws.index(Duration.ZERO), 17);
+        Resolver rs = new Resolver(ws.index(Duration.ofSeconds(30)), ws.modules());
         Resolver.MemberMatch reversed = rs.findMember(rs.ref("java.util.List"), "reversed");
         assertTrue(rs.methodLine(reversed.methods().get(0)).contains("Java 21+: NOT available in Java 17"));
         Resolver.MemberMatch of = rs.findMember(rs.ref("java.util.List"), "of");

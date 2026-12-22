@@ -2,6 +2,7 @@ package dev.jnav.ops;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.build.Artifact;
+import dev.jnav.build.ResolvedBuild;
 import dev.jnav.config.Trust;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ZipsAccess;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,6 +51,18 @@ class StatusOpTest {
         assertTrue(out.contains("    jars: 1, with sources from the build: 0"), out);
         assertTrue(out.contains("Index: "), out);
         assertFalse(out.contains("results may be incomplete"), out);
+    }
+
+    @Test
+    void theReleaseOfEachModuleIsShownAndWhichModuleTheAnswersAreFor() throws IOException {
+        Path build = dir.resolve("build");
+        TestBuilds.buildOfModules(build, List.of(new ResolvedBuild.Module("", 25, true), new ResolvedBuild.Module("a", 11, false),
+                new ResolvedBuild.Module("b", 17, false), new ResolvedBuild.Module("c", 17, false)), List.of(), artifact());
+        String all = status(build);
+        assertTrue(all.contains("    compiles for Java: 11 (a), 17 (b, c)\n") || all.contains("    compiles for Java: 11 (module a), 17 (modules b, c)\n"), all);
+        assertFalse(all.contains("Answers here are for"), all);
+        String one = status(Files.createDirectories(build.resolve("b")));
+        assertTrue(one.contains("Answers here are for module b: its versions of libraries and its Java release, 17\n"), one);
     }
 
     @Test

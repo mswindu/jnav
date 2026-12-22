@@ -96,7 +96,7 @@ public final class ClasspathCache {
 
     private static String json(BuildRoot root, ResolvedBuild b) {
         return GSON.toJson(new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), b.error(),
-                b.notes(), b.javaRelease(), b.hint(), realPath(root.dir()), b.local(), b.projects(), b.includedBuilds()));
+                b.notes(), b.javaRelease(), b.hint(), realPath(root.dir()), b.local(), b.modules(), b.includedBuilds()));
     }
 
     /** When the entry for the key last changed, or 0 if there is none: lets an untrusted build notice a new one. */
@@ -170,7 +170,7 @@ public final class ClasspathCache {
             String jar = move(a.jar(), from, to);
             if (jar == null) return null;
             if (a.file()) { // it may be missing in one copy and not in another: whoever uses the list looks
-                artifacts.add(jar.equals(a.jar()) ? a : new Artifact(a.coords(), jar, null, a.rank(), a.scope(), true));
+                artifacts.add(jar.equals(a.jar()) ? a : a.withFiles(jar, null));
                 continue;
             }
             Path file = Path.of(jar);
@@ -182,15 +182,15 @@ public final class ClasspathCache {
             if (sources != null && (!sources.equals(a.sources()) && NetworkPaths.leadsAway(Path.of(sources), to)
                     || !NetworkPaths.isFile(Path.of(sources)))) sources = null;
             artifacts.add(jar.equals(a.jar()) && Objects.equals(sources, a.sources())
-                    ? a : new Artifact(a.coords(), jar, sources, a.rank(), a.scope()));
+                    ? a : a.withFiles(jar, sources));
         }
         if (from.isEmpty()) {
             return artifacts.equals(b.artifacts()) ? b : new ResolvedBuild(b.root(), b.key(), b.timestamp(), artifacts,
-                    b.failures(), b.error(), b.notes(), b.javaRelease(), b.hint(), b.realRoot(), b.local(), b.projects(), b.includedBuilds());
+                    b.failures(), b.error(), b.notes(), b.javaRelease(), b.hint(), b.realRoot(), b.local(), b.modules(), b.includedBuilds());
         }
         return new ResolvedBuild(to.toString(), b.key(), b.timestamp(), artifacts, texts(b.failures(), from, to),
                 text(b.error(), from, to), texts(b.notes(), from, to), b.javaRelease(), text(b.hint(), from, to), null,
-                b.local(), b.projects(), b.includedBuilds());
+                b.local(), b.modules(), b.includedBuilds());
     }
 
     private static boolean sameRoot(ResolvedBuild b, BuildRoot root) {

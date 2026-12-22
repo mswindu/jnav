@@ -23,6 +23,31 @@ class MavenTargetTest {
         Files.writeString(dir.resolve("pom.xml"), "<project>" + body + "</project>");
     }
 
+    private static List<ResolvedBuild.Module> modules(Path project, Path localRepo, String... folders) {
+        Resolution res = new Resolution();
+        for (String folder : folders) res.module(project.resolve(folder).toString()).pom = project.resolve(folder).resolve("pom.xml");
+        MavenTarget.read(res.modules, localRepo);
+        return res.modules(project);
+    }
+
+    private List<Integer> releases(String... folders) {
+        return modules(root, root.resolve("repo"), folders).stream().map(ResolvedBuild.Module::javaRelease).toList();
+    }
+
+    /** Of the only module of a build. */
+    private static Integer release(Path project, Path localRepo) {
+        return modules(project, localRepo, "").get(0).javaRelease();
+    }
+
+    /** A list of versions often has a parent of its own, with the Java of another decade. */
+    @Test
+    void aModuleWithoutCodeHasNoRelease() throws IOException {
+        pom(root, "<artifactId>x</artifactId><packaging>pom</packaging><properties><maven.compiler.release>7</maven.compiler.release></properties>");
+        pom(root.resolve("app"), "<artifactId>app</artifactId><properties><maven.compiler.release>17</maven.compiler.release></properties>");
+        assertEquals(List.of(new ResolvedBuild.Module("", null, true), new ResolvedBuild.Module("app", 17, false),
+                new ResolvedBuild.Module("gone", null, false)), modules(root, root.resolve("repo"), "", "app", "gone"));
+    }
+
     @Test
     void releaseFromParentPropertiesAndCompilerPlugin() throws IOException {
         pom(root, "<groupId>g</groupId><artifactId>parent</artifactId><version>1</version>"
@@ -31,16 +56,16 @@ class MavenTargetTest {
         pom(root.resolve("b"), "<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>b</artifactId>"
                 + "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
                 + "<configuration><release>17</release></configuration></plugin></plugins></build>");
-        assertEquals(17, MavenTarget.of(root, root.resolve("repo"))); // the lowest module wins
+        assertEquals(List.of(21, 17), releases("a", "b"));
     }
 
     @Test
     void legacyTargetAndUnknown() throws IOException {
         pom(root, "<artifactId>x</artifactId><properties><maven.compiler.target>1.8</maven.compiler.target></properties>");
-        assertEquals(8, MavenTarget.of(root, root.resolve("repo")));
+        assertEquals(8, release(root, root.resolve("repo")));
         Path other = root.resolve("none");
         pom(other, "<artifactId>y</artifactId>");
-        assertNull(MavenTarget.of(other, root.resolve("repo")));
+        assertNull(release(other, root.resolve("repo")));
     }
 
     @Test
@@ -58,7 +83,7 @@ class MavenTargetTest {
         List<Artifact> as = res.artifacts();
         assertEquals(Artifact.TEST_RUNTIME, as.get(0).rank());
         assertEquals("testRuntimeClasspath", as.get(0).scope());
-        assertEquals(8, res.javaRelease);
+        assertEquals(List.of(new ResolvedBuild.Module("", 17, false), new ResolvedBuild.Module("app", 8, false)), res.modules(Path.of("/x")));
     }
 
     /** As with {@code spring-boot-starter-parent}: the parent is no file of the project. */
@@ -73,11 +98,11 @@ class MavenTargetTest {
                 + "<maven.compiler.release>${java.version}</maven.compiler.release></properties></project>");
         Path app = root.resolve("app");
         pom(app, parent.formatted("starter") + "<artifactId>app</artifactId>");
-        assertEquals(17, MavenTarget.of(app, repo));
+        assertEquals(17, release(app, repo));
         // the project's own property wins
         pom(app, parent.formatted("starter") + "<artifactId>app</artifactId><properties><java.version>21</java.version></properties>");
-        assertEquals(21, MavenTarget.of(app, repo));
-        assertNull(MavenTarget.of(app, root.resolve("empty-repo")), "an unknown parent may set it: no claim");
+        assertEquals(21, release(app, repo));
+        assertNull(release(app, root.resolve("empty-repo")), "an unknown parent may set it: no claim");
     }
 
     @Test
@@ -85,7 +110,7 @@ class MavenTargetTest {
         pom(root, "<artifactId>other</artifactId><properties><maven.compiler.release>8</maven.compiler.release></properties>");
         Path app = root.resolve("app");
         pom(app, "<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>app</artifactId>");
-        assertNull(MavenTarget.of(app, root.resolve("repo")));
+        assertNull(release(app, root.resolve("repo")));
     }
 
     @Test
@@ -94,12 +119,12 @@ class MavenTargetTest {
         String parent = "<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>app</artifactId>";
         pom(root, "<artifactId>parent</artifactId><build><pluginManagement>" + plugin.formatted("11") + "</pluginManagement></build>");
         pom(root.resolve("app"), parent);
-        assertEquals(11, MavenTarget.of(root.resolve("app"), root.resolve("repo")));
+        assertEquals(11, release(root.resolve("app"), root.resolve("repo")));
         // nearer to the code wins
         pom(root, "<artifactId>parent</artifactId><build><pluginManagement>" + plugin.formatted("11") + "</pluginManagement>" + plugin.formatted("17") + "</build>");
-        assertEquals(17, MavenTarget.of(root.resolve("app"), root.resolve("repo")));
+        assertEquals(17, release(root.resolve("app"), root.resolve("repo")));
         pom(root.resolve("app"), parent + "<build>" + plugin.formatted("21") + "</build>");
-        assertEquals(21, MavenTarget.of(root.resolve("app"), root.resolve("repo")));
+        assertEquals(21, release(root.resolve("app"), root.resolve("repo")));
     }
 
     @Test
@@ -108,11 +133,11 @@ class MavenTargetTest {
         String app = "<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version><relativePath>%s</relativePath></parent><artifactId>app</artifactId>";
         for (String there : new String[] {"../conf", "../conf/pom.xml"}) {
             pom(root.resolve("app"), app.formatted(there));
-            assertEquals(17, MavenTarget.of(root.resolve("app"), root.resolve("repo")), there);
+            assertEquals(17, release(root.resolve("app"), root.resolve("repo")), there);
         }
         pom(root, "<artifactId>parent</artifactId><properties><maven.compiler.release>8</maven.compiler.release></properties>");
         pom(root.resolve("app"), app.formatted("")); // empty: from the repository only
-        assertNull(MavenTarget.of(root.resolve("app"), root.resolve("repo")));
+        assertNull(release(root.resolve("app"), root.resolve("repo")));
     }
 
     /** POMs are read before the user trusts the project. */
@@ -122,12 +147,12 @@ class MavenTargetTest {
         Path app = Files.createDirectories(root.resolve("app"));
         Files.writeString(app.resolve("pom.xml"), "<!DOCTYPE project [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]>"
                 + "<project><artifactId>a</artifactId><properties><maven.compiler.release>&x;</maven.compiler.release></properties></project>");
-        assertNull(MavenTarget.of(app, root.resolve("repo")));
+        assertNull(release(app, root.resolve("repo")));
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             Files.writeString(app.resolve("pom.xml"), "<!DOCTYPE project SYSTEM \"http://127.0.0.1:" + server.getLocalPort() + "/x.dtd\">"
                     + "<project><artifactId>a</artifactId><properties><maven.compiler.release>17</maven.compiler.release></properties></project>");
             server.setSoTimeout(300);
-            MavenTarget.of(app, root.resolve("repo"));
+            release(app, root.resolve("repo"));
             assertThrows(java.net.SocketTimeoutException.class, server::accept, "jnav opened a connection");
         }
     }

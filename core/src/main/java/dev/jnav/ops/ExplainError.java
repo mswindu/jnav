@@ -137,7 +137,7 @@ public final class ExplainError {
                     + "'does not override abstract method', 'cannot access'. Pass the compiler output including the "
                     + "'symbol:' and 'location:' lines.";
         }
-        Resolver rs = new Resolver(ix, ws.javaReleases());
+        Resolver rs = new Resolver(ix, ws.modules());
         TypeChoice types = new TypeChoice(rs, ws);
         StringBuilder sb = new StringBuilder();
         int n = 0;
@@ -548,8 +548,9 @@ public final class ExplainError {
         return sb.toString();
     }
 
-    private static String noSuchMember(Resolver rs, ClassModel cm, String head, Problem p, Style st) {
+    private static String noSuchMember(Resolver rs, ClassModel cm, String head, Problem p, Style st) throws IOException {
         return head + " has no member '" + p.name() + "', neither declared nor inherited.\n"
+                + LibraryVersions.elsewhere(rs, cm.ref, p.name(), null)
                 + SimilarMembers.describe(rs, cm, p.name(), CallArguments.split(p.arguments()))
                 + "All members: " + st.lookup(cm.ref.javaName()) + '\n';
     }

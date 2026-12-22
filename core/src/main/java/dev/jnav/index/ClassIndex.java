@@ -186,14 +186,6 @@ public final class ClassIndex {
         return r == null || r.isEmpty() ? null : r.get(0);
     }
 
-    /** Prefer the given container (e.g. a supertype from the same jar), else the primary. */
-    public ClassRef preferIn(String binaryName, Container preferred) {
-        for (ClassRef r : refs(binaryName)) {
-            if (r.container() == preferred) return r;
-        }
-        return primary(binaryName);
-    }
-
     public List<String> bySimpleName(String simpleLower) {
         return bySimpleLower.getOrDefault(simpleLower, List.of());
     }

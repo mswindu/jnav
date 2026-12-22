@@ -43,6 +43,7 @@ public final class SourceOp {
     /** @param find show only the lines with this text, see {@link TextSearch}; null: show the lines from..to */
     public static String run(ClassIndex ix, Workspace ws, String name, Integer from, Integer to, String find, String artifact, Style st) {
         TextSearch search = TextSearch.of(find);
+        Resolver rs = new Resolver(ix, ws.modules()); // before the note, which tells if the index was replaced meanwhile
         String note = ws.incompleteNote(ix);
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return "Empty name. Examples: " + st.source("org.springframework.web.client.RestClient")
@@ -54,12 +55,11 @@ public final class SourceOp {
         // file names as jnav prints them: org/x/Foo.java
         n = n.replaceFirst("\\.(java|class)$", "");
 
-        Resolver rs = new Resolver(ix, ws.javaReleases());
         List<String> classes = rs.findClasses(n, false);
         // libraries and packages before names in another case, as in Lookup.run
         if (classes.isEmpty() && !n.contains(".") && !LibraryOutline.isCoordinates(n)) classes = rs.findClasses(n);
         if (classes.isEmpty()) {
-            String library = LibraryOutline.run(ix, ws, n, note, st);
+            String library = LibraryOutline.run(rs, ws, n, note, st);
             if (library != null) return Lookup.answer(library, note);
             classes = rs.findClasses(n);
         }
@@ -87,9 +87,11 @@ public final class SourceOp {
         }
         String[] lines = withoutLastLineBreak(stx.lines());
         int total = lines.length;
-        String ownClass = Lookup.ownClassNote(rs, ws, ref);
+        String notes = Lookup.ownClassNote(rs, ws, ref);
+        // not again for each part of a long file
+        if (search != null || from == null) notes += LibraryVersions.note(rs, ref);
         if (search != null) {
-            String title = ownClass + stx.path + " — " + stx.originLabel() + ", from " + rs.where(ref) + "\n";
+            String title = notes + stx.path + " — " + stx.originLabel() + ", from " + rs.where(ref) + "\n";
             String matches = searched(lines, from, to, search, MAX_FOUND_CHARS, ref.topLevelBinary(), null, st);
             return Lookup.answer(title + matches + (isNone(matches) ? superclass(rs, ref, search, st) : ""), note);
         }
@@ -117,7 +119,7 @@ public final class SourceOp {
         Shown shown = show(lines, a, Math.min(b, a + MAX_LINES - 1), Lookup.MAX_CHARS);
 
         String file = ref.topLevelBinary();
-        StringBuilder sb = new StringBuilder(ownClass);
+        StringBuilder sb = new StringBuilder(notes);
         sb.append(stx.path).append(" — ").append(stx.originLabel()).append(", from ").append(rs.where(ref)).append('\n');
         sb.append("Lines ").append(a).append('-').append(shown.last()).append(" of ").append(total)
                 .append(comment > 0 ? " (1-" + comment + ": a comment, not shown)" : "").append(":\n");

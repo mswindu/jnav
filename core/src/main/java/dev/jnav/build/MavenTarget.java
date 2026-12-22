@@ -25,7 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Java release a Maven build compiles for, read from its POMs without running Maven: the
+ * Java release each module of a Maven build compiles for, read from its POMs without running Maven: the
  * maven-compiler-plugin configuration and the {@code maven.compiler.*} properties, following parent
  * POMs on disk and in the local repository (e.g. spring-boot-starter-parent sets 17 by default).
  */
@@ -34,7 +34,8 @@ final class MavenTarget {
     private static final Pattern PROP = Pattern.compile("\\$\\{([^}]+)}");
     private static final int MAX_POMS = 300;
 
-    private record Pom(Map<String, String> props, Map<String, String> compiler) {}
+    /** @param packaging null: {@code jar} */
+    private record Pom(String packaging, Map<String, String> props, Map<String, String> compiler) {}
 
     private final Map<Path, Pom> cache = new HashMap<>();
     private final Path localRepo;
@@ -43,20 +44,24 @@ final class MavenTarget {
         this.localRepo = localRepo;
     }
 
-    /** Lowest release over the build's modules, or null if no module says; parents are looked up in {@code localRepo}. */
-    static Integer of(Path root, Path localRepo) {
+    /**
+     * Adds to the modules what their POMs say of their code; parents are looked up in {@code localRepo}. A release that
+     * Maven itself told stays: it knows which profiles are active.
+     */
+    static void read(List<Resolution.Module> modules, Path localRepo) {
         MavenTarget t = new MavenTarget(localRepo);
-        Integer min = null;
-        for (Path pom : modulePoms(root)) {
-            Integer r = t.release(pom);
-            if (r != null && (min == null || r < min)) min = r;
+        for (Resolution.Module m : modules) {
+            Pom pom = t.effective(m.pom, 0);
+            if (pom == null) continue;
+            // a parent or a list of versions, often with the Java of another decade
+            m.empty = "pom".equals(pom.packaging);
+            if (m.empty) m.javaRelease = null;
+            else if (m.javaRelease == null) m.javaRelease = release(pom);
         }
-        return min;
     }
 
-    Integer release(Path pom) {
-        Pom p = effective(pom, 0);
-        if (p == null) return null;
+    /** Null if the POM and its parents do not say. */
+    private static Integer release(Pom p) {
         for (String v : new String[] {
                 p.compiler.get("release"), p.props.get("maven.compiler.release"),
                 p.compiler.get("target"), p.props.get("maven.compiler.target"),
@@ -99,7 +104,7 @@ final class MavenTarget {
                 compilerConfig(pm == null ? null : child(pm, "plugins"), compiler);
                 compilerConfig(child(build, "plugins"), compiler);
             }
-            result = new Pom(props, compiler);
+            result = new Pom(text(project, "packaging"), props, compiler);
         } catch (Exception e) {
             Log.warn("cannot read " + pom, e);
         }

@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -50,8 +51,12 @@ class MavenProbeTest {
     @Test
     void theModulesThatWereResolvedAreKept() {
         Resolution res = new Resolution();
-        MavenProbe.parse(List.of("probe\t1", "module\t" + dir, "module\t" + dir.resolve("core"), "end"), res, new ArrayList<>());
-        assertEquals(List.of("", "core"), res.projects(dir));
+        MavenProbe.parse(List.of("probe\t1", "module\t" + dir + "\t" + dir.resolve("pom.xml") + "\t",
+                "module\t" + dir.resolve("core") + "\t" + dir.resolve("core/pom-core.xml") + "\t1.8", "end"), res, new ArrayList<>());
+        assertEquals(List.of("", "core"), res.folders(dir));
+        assertEquals(dir.resolve("core/pom-core.xml"), res.modules.get(1).pom);
+        assertNull(res.modules.get(0).javaRelease);
+        assertEquals(8, res.modules.get(1).javaRelease);
     }
 
     @Test
@@ -325,7 +330,12 @@ class MavenProbeTest {
         }
         String lib = "<dependency><groupId>x</groupId><artifactId>lib</artifactId><version>1</version></dependency>";
         String none = missing ? "<dependency><groupId>x</groupId><artifactId>gone</artifactId><version>1</version></dependency>" : "";
-        write(root.resolve("pom.xml"), pom("parent", "pom", "<modules><module>core</module><module>app</module></modules>"));
+        // a profile that this JDK activates decides: only Maven itself knows that
+        write(root.resolve("pom.xml"), pom("parent", "pom", "<properties><maven.compiler.release>17</maven.compiler.release></properties>"
+                + "<modules><module>core</module><module>app</module></modules>"
+                + "<profiles><profile><id>jdk9</id><activation><jdk>[9,)</jdk></activation><build><plugins><plugin>"
+                + "<artifactId>maven-compiler-plugin</artifactId><configuration><release>11</release></configuration>"
+                + "</plugin></plugins></build></profile></profiles>"));
         write(root.resolve("core/pom.xml"), pom("core", "jar", "<parent><groupId>t</groupId><artifactId>parent</artifactId>"
                 + "<version>1.0-SNAPSHOT</version></parent><dependencies>" + lib + none + "</dependencies>"));
         write(root.resolve("app/pom.xml"), pom("app", "jar", "<parent><groupId>t</groupId><artifactId>parent</artifactId>"
@@ -367,7 +377,9 @@ class MavenProbeTest {
         ResolvedBuild r = resolveRealBuild(false);
         assertEquals(List.of("x:lib:1"), r.artifacts().stream().map(Artifact::coords).toList(), r.toString());
         assertNotNull(r.artifacts().get(0).sources(), r.toString());
-        assertEquals(List.of("", "core", "app"), r.projects());
+        assertEquals(List.of(new ResolvedBuild.Module("", null, true), new ResolvedBuild.Module("core", 11, false),
+                new ResolvedBuild.Module("app", 11, false)), r.modules());
+        assertEquals(List.of(1, 2), r.artifacts().get(0).modules());
         assertEquals(List.of(), r.failures());
         assertEquals(null, r.error());
     }

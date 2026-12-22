@@ -35,6 +35,12 @@ public final class JarContainer extends Container {
      */
     private static final String GRADLE_PRIVATE = "org/gradle/internal/impldep/";
 
+    /**
+     * Entries of the folder above the jar's that are searched for its sources. A version in Gradle's cache has a few hash
+     * folders; a jar named by file may lie anywhere, and a look into each of the 16,000 folders in {@code %TEMP%} takes seconds.
+     */
+    private static final int MAX_SIBLINGS = 200;
+
     private static final Map<Key, JarContainer> ALL = new ConcurrentHashMap<>();
 
     private final Path jar;
@@ -207,10 +213,12 @@ public final class JarContainer extends Container {
         if (NetworkPaths.isFile(same)) return same;
         Path versionDir = jar.getParent() == null ? null : jar.getParent().getParent();
         if (versionDir == null) return null;
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(versionDir, NetworkPaths::isDirectory)) {
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(versionDir)) {
+            int looked = 0;
             for (Path d : ds) {
+                if (++looked > MAX_SIBLINGS) return null;
                 Path c = d.resolve(want);
-                if (NetworkPaths.isFile(c)) return c;
+                if (NetworkPaths.isDirectory(d) && NetworkPaths.isFile(c)) return c;
             }
         } catch (IOException | RuntimeException ignored) {
             // no sibling sources

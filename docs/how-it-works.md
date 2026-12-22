@@ -16,7 +16,7 @@
 4. The structure of a class — methods, fields, signatures, supertypes — is read from bytecode, so it is exact whether
    or not the library has sources. Code comes from `*-sources.jar` (JDK: `src.zip`); without sources the class is
    decompiled to Java with Vineflower, and the result is cached.
-5. JDK API is checked against the Java release the build compiles for, using `lib/ct.sym` of the JDK.
+5. JDK API is checked against the Java release each module compiles for, using `lib/ct.sym` of the JDK.
 
 Everything runs on your machine. Only Gradle and Maven use the network, to download dependencies as they normally do.
 

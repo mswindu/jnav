@@ -12,6 +12,8 @@ import javax.tools.ToolProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -20,6 +22,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -99,6 +102,15 @@ public final class TestBuilds {
         return jar;
     }
 
+    /** A copy of the jar without one entry: a class compiled with a supertype that another jar has. */
+    public static Path without(Path jar, String name, String entry) throws IOException {
+        Path copy = Files.copy(jar, jar.resolveSibling(name + ".jar"));
+        try (FileSystem zip = FileSystems.newFileSystem(copy)) {
+            Files.delete(zip.getPath(entry));
+        }
+        return copy;
+    }
+
     /** Like {@link #jar}, plus {@code dir/name-sources.jar} with the {@code .java} files, as Maven and Gradle place it. */
     public static Path jarWithSources(Path dir, String name, Map<String, String> files) throws IOException {
         Path jar = jar(dir, name, files);
@@ -158,13 +170,24 @@ public final class TestBuilds {
         return store(dir, List.of(artifacts), List.of(), null, null);
     }
 
-    /** A build whose list was made of these projects, folders relative to {@code dir}. */
-    public static BuildRoot buildOf(Path dir, List<String> projects, List<String> includedBuilds, Artifact... artifacts) throws IOException {
+    /** A build whose list was made of the modules in these folders, relative to {@code dir}. */
+    public static BuildRoot buildOf(Path dir, List<String> folders, List<String> includedBuilds, Artifact... artifacts) throws IOException {
+        return buildOfModules(dir, folders.stream().map(f -> new ResolvedBuild.Module(f, null, false)).toList(), includedBuilds, artifacts);
+    }
+
+    public static BuildRoot buildOfModules(Path dir, List<ResolvedBuild.Module> modules, List<String> includedBuilds, Artifact... artifacts)
+            throws IOException {
         BuildRoot root = build(dir, artifacts);
         ResolvedBuild b = ClasspathCache.load(BuildInputs.key(root), root);
-        ClasspathCache.store(root, new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), null, b.notes(), null, null,
-                null, false, projects, includedBuilds));
+        Integer lowest = modules.stream().map(ResolvedBuild.Module::javaRelease).filter(Objects::nonNull).min(Integer::compare).orElse(null);
+        ClasspathCache.store(root, new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), null, b.notes(), lowest, null,
+                null, false, modules, includedBuilds));
         return root;
+    }
+
+    /** A jar on the compile classpath of these modules only (positions in the list of modules): the build has other versions of it. */
+    public static Artifact usedBy(String coords, Path jar, Integer... modules) {
+        return new Artifact(coords, jar.toString(), null, Artifact.MAIN_COMPILE, "compileClasspath", false, List.of(modules));
     }
 
     /** A build without jars whose resolution failed for some configurations or modules: its list is partial. */

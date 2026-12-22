@@ -37,18 +37,18 @@ public final class Lookup {
         if (qs.isEmpty()) {
             return "Empty query. Examples: " + st.lookup("RestClient") + ", " + st.lookup("RestClient.Builder.baseUrl");
         }
-        Resolver rs = new Resolver(ix, ws.javaReleases());
+        Resolver rs = new Resolver(ix, ws.modules());
         String note = ws.incompleteNote(ix);
-        if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(ix, ws, query, note, st), note);
+        if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(rs, ws, query, note, st), note);
         // Exact case for every reading first: "RestClient.builder" is the method builder(), not RestClient.Builder.
         String found = tryInterpretations(rs, ws, qs, all, st, false);
         // a dotted package name before names in another case: "io.netty" is not a member of java.lang.IO
-        if (found == null && query.contains(".")) found = LibraryOutline.run(ix, ws, query, note, st);
+        if (found == null && query.contains(".")) found = LibraryOutline.run(rs, ws, query, note, st);
         if (found == null) found = tryInterpretations(rs, ws, qs, all, st, true);
         if (found != null) return answer(found, note);
         String redirect = projectRedirect(ws, qs, note);
         if (redirect != null) return redirect;
-        String library = LibraryOutline.run(ix, ws, query, note, st);
+        String library = LibraryOutline.run(rs, ws, query, note, st);
         return answer(library != null ? library : notFound(rs, ws, query, qs, note), note);
     }
 
@@ -175,7 +175,7 @@ public final class Lookup {
         if (classUnavailable != null) {
             sb.append("WARNING: this class appeared in Java ").append(rs.since(ref)).append(" and is ").append(classUnavailable).append(".\n");
         }
-        sb.append(alsoIn(rs, ref));
+        sb.append(LibraryVersions.note(rs, ref));
         WholeClass whole = WholeClass.of(cm);
         String sf = cm.sourceFile();
         if (sf != null && !sf.endsWith(".java")) {
@@ -232,46 +232,8 @@ public final class Lookup {
                 : requested.javaName() + "." + m.node().name + "(" + String.join(", ", m.erased()) + ")";
     }
 
-    /**
-     * Other jars with the same class. Another version of the same library means the builds of the
-     * workspace disagree: say which version is shown and how to see the other one.
-     */
-    static String alsoIn(Resolver rs, ClassRef ref) {
-        List<ClassRef> refs = rs.index().refs(ref.binaryName());
-        if (refs.size() < 2) return "";
-        String lib = groupArtifact(ref.container().label());
-        List<String> versions = new ArrayList<>();
-        List<String> others = new ArrayList<>();
-        Set<String> dirs = new LinkedHashSet<>();
-        for (ClassRef r : refs) {
-            if (r.container() == ref.container()) continue;
-            if (lib != null && lib.equals(groupArtifact(r.container().label()))) {
-                versions.add(rs.where(r));
-                for (Container.Use u : rs.index().uses(r.container())) dirs.add(u.dir());
-            } else {
-                others.add(rs.where(r));
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        if (!versions.isEmpty()) {
-            sb.append("NOTE: the builds of this workspace use different versions of this library. Shown: ")
-                    .append(ref.container().label()).append(". Other: ").append(firstOf(versions, 5))
-                    .append(".\nIf your code belongs to another build, pass project_dir with its directory: ")
-                    .append(String.join(" or ", dirs.stream().limit(3).toList()))
-                    .append(dirs.size() > 3 ? " (or one of " + (dirs.size() - 3) + " more, see jnav status)" : "").append('\n');
-        }
-        if (!others.isEmpty()) sb.append("Also in: ").append(firstOf(others, 5)).append('\n');
-        return sb.toString();
-    }
-
     static String firstOf(List<String> items, int max) {
         return String.join("; ", items.subList(0, Math.min(max, items.size()))) + (items.size() > max ? "; ... and " + (items.size() - max) + " more" : "");
-    }
-
-    /** {@code group:artifact} of {@code group:artifact:version}, or null for the JDK. */
-    static String groupArtifact(String coords) {
-        int last = coords.lastIndexOf(':');
-        return last > 0 && coords.indexOf(':') < last ? coords.substring(0, last) : null;
     }
 
     static String classList(Resolver rs, String q, List<String> classes, Style st) {
@@ -319,6 +281,7 @@ public final class Lookup {
     static String noSuchMember(Resolver rs, ClassRef ref, String member, List<String> params, Style st) throws IOException {
         String shown = member.equals("<init>") ? "constructor" : "member '" + member + "'";
         return ref.javaName() + " (" + rs.where(ref) + ") has no " + shown + ", neither declared nor inherited.\n"
+                + LibraryVersions.elsewhere(rs, ref, member, null)
                 + SimilarMembers.describe(rs, ClassModel.read(ref), member, params)
                 + "Full list: " + st.lookup(ref.javaName()) + "\n";
     }
@@ -331,7 +294,7 @@ public final class Lookup {
         return names;
     }
 
-    static String memberView(Resolver rs, ClassRef requested, Resolver.MemberMatch mm, Query q, Style st) {
+    static String memberView(Resolver rs, ClassRef requested, Resolver.MemberMatch mm, Query q, Style st) throws IOException {
         ClassModel cm = mm.declaring();
         String declared = cm.ref.binaryName().equals(requested.binaryName()) ? ""
                 : "Declared in " + cm.ref.javaName() + " (inherited by " + requested.javaName() + ").\n";
@@ -349,10 +312,12 @@ public final class Lookup {
         sb.append(title).append('\n');
         if (!inherited) sb.append(declared);
         sb.append("From: ").append(rs.where(cm.ref)).append('\n');
-        sb.append(alsoIn(rs, cm.ref));
+        sb.append(LibraryVersions.note(rs, cm.ref));
 
         if (selected.isEmpty()) {
-            sb.append("No overload with parameters (").append(String.join(", ", q.params())).append("). Available:\n");
+            sb.append("No overload with parameters (").append(String.join(", ", q.params())).append(").");
+            String elsewhere = LibraryVersions.elsewhere(rs, requested, all.get(0).node().name, q.params());
+            sb.append(elsewhere.isEmpty() ? " " : "\n" + elsewhere).append("Available:\n");
             appendSomeOverloads(sb, rs, requested, all, st);
             return sb.toString();
         }
@@ -416,7 +381,7 @@ public final class Lookup {
         StringBuilder sb = new StringBuilder();
         sb.append("Field ").append(cm.ref.javaName()).append('.').append(f.name).append('\n').append(declared);
         sb.append("From: ").append(rs.where(cm.ref)).append('\n');
-        sb.append(alsoIn(rs, cm.ref));
+        sb.append(LibraryVersions.note(rs, cm.ref));
         sb.append("Declaration: ").append(rs.fieldLine(cm, f)).append('\n');
         SourceProvider.Found found = SourceProvider.find(cm.ref);
         SourceText stx = found.text();

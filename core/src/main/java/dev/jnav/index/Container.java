@@ -16,8 +16,10 @@ public abstract class Container {
      * @param build display name of the build in its workspace
      * @param rank  see {@link dev.jnav.build.Artifact#scopeNote}
      * @param scope the Gradle configuration or Maven scope that gave the rank, {@code ?} if unknown
+     * @param modules folders of the modules whose code sees it, see
+     *                {@link dev.jnav.build.Artifact#modules}; null if the modules are not known
      */
-    public record Use(String dir, String build, int rank, String scope) {}
+    public record Use(String dir, String build, int rank, String scope, List<String> modules) {}
 
     /** {@code group:artifact:version} or {@code JDK 25}. */
     public abstract String label();

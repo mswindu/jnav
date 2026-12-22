@@ -10,6 +10,7 @@ import dev.jnav.index.JdkApi;
 import dev.jnav.index.JdkContainer;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Log;
+import dev.jnav.workspace.Modules;
 import dev.jnav.workspace.Workspace;
 
 import java.nio.file.Path;
@@ -24,6 +25,11 @@ public final class StatusOp {
         StringBuilder sb = new StringBuilder();
         sb.append("jnav ").append(Main.VERSION).append('\n');
         sb.append("Directory: ").append(ws.dir()).append('\n');
+        Modules modules = ws.modules();
+        if (modules.narrowed()) {
+            sb.append("Answers here are for ").append(modules.chosenNames()).append(": its versions of libraries and its Java release")
+                    .append(modules.releases() == null ? "" : ", " + modules.releases()).append('\n');
+        }
         if (ws.builds().isEmpty()) sb.append("Builds: none found\n");
         else sb.append("Builds:\n");
         for (Workspace.BuildState b : ws.builds()) {
@@ -37,8 +43,8 @@ public final class StatusOp {
                 long withSources = as.stream().filter(a -> a.sources() != null).count();
                 sb.append("    jars: ").append(as.size() - absent.size()).append(", with sources from the build: ").append(withSources)
                         .append(", resolved: ").append(Instant.ofEpochMilli(b.result.timestamp())).append('\n');
-                sb.append("    compiles for Java: ").append(b.result.javaRelease() == null ? "unknown (JDK API is not checked)" : b.result.javaRelease())
-                        .append('\n');
+                String releases = Modules.of(b).releases();
+                sb.append("    compiles for Java: ").append(releases == null ? "unknown (JDK API is not checked)" : releases).append('\n');
                 if (!absent.isEmpty()) {
                     sb.append("    named in the build files but missing (").append(absent.size()).append("): ")
                             .append(String.join(", ", absent.subList(0, Math.min(10, absent.size()))))

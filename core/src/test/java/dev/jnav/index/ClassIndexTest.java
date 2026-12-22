@@ -35,7 +35,7 @@ class ClassIndexTest {
     }
 
     private static Container.Use use(String build, int rank, String scope) {
-        return new Container.Use("/work/" + build, build, rank, scope);
+        return new Container.Use("/work/" + build, build, rank, scope, null);
     }
 
     private static Container.Use main(String build) {

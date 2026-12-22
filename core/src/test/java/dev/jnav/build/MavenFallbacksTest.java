@@ -219,7 +219,7 @@ class MavenFallbacksTest {
         try {
             ResolvedBuild b = resolve();
             assertEquals(List.of("x:lib:1"), coords(b));
-            assertEquals(List.of("", "core", "app"), b.projects(), "the plugin does not report the modules, the POMs name them");
+            assertEquals(List.of("", "core", "app"), b.folders(), "the plugin does not report the modules, the POMs name them");
         } finally {
             Trust.remove(dir);
         }
