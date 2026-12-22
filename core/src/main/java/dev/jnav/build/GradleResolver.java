@@ -61,8 +61,9 @@ public final class GradleResolver {
         if (error != null || !res.failures.isEmpty()) {
             hint = GradleErrors.hint(a.result.output() + "\n" + String.join("\n", res.failures), root.dir());
         }
+        List<ResolvedBuild.Module> modules = res.modules(root.dir());
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), res.artifacts(), res.failures, error, notes,
-                res.javaRelease, hint, null, leavesRoot(res, root.dir()), res.projects(root.dir()), res.includedBuilds(root.dir()));
+                ResolvedBuild.lowestRelease(modules), hint, null, leavesRoot(res, root.dir()), modules, res.includedBuilds(root.dir()));
     }
 
     private static boolean missesToolchain(Resolution res) {
@@ -113,6 +114,7 @@ public final class GradleResolver {
         List<Path> roots = List.of(root.toAbsolutePath().normalize(), Resolution.realPath(root)); // Gradle may report either
         for (List<String> lines : projects) {
             String project = "?";
+            Resolution.Module module = null;
             int rank = 9;
             String conf = "?";
             for (String line : lines) {
@@ -120,7 +122,7 @@ public final class GradleResolver {
                 switch (t[0]) {
                     case "PROJECT" -> {
                         project = t.length > 1 ? t[1] : "?";
-                        if (t.length > 2) res.projectDirs.add(t[2]);
+                        if (t.length > 2) module = res.module(t[2]);
                     }
                     case "INCLUDED" -> {
                         if (t.length > 1) res.includedBuilds.add(t[1]);
@@ -130,7 +132,10 @@ public final class GradleResolver {
                         rank = configurationRank(conf);
                     }
                     case "RELEASE" -> {
-                        if (t.length > 1) res.javaRelease(parseRelease(t[1]));
+                        if (module != null && t.length > 1 && parseRelease(t[1]) > 0) module.javaRelease = parseRelease(t[1]);
+                    }
+                    case "EMPTY" -> {
+                        if (module != null) module.empty = true;
                     }
                     case "ART" -> {
                         if (t.length >= 3) res.artifact(t[1], t[2], rank, conf);
@@ -185,9 +190,9 @@ public final class GradleResolver {
     static boolean leavesRoot(Resolution res, Path root) {
         Path given = root.toAbsolutePath().normalize();
         Path real = Resolution.realPath(root);
-        for (String d : res.projectDirs) {
+        for (Resolution.Module m : res.modules) {
             try {
-                Path p = Path.of(d).toAbsolutePath().normalize();
+                Path p = Path.of(m.dir).toAbsolutePath().normalize();
                 if (!p.startsWith(given) && !p.startsWith(real)) return true;
             } catch (InvalidPathException e) {
                 return true;

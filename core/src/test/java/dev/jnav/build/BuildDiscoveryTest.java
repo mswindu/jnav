@@ -145,6 +145,24 @@ class BuildDiscoveryTest {
         assertEquals(List.of("GRADLE app"), builds("app/old"), "Gradle cannot be started there");
     }
 
+    /** As Kafka's {@code streams}: the script at the top configures the module, and a sample in its folder is another build. */
+    @Test
+    void aModuleWithoutABuildFileIsNotMistakenForTheSamplesInIt() throws IOException {
+        file("app/settings.gradle", "include 'streams'\ninclude 'tools:cli'\n// " + home);
+        file("app/streams/quickstart/pom.xml", "<project/>");
+        file("app/streams/src/main/java/A.java", "");
+        assertEquals(List.of("GRADLE app"), builds("app/streams"));
+        file("app/tools/sample/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app/tools/sample"), builds("app/tools"), "a folder of modules is none");
+        file("app/named/by/code/sample/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app/named/by/code/sample"), builds("app/named/by/code"));
+        TestBuilds.buildOfModules(home.resolve("app"), List.of(new ResolvedBuild.Module("", null, false),
+                new ResolvedBuild.Module("tools", null, true), new ResolvedBuild.Module("named/by/code", 17, false)), List.of());
+        assertEquals(List.of("GRADLE app"), builds("app/named/by/code"), "the list knows it");
+        assertEquals(List.of("MAVEN app/tools/sample"), builds("app/tools"), "it has no code");
+        assertEquals(List.of("MAVEN app/streams/quickstart"), builds("app/streams"), "the list, which is up to date, does not have it");
+    }
+
     @Test
     void aMavenModuleBelowAFolderWithoutAPomBelongsToThePomThatListsIt() throws IOException {
         file("app/pom.xml", "<project><modules><module>core/api</module>\n<module> core\\impl/pom.xml </module></modules></project>");

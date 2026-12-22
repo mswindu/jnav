@@ -68,9 +68,13 @@ outside it in paths become `?`; this does not stop jnav from finding the errors.
   names the builds it applies to: `(build: one, two) [in one: test classpath only ...]`.
   A jar that a Gradle build names by file (`files("libs/x.jar")`, `gradleApi()`) has no coordinates: its path in the
   build is shown instead, or just its name if it lies elsewhere.
-- `NOTE: the builds of this workspace use different versions of this library` — one version is shown; pass
-  `project_dir` of the other build to see its version.
-- `NOT available in Java N` — a JDK method or class is newer than the release the project compiles for.
+- `NOTE: the builds of this workspace use different versions of this library`, or `the modules of this project` — one version is
+  shown, the one that most modules use; the note names the others and who uses them. With `project_dir` of a module or build the
+  answer is about its version. If only another version has a method, the answer says which one (`Another version in this project
+  has it`).
+- `NOT available in Java N` — a JDK method or class is newer than the release the project compiles for. If the modules compile for
+  different releases, the answer names those that lack it, and with `project_dir` of a module only its release counts. Modules of
+  Android apps and libraries are not checked: there the Android SDK decides which classes exist.
 - `Code: source (sources.jar)` — real source; `decompiled` — no sources available, or the library is not written in Java.
 - `Note: results may be incomplete` — some dependencies are not resolved yet (build failed, directory not trusted,
   resolution still running, or build files just changed), or a jar the build names by file does not exist. A negative
@@ -94,7 +98,7 @@ Each tool takes an optional `project_dir`: a path, relative to the project folde
 `file:` URI. jnav needs only the `tools` part of MCP, so it works with simple clients; it also asks clients that support
 roots for their project folder.
 
-In a module, jnav searches the whole build that the module belongs to. A build of its own is not searched with it, and a
+In a module, jnav searches the whole build that the module belongs to, and shows libraries in the versions that the module uses. A build of its own is not searched with it, and a
 negative answer names it (`Not searched:`): an included build (`includeBuild`, also from outside the project), `buildSrc`, a
 sample that is not a module of the build around it, a module of a Maven profile that is off, a Gradle build inside a Maven
 project. Pass its directory as `project_dir`: jnav resolves its dependencies separately. If it has no `gradlew` or `mvnw`, jnav

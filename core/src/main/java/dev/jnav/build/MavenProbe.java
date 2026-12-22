@@ -88,7 +88,11 @@ final class MavenProbe {
             String[] f = line.split("\t", -1);
             switch (f[0]) {
                 case "module" -> {
-                    if (f.length > 1 && !f[1].isEmpty()) res.projectDirs.add(f[1]);
+                    if (f.length < 4 || f[1].isEmpty()) continue;
+                    Resolution.Module module = res.module(f[1]);
+                    module.pom = Path.of(f[2]);
+                    int release = GradleResolver.parseRelease(f[3]);
+                    if (release > 0) module.javaRelease = release;
                 }
                 case "dep" -> {
                     if (f.length < 7 || f[6].isEmpty()) continue;

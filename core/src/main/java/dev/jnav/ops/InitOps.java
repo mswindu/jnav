@@ -60,7 +60,7 @@ public final class InitOps {
                             String message, String advice) {}
 
     /** The query that shows whether the agent can use jnav; {@code from}: the jar's coordinates, null for a JDK class. */
-    private record Check(String dir, String query, String from) {}
+    record Check(String dir, String query, String from) {}
 
     private InitOps() {}
 
@@ -115,7 +115,7 @@ public final class InitOps {
             ws.retryIncompleteLists();
             Map<Workspace.BuildState, Outcome> reported = new HashMap<>();
             ClassIndex ix = ws.awaitAll(() -> reportChanges(ws, reported, line));
-            if (check == null || check.from() == null) check = check(ws.dir(), ix);
+            if (check == null || check.from() == null) check = check(ws.dir(), ws, ix);
         }
         if (check != null) line.accept(GSON.toJson(Map.of("check", check)));
         line.accept(GSON.toJson(Map.of("done", true)));
@@ -163,16 +163,17 @@ public final class InitOps {
         return b.stale || !b.hasResult() ? b.advice : b.result.hint();
     }
 
-    private static Check check(Path dir, ClassIndex ix) {
+    static Check check(Path dir, Workspace ws, ClassIndex ix) {
+        Resolver rs = new Resolver(ix, ws.modules()); // the lookup that is checked chooses the version of a library like this
         for (String name : POPULAR) {
-            ClassRef ref = ix.primary(name);
+            ClassRef ref = rs.ref(name);
             if (ref != null) return new Check(dir.toString(), name, ref.container().label());
         }
         for (Container c : ix.containers()) {
             if (c.isJdk()) continue;
             String name = firstPublicClass(c);
             // another jar may come first with the same class: the answer would name that one
-            if (name != null && ix.primary(name).container() == c) return new Check(dir.toString(), name, c.label());
+            if (name != null && rs.ref(name).container() == c) return new Check(dir.toString(), name, c.label());
         }
         return new Check(dir.toString(), "java.util.List", null);
     }

@@ -39,8 +39,8 @@ import java.util.stream.Stream;
  */
 public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
-    private static final String GRADLE_RESOLVER_VERSION = "r6";
-    private static final String MAVEN_RESOLVER_VERSION = "r4";
+    private static final String GRADLE_RESOLVER_VERSION = "r8";
+    private static final String MAVEN_RESOLVER_VERSION = "r6";
     /** {@code fileTree("libs")} and the like: a jar put there is a new dependency without a change of any build file. */
     private static final Pattern TAKES_DIRECTORIES = Pattern.compile("\\b(?:fileTree|asFileTree|listFiles|flatDir)\\b|\\.list\\(");
     /** Builds whose key was tied to their path, logged once per process: the key is computed on every check. */

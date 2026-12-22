@@ -106,7 +106,7 @@ public final class Workspace {
      * The index with what it was built from, replaced as a whole: a "not found" from an index without a jar must not be
      * given without the note that the jar is absent.
      *
-     * @param lists  the list of each build (null: none)
+     * @param lists  the list of each build (null: none), in the order of the builds
      * @param absent {@link ResolvedBuild#absentJars} of each build that has some: their classes are not in the index
      */
     private record Indexed(ClassIndex index, Map<BuildState, ResolvedBuild> lists, Map<BuildState, List<Artifact>> absent) {
@@ -493,11 +493,11 @@ public final class Workspace {
         List<BuildState> builds = this.builds;
         for (BuildState b : builds) {
             ResolvedBuild r = b.result;
-            if (r == null || r.projects() == null) continue;
+            if (r == null || r.modules() == null) continue;
             Path root = b.root.dir();
             for (String build : r.includedBuilds()) found.add(includedBuild(root, build));
             Set<Path> searched = new HashSet<>();
-            for (String project : r.projects()) searched.add(root.resolve(project).normalize());
+            for (String folder : r.folders()) searched.add(root.resolve(folder).normalize());
             for (Path folder : own.buildFolders(root)) {
                 if (!searched.contains(folder)) found.add(folder);
             }
@@ -552,7 +552,7 @@ public final class Workspace {
         cs.add(JdkContainer.get());
         // A jar container is shared with other workspaces of the process: the builds using it are kept in this index.
         Map<Container, List<Container.Use>> uses = new LinkedHashMap<>();
-        Map<BuildState, ResolvedBuild> lists = new HashMap<>();
+        Map<BuildState, ResolvedBuild> lists = new LinkedHashMap<>();
         Map<BuildState, List<Artifact>> absentByBuild = new HashMap<>();
         Map<Container, Set<String>> ownClasses = new HashMap<>();
         // One file is one jar in a workspace, whatever coordinates its builds give it (a system-scope jar declared
@@ -584,7 +584,7 @@ public final class Workspace {
                     cs.add(c);
                 }
                 if (a.file()) ownClasses.computeIfAbsent(c, k -> new HashSet<>()).addAll(ownClasses(b, c));
-                us.add(new Container.Use(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope()));
+                us.add(new Container.Use(b.root.dir().toString(), b.name, a.rank(), a.scope() == null ? "?" : a.scope(), r.modulesOf(a)));
             }
         }
         indexed = new Indexed(ClassIndex.build(cs, uses, ownClasses), lists, absentByBuild);
@@ -752,24 +752,10 @@ public final class Workspace {
         return stamp != 0 && stamp != b.seenEntry;
     }
 
-    /** Java release of each build whose release is known, by build name. */
-    public Map<String, Integer> javaReleases() {
-        Map<String, Integer> out = new LinkedHashMap<>();
-        for (BuildState b : builds) {
-            ResolvedBuild r = b.result;
-            if (r != null && r.javaRelease() != null) out.put(b.name, r.javaRelease());
-        }
-        return out;
-    }
-
-    /** Lowest Java release the builds compile for, or null if unknown. */
-    public Integer javaRelease() {
-        Integer min = null;
-        for (BuildState b : builds) {
-            ResolvedBuild r = b.result;
-            if (r != null && r.javaRelease() != null && (min == null || r.javaRelease() < min)) min = r.javaRelease();
-        }
-        return min;
+    /** Those that the start directory covers, as of the index in use. */
+    public Modules modules() {
+        Indexed ix = indexed;
+        return ix == null ? Modules.NONE : Modules.of(start, ix.lists);
     }
 
     /** The build whose directory contains the file (the innermost one), or null. */
@@ -848,15 +834,17 @@ public final class Workspace {
             if (!ix.isCurrent(c)) notes.add(c.label() + ": the jar changed on disk and is being re-read; repeat the call");
             else if (c.broken()) notes.add("unreadable jar skipped: " + c.label());
         }
-        Integer release = javaRelease();
+        Modules modules = modules();
+        Integer lowest = modules.lowestRelease();
+        Integer highest = modules.highestRelease();
         int jdk = Runtime.version().feature();
-        if (release != null && release > jdk) {
-            notes.add("the project compiles for Java " + release + ", but jnav runs on JDK " + jdk
+        if (highest != null && highest > jdk) {
+            notes.add(modules.compileForHighest() + ", but jnav runs on JDK " + jdk
                     + ": JDK classes and methods added after Java " + jdk + " are missing. Ask the user to set JNAV_JAVA_HOME to a JDK "
-                    + release + " or newer");
+                    + highest + " or newer");
         }
-        if (release != null && release < jdk && !JdkApi.get().available()) {
-            notes.add("jnav runs on a Java runtime without lib/ct.sym (a JRE?): JDK methods newer than Java " + release
+        if (lowest != null && lowest < jdk && !JdkApi.get().available()) {
+            notes.add("jnav runs on a Java runtime without lib/ct.sym (a JRE?): JDK methods newer than Java " + lowest
                     + " (the project's release) are NOT marked. Ask the user to set JNAV_JAVA_HOME to a full JDK");
         }
         return notes.isEmpty() ? null : "Note: results may be incomplete:\n- " + String.join("\n- ", notes);

@@ -8,6 +8,7 @@ import org.apache.maven.project.DependencyResolutionException;
 import org.apache.maven.project.DependencyResolutionResult;
 import org.apache.maven.project.MavenProject;
 import org.apache.maven.project.ProjectDependenciesResolver;
+import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.artifact.Artifact;
 import org.eclipse.aether.artifact.DefaultArtifact;
@@ -16,6 +17,7 @@ import org.eclipse.aether.resolution.ArtifactRequest;
 import org.eclipse.aether.resolution.ArtifactResolutionException;
 import org.eclipse.aether.resolution.ArtifactResult;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -31,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * jnav's Maven core extension, loaded with {@code -Dmaven.ext.class.path}. Inert unless {@code -Djnav.probe.out} names
@@ -45,7 +48,8 @@ import java.util.Set;
  * <p>The file, one record per line, fields separated by tabs:
  * <pre>
  * probe   1                                  written when the session starts: the extension was loaded
- * module  directory                          a module of this run
+ * module  directory pom release              a module of this run; its dependencies follow. The Java release it compiles for
+ *                                            as its POM says it (1.8), empty if it does not
  * dep     group artifact classifier version scope file
  * sources group artifact version file
  * error   module message                     a module whose dependencies Maven could not all resolve
@@ -77,12 +81,15 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
 
     /** The projects were read and their plugins removed: the build reached the point where jnav resolves. */
     private volatile boolean projectsRead;
+    /** By POM: read before the compiler plugin is dropped with the others. */
+    private final Map<File, String> releases = new ConcurrentHashMap<File, String>();
 
     @Override
     public void afterProjectsRead(MavenSession session) {
         if (out(session) == null) return;
         // Before the lifecycle runs: the validate phase then executes no mojo (enforcer, git-commit-id, ...).
         for (MavenProject p : session.getProjects()) {
+            if (p.getFile() != null) releases.put(p.getFile(), release(session, p));
             if (p.getBuild() != null && p.getBuild().getPlugins() != null) p.getBuild().getPlugins().clear();
         }
         projectsRead = true;
@@ -106,7 +113,9 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
             Set<String> seen = new HashSet<String>();
             Map<MavenProject, List<ArtifactRequest>> sources = new LinkedHashMap<MavenProject, List<ArtifactRequest>>();
             for (MavenProject p : session.getProjects()) {
-                if (p.getBasedir() != null) line(sb, "module", p.getBasedir().getAbsolutePath());
+                if (p.getBasedir() != null) {
+                    line(sb, "module", p.getBasedir().getAbsolutePath(), p.getFile().getAbsolutePath(), releases.get(p.getFile()));
+                }
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, session.getRepositorySession());
                 request.setResolutionFilter((node, parents) -> {
                     Dependency d = node.getDependency();
@@ -165,6 +174,23 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
         }
         // Maven fails as with the plugin: jnav tells "could not resolve" from a clean run by the exit code.
         if (!errors.isEmpty()) throw new MavenExecutionException(join(errors), (Throwable) null);
+    }
+
+    /** With the active profiles and the parents applied. Empty if they do not say it: then jnav reads the POMs. */
+    private static String release(MavenSession session, MavenProject p) {
+        try {
+            Xpp3Dom configuration = p.getGoalConfiguration("org.apache.maven.plugins", "maven-compiler-plugin", "default-compile", "compile");
+            for (String name : new String[] {"release", "target", "source"}) {
+                Xpp3Dom child = configuration == null ? null : configuration.getChild(name);
+                String value = child == null ? null : child.getValue();
+                if (value == null || value.trim().isEmpty()) value = session.getUserProperties().getProperty("maven.compiler." + name);
+                if (value == null || value.trim().isEmpty()) value = p.getProperties().getProperty("maven.compiler." + name);
+                if (value != null && !value.trim().isEmpty() && !value.contains("${")) return value.trim();
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // another Maven API: the dependencies matter more
+        }
+        return "";
     }
 
     /**

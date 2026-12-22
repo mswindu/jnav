@@ -56,6 +56,8 @@ public final class BuildDiscovery {
         Path s = start.toAbsolutePath().normalize();
         BuildDiscovery search = new BuildDiscovery();
         if (hasBuildFiles(s)) return List.of(search.rootOf(s));
+        Path build = search.buildOfModuleWithoutBuildFile(s);
+        if (build != null) return List.of(search.rootOf(build));
 
         List<BuildRoot> below = searchBelow(s, Set.of(), Integer.MAX_VALUE, Long.MAX_VALUE);
         // below a folder of modules, as "core" with core/network, these are parts of the build around it
@@ -115,15 +117,30 @@ public final class BuildDiscovery {
         return null;
     }
 
+    /**
+     * The build that has this directory as a module with code, or null. The script at the top may configure all modules, and the
+     * builds inside such a module are its samples. A mere folder of modules is none, though Gradle calls it a project.
+     */
+    private Path buildOfModuleWithoutBuildFile(Path dir) {
+        for (Path d = dir.getParent(); d != null; d = d.getParent()) {
+            if (!hasSettings(d)) continue;
+            ResolvedBuild last = lastList(d);
+            String folder = relative(d, dir);
+            if (last != null && last.modules() != null && last.modules().stream().anyMatch(m -> m.folder().equals(folder) && !m.empty())) return d;
+            return NetworkPaths.isDirectory(dir.resolve("src")) && settingsName(d, dir) && !lacks(d, dir) ? d : null;
+        }
+        return null;
+    }
+
     private boolean hasInLastList(Path build, Path dir) {
         ResolvedBuild last = lastList(build);
-        return last != null && last.projects() != null && last.projects().contains(relative(build, dir));
+        return last != null && last.modules() != null && last.folders().contains(relative(build, dir));
     }
 
     /** The list of the build is up to date and has no such module. */
     private boolean lacks(Path build, Path dir) {
         ResolvedBuild last = lastList(build);
-        return last != null && last.projects() != null && !hasInLastList(build, dir)
+        return last != null && last.modules() != null && !hasInLastList(build, dir)
                 && last.key().equals(BuildInputs.key(new BuildRoot(build, kindOf(build))));
     }
 

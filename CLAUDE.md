@@ -50,10 +50,11 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `Main` — CLI entry and command dispatch. `mcp/McpServer` — stdio JSON-RPC: tools, plus `roots/list`
     to the client for the default project folder.
   - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
-    "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes of all source sets
+    "incomplete" notes. `Modules`: the modules of the builds that the start directory covers, their Java releases and which version of a
+    library they use. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes of all source sets
     and generated code, by file names only, contents are not read (never indexed as dependencies; lookups redirect to the source file).
   - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`; an included build, `buildSrc` or a sample
-    inside a build is a build of its own; which folders are modules the build files let guess and the list of the last run decides, `ResolvedBuild.projects`), `BuildInputs` (cache key =
+    inside a build is a build of its own; which folders are modules the build files let guess and the list of the last run decides, `ResolvedBuild.modules`), `BuildInputs` (cache key =
     hash of build files, plugin code of included builds and data files that scripts read, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
     paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`),
     `GradleResolver` (runs `resources/jnav/gradle-init.gradle`; a jar named by file, `Artifact.file`, stays in the list when it
@@ -62,7 +63,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
     get empty stand-in jars from `dependency:tree` passed via `maven.repo.local.tail`; `compile` only if allowed;
     launcher and plugin-version fallbacks), `GradleErrors` (failure hints), `MavenSetup` (settings, repo, Maven home,
     args and env per build: jnav config > `.mvn/maven.config` > `MAVEN_ARGS` > `OwnSettings` = a settings.xml lying
-    in the project (the next ones are tried if Maven fails with it) > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release from POMs, parents included),
+    in the project (the next ones are tried if Maven fails with it) > IntelliJ `.idea/workspace.xml` via `IdeaMaven` > defaults; rc files via `MavenRc`), `MavenErrors` (failure hints), `MavenTarget` (Java release of a module from POMs, parents included, if Maven did not tell it),
     `ClasspathCache` (jar lists shared across processes and copies of a build, paths moved to the copy, file locks).
   - `index/` — `ClassIndex` (all class names: JDK first, then jars in classpath order), `JarContainer`,
     `JdkContainer`, `JdkApi` (per-release JDK API from `lib/ct.sym`).
@@ -70,7 +71,7 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `source/` — `SourceProvider` (sources.jar / src.zip, else `Decompiler` = Vineflower), `Members`
     (lines of types and members via JavaParser; the syntax tree is not kept).
   - `ops/` — the operations: `Query` (forgiving parse) → `Resolver` (classes, members through the hierarchy) →
-    `Lookup`, `SourceOp` (`TextSearch`: its `find`), `ExplainError` (frozen since 2026-12: fix bugs, add nothing, keep the tool and
+    `Lookup`, `SourceOp` (`TextSearch`: its `find`), `LibraryVersions` (what an answer says of the other versions of a library), `ExplainError` (frozen since 2026-12: fix bugs, add nothing, keep the tool and
     its name; `TypeChoice`: which class a simple name in javac output means),
     `StatusOp`, `TrustOp`, `InitOps` (hidden commands `init-probe` and `warm`: JSON lines for `jnav init`).
     `Style` renders next-step hints as MCP calls or CLI commands.
@@ -107,7 +108,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   the new one and keep the old. Never tune the suggestions for a name of the `blind` set in `invented.txt`.
 - **Negative answers must be trustworthy.** If any build is unresolved, stale or still resolving, the answer carries
   `results may be incomplete`; without it "not found" means "not on the classpath". Builds inside the project that were not
-  searched are named (`Lookup.notSearched`, from `ResolvedBuild.projects`: what the run really covered). Preserve this when
+  searched are named (`Lookup.notSearched`, from `ResolvedBuild.modules`: what the run really covered). What is true for one module of a
+  build may be false for another (version of a library, Java release): ask `Resolver.ref` and `Modules`, not `ClassIndex.primary`. Preserve this when
   touching `Workspace` or the ops.
 - **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
   allowed by `Trust`: build roots, never a folder unless the user asked for it; `jnav init --yes` alone allows

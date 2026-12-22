@@ -11,8 +11,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -60,13 +62,81 @@ class GradleResolverTest {
         assertEquals(2, GradleResolver.parseOutput(out, res, dir));
 
         assertEquals(List.of(
-                new Artifact("org.core:core:1", core, coreSources, Artifact.MAIN_COMPILE, "compileClasspath"),
-                new Artifact("org.agent:agent:2", agent, null, Artifact.MAIN_RUNTIME, "runtimeClasspath"),
-                new Artifact("org.junit:junit:5", junit, null, Artifact.TEST_COMPILE, "testCompileClasspath"),
-                new Artifact("org.extra:extra:3", extra, null, Artifact.OTHER_COMPILE, "integrationTestCompileClasspath")),
+                new Artifact("org.core:core:1", core, coreSources, Artifact.MAIN_COMPILE, "compileClasspath").withModules(List.of(0)),
+                new Artifact("org.agent:agent:2", agent, null, Artifact.MAIN_RUNTIME, "runtimeClasspath").withModules(List.of(0)),
+                new Artifact("org.junit:junit:5", junit, null, Artifact.TEST_COMPILE, "testCompileClasspath").withModules(List.of(0)),
+                new Artifact("org.extra:extra:3", extra, null, Artifact.OTHER_COMPILE, "integrationTestCompileClasspath").withModules(List.of(1))),
                 res.artifacts());
-        assertEquals(8, res.javaRelease);
+        assertEquals(List.of(17, 8), releases(res));
         assertEquals(List.of(), res.failures);
+    }
+
+    private List<String> folders(Resolution res, Path root) {
+        return res.folders(root);
+    }
+
+    private List<Integer> releases(Resolution res) {
+        return res.modules(dir).stream().map(ResolvedBuild.Module::javaRelease).toList();
+    }
+
+    /** By library, version -> positions of the modules, or null. */
+    private static Map<String, List<Integer>> usedBy(Resolution res) {
+        Map<String, List<Integer>> out = new TreeMap<>();
+        for (Artifact a : res.artifacts()) out.put(a.coords().replaceFirst("^org\\.x:", ""), a.modules());
+        return out;
+    }
+
+    /** One line of an artifact; its jar is made. */
+    private String art(String coords) throws IOException {
+        return line("ART", "org.x:" + coords, file(coords.replace(':', '-') + ".jar").toString());
+    }
+
+    /** The code of a module sees one version of a library: the one of its best classpath. */
+    @Test
+    void severalVersionsOfALibraryNameTheModulesThatSeeThem() throws IOException {
+        Resolution res = parsed(dir,
+                line("PROJECT", ":a", dir.resolve("a").toString()) + line("CONF", "compileClasspath") + art("lib:1") + art("one:1") + art("up:1")
+                        + line("CONF", "runtimeClasspath") + art("lib:1") + art("up:2")
+                        + line("CONF", "annotationProcessor") + art("lib:3") + art("tool:1"),
+                line("PROJECT", ":b", dir.resolve("b").toString()) + line("CONF", "testCompileClasspath") + art("lib:2") + art("one:1")
+                        + line("CONF", "annotationProcessor") + art("tool:2") + art("lib:1"),
+                line("PROJECT", ":c", dir.resolve("c").toString()) + line("CONF", "compileClasspath") + art("lib:1"));
+        assertEquals(Map.of("lib:1", List.of(0, 2), "lib:2", List.of(1), "lib:3", List.of(), "one:1", List.of(0, 1),
+                "up:1", List.of(0), "up:2", List.of(), "tool:1", List.of(), "tool:2", List.of()), usedBy(res));
+    }
+
+    /** {@code files("x.jar")}, or a jar of a repository that another module takes with {@code files(configurations.y)}. */
+    @Test
+    void aJarNamedByFileNamesItsModulesToo() throws IOException {
+        Path own = file("own.jar");
+        String lib = file("lib-1.jar").toString();
+        Resolution res = parsed(dir,
+                line("PROJECT", ":a", dir.resolve("a").toString()) + line("CONF", "compileClasspath") + art("lib:1") + line("FILE", own.toString()),
+                line("PROJECT", ":b", dir.resolve("b").toString()) + line("CONF", "compileClasspath") + line("FILE", lib));
+        assertEquals(List.of(List.of(0, 1), List.of(0)), res.artifacts().stream().sorted(Comparator.comparing(Artifact::file)).map(Artifact::modules).toList());
+    }
+
+    /** Android: a classpath of its own for each variant and for the tests of each. */
+    @Test
+    void aModuleMaySeeTwoVersions() throws IOException {
+        Resolution tests = parsed(dir, line("PROJECT", ":app", dir.toString()) + line("CONF", "debugAndroidTestCompileClasspath") + art("lib:2")
+                + line("CONF", "debugCompileClasspath") + art("lib:1"));
+        assertEquals(Map.of("lib:1", List.of(0), "lib:2", List.of()), usedBy(tests));
+        Resolution flavors = parsed(dir, line("PROJECT", ":app", dir.toString()) + line("CONF", "latestDebugCompileClasspath") + art("lib:2")
+                + line("CONF", "oldDebugCompileClasspath") + art("lib:1"));
+        assertEquals(Map.of("lib:1", List.of(0), "lib:2", List.of(0)), usedBy(flavors), "a flavor is no test");
+        Resolution res = parsed(dir, line("PROJECT", ":app", dir.toString()) + line("CONF", "debugCompileClasspath") + art("lib:1")
+                + line("CONF", "releaseCompileClasspath") + art("lib:2"));
+        assertEquals(Map.of("lib:1", List.of(0), "lib:2", List.of(0)), usedBy(res));
+    }
+
+    @Test
+    void aModuleWithoutCodeIsMarked() throws IOException {
+        String root = line("PROJECT", ":", dir.toString()) + line("RELEASE", "25") + line("EMPTY");
+        String app = line("PROJECT", ":app", dir.resolve("app").toString());
+        assertEquals(List.of(new ResolvedBuild.Module("", 25, true), new ResolvedBuild.Module("app", 17, false),
+                new ResolvedBuild.Module("ui", null, false)), parsed(dir, root, app + line("RELEASE", "17"),
+                line("PROJECT", ":ui", dir.resolve("ui").toString())).modules(dir));
     }
 
     @Test
@@ -122,7 +192,7 @@ class GradleResolverTest {
         Path root = Files.createDirectories(dir.resolve("app"));
         Resolution res = parsed(root, line("PROJECT", ":", root.toString()), line("PROJECT", ":core:api", root.resolve("core/api").toString()),
                 line("PROJECT", ":x", dir.resolve("x").toString()));
-        assertEquals(List.of("", "core/api", "../x"), res.projects(root));
+        assertEquals(List.of("", "core/api", "../x"), folders(res, root));
     }
 
     @Test
@@ -144,7 +214,7 @@ class GradleResolverTest {
         Trust.add(app);
         try {
             ResolvedBuild b = GradleResolver.resolve(new BuildRoot(lib, BuildRoot.Kind.GRADLE), "key", work);
-            assertEquals(List.of(""), b.projects(), String.valueOf(b.error()));
+            assertEquals(List.of(""), b.folders(), String.valueOf(b.error()));
             assertEquals(List.of("../../side"), b.includedBuilds());
         } finally {
             Trust.remove(app);
@@ -154,7 +224,7 @@ class GradleResolverTest {
     /** Then the build files tell which folders are not in the list. */
     @Test
     void withoutReportedProjectsTheyAreUnknown() {
-        assertNull(new Resolution().projects(dir));
+        assertNull(new Resolution().modules(dir));
     }
 
     /** Gradle reports real paths, also when the project was opened through a link. */
@@ -162,7 +232,7 @@ class GradleResolverTest {
     void theFoldersAreFoundThroughALink() throws IOException {
         Path real = Files.createDirectories(dir.resolve("real/core")).getParent().toRealPath();
         Path link = link(real);
-        assertEquals(List.of("core"), parsed(link, line("PROJECT", ":core", real.resolve("core").toString())).projects(link));
+        assertEquals(List.of("core"), parsed(link, line("PROJECT", ":core", real.resolve("core").toString())).folders(link));
     }
 
     @Test
@@ -251,8 +321,8 @@ class GradleResolverTest {
                 + line("CONF", "compileClasspath") + line("FILE", one)
                 + line("CONF", "runtimeClasspath") + line("FILE", shared));
         assertEquals(List.of(
-                new Artifact("mod/libs/one.jar", one, null, Artifact.MAIN_COMPILE, "compileClasspath", true),
-                new Artifact("shared.jar", shared, null, Artifact.MAIN_RUNTIME, "runtimeClasspath", true)),
+                new Artifact("mod/libs/one.jar", one, null, Artifact.MAIN_COMPILE, "compileClasspath", true).withModules(List.of(0)),
+                new Artifact("shared.jar", shared, null, Artifact.MAIN_RUNTIME, "runtimeClasspath", true).withModules(List.of(0))),
                 res.artifacts());
         assertEquals(List.of(), res.failures);
     }

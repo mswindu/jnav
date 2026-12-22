@@ -1,10 +1,13 @@
 package dev.jnav.ops;
 
+import dev.jnav.build.Artifact;
 import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
+import dev.jnav.index.Container;
 import dev.jnav.index.JdkApi;
 import dev.jnav.util.Text;
+import dev.jnav.workspace.Modules;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -13,52 +16,60 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 
 /** Finds classes by forgiving names and members through the type hierarchy. */
 public final class Resolver {
     private final ClassIndex ix;
-    /** Lowest Java release the project's builds compile for; JDK members newer than it are marked. Null: unknown. */
+    /** Those the answer is for: they decide which version of a library is meant and which JDK members are marked as too new. */
+    private final Modules modules;
+    /** Lowest Java release these modules compile for; JDK members newer than it are marked. Null: unknown. */
     private final Integer target;
-    /** Release of each build (by name) whose release is known. */
-    private final Map<String, Integer> releases;
+
+    /** Of a library, the version to take wherever it fits; null: the one that the modules use. */
+    private final Container wanted;
+    /** How many of the modules use a container: asked for each class of a package. */
+    private final Map<Container, Integer> users = new HashMap<>();
 
     public Resolver(ClassIndex ix) {
-        this(ix, Map.of());
+        this(ix, Modules.NONE);
     }
 
-    /** One build, or builds that all compile for the same release. */
-    public Resolver(ClassIndex ix, Integer target) {
-        this(ix, target == null ? Map.of() : Map.of("", target));
+    public Resolver(ClassIndex ix, Modules modules) {
+        this(ix, modules, null);
     }
 
-    public Resolver(ClassIndex ix, Map<String, Integer> releases) {
+    private Resolver(ClassIndex ix, Modules modules, Container wanted) {
         this.ix = ix;
-        this.releases = releases;
-        Integer min = null;
-        for (Integer r : releases.values()) if (min == null || r < min) min = r;
-        this.target = min;
+        this.modules = modules;
+        this.target = modules.lowestRelease();
+        this.wanted = wanted;
     }
 
-    /** The class's jar and the builds of this workspace that use it: {@link ClassIndex#where}. */
+    /** For this version of a library, and the modules that use it: among those of this answer if possible. */
+    Resolver with(Container version) {
+        return new Resolver(ix, modules.usersOf(ix.uses(version)), version);
+    }
+
+    /** The class's jar and the builds of this workspace that use it, see {@link ClassIndex#where}. */
     public String where(ClassRef ref) {
-        return ix.where(ref.container());
+        return ix.where(ref.container()) + LibraryVersions.missingInUsedVersion(this, ref);
+    }
+
+    Modules modules() {
+        return modules;
     }
 
     public ClassIndex index() {
         return ix;
-    }
-
-    public Integer target() {
-        return target;
     }
 
     /** Binary names matching the query, also ignoring case; best first. Empty if none. */
@@ -153,8 +164,30 @@ public final class Resolver {
         return p;
     }
 
+    /** The class in the version that the modules of the answer use; null if no container has it. */
     public ClassRef ref(String binaryName) {
-        return ix.primary(binaryName);
+        List<ClassRef> refs = ix.refs(binaryName);
+        if (refs.size() < 2) return refs.isEmpty() ? null : refs.get(0);
+        Container best = preferred(refs.stream().map(ClassRef::container).toList());
+        for (ClassRef r : refs) if (r.container() == best) return r;
+        return refs.get(0);
+    }
+
+    /** Of jars with the same class, or of versions of one library, in the order of the index. */
+    Container preferred(List<Container> containers) {
+        Container first = containers.get(0); // the compiler takes this one, unless the module has another version of it
+        String library = Artifact.library(first.label());
+        if (first.isJdk() || library == null) return first;
+        if (wanted != null && containers.contains(wanted)) return wanted;
+        return Collections.min(containers, Comparator
+                .comparing((Container c) -> users(c) == 0)
+                .thenComparing(c -> !library.equals(Artifact.library(c.label())))
+                .thenComparing(c -> ix.uses(c).stream().mapToInt(Container.Use::rank).min().orElse(Artifact.OTHER))
+                .thenComparing(c -> -users(c)));
+    }
+
+    private int users(Container c) {
+        return users.computeIfAbsent(c, k -> modules.users(ix.uses(k)));
     }
 
     /** A method with the class that declares it (a supertype for inherited methods). */
@@ -235,37 +268,15 @@ public final class Resolver {
         return JdkApi.get().classSinceAfter(ref.internalName(), target);
     }
 
-    /**
-     * Which builds cannot use an API that appeared in {@code since}: "NOT available in Java 17, which this
-     * project compiles for", or, when the builds differ, "NOT available in build a (Java 11); available in
-     * build b (Java 17)". Null if every build can use it.
-     */
+    /** Which modules cannot use an API that appeared in {@code since}, see {@link Modules#lacking}. Null if all can. */
     public String unavailable(Integer since) {
-        if (since == null || target == null) return null;
-        Map<String, Integer> lacking = new LinkedHashMap<>();
-        Map<String, Integer> having = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> e : releases.entrySet()) (e.getValue() < since ? lacking : having).put(e.getKey(), e.getValue());
-        if (lacking.isEmpty()) return null;
-        if (having.isEmpty()) {
-            Set<Integer> rs = new TreeSet<>(lacking.values());
-            if (rs.size() == 1) return "NOT available in Java " + rs.iterator().next() + ", which this project compiles for";
-            return "NOT available in Java " + String.join(" or ", rs.stream().map(String::valueOf).toList())
-                    + ", which the builds of this project compile for";
-        }
-        return "NOT available in " + describe(lacking) + "; available in " + describe(having)
-                + ". Pass project_dir of the build you are working in to see only its release";
-    }
-
-    private static String describe(Map<String, Integer> builds) {
-        List<String> parts = new ArrayList<>();
-        for (Map.Entry<String, Integer> e : builds.entrySet()) parts.add("build " + e.getKey() + " (Java " + e.getValue() + ")");
-        return String.join(", ", parts);
+        return modules.lacking(since);
     }
 
     /** Suffix for a signature line, e.g. "   // Java 21+: NOT available in Java 17, which this project compiles for". */
     public String sinceMark(Integer since) {
-        String u = unavailable(since);
-        return u == null ? "" : "   // Java " + since + "+: " + u;
+        String lacking = modules.lackingShort(since);
+        return lacking == null ? "" : "   // Java " + since + "+: " + lacking;
     }
 
     /** Lowest release a class of the JDK package exists in after the target, if no class of it exists in the target. */
@@ -301,7 +312,7 @@ public final class Resolver {
         List<ClassModel> out = new ArrayList<>();
         for (String sup : c.supertypes()) {
             if (!seen.add(sup)) continue;
-            ClassRef r = ix.preferIn(sup, c.ref.container());
+            ClassRef r = supertype(sup, c.ref.container());
             if (r == null) continue;
             try {
                 out.add(ClassModel.read(r));
@@ -310,6 +321,15 @@ public final class Resolver {
             }
         }
         return out;
+    }
+
+    /** From the same jar, else as the modules that use this jar see it. */
+    private ClassRef supertype(String binaryName, Container jar) {
+        List<ClassRef> refs = ix.refs(binaryName);
+        for (ClassRef r : refs) if (r.container() == jar) return r;
+        if (refs.size() < 2) return ref(binaryName);
+        Modules here = modules.usersOf(ix.uses(jar));
+        return (here == modules ? this : new Resolver(ix, here, wanted)).ref(binaryName);
     }
 
     /** All classes in the hierarchy (the class first), for member suggestions. */

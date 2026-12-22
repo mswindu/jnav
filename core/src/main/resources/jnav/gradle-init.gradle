@@ -28,6 +28,7 @@ def jnavOneLine = { Throwable e ->
 def jnavFiles = new java.util.concurrent.atomic.AtomicInteger()
 
 allprojects { p ->
+    def guessedRelease = false
     if (jnavJvm != null) {
         // The target JVM of classpaths comes from the compile task, which asks the toolchain for a JDK.
         // Without that JDK installed, give the task the toolchain's language version as 'release'.
@@ -35,7 +36,10 @@ allprojects { p ->
             try {
                 def ext = p.extensions.findByType(org.gradle.api.plugins.JavaPluginExtension)
                 def lv = ext?.toolchain?.languageVersion?.getOrNull()?.asInt()
-                if (!jc.options.release.isPresent()) jc.options.release.set(lv ?: (jnavJvm as Integer))
+                if (!jc.options.release.isPresent()) {
+                    if (lv == null && jc.name == 'compileJava') guessedRelease = true
+                    jc.options.release.set(lv ?: (jnavJvm as Integer))
+                }
             } catch (Throwable ignored) {
                 // leave the task as configured
             }
@@ -54,17 +58,33 @@ allprojects { p ->
             // unknown included builds
         }
         // Java release the main code compiles for: JDK APIs newer than it must not be suggested.
+        // In an Android module the SDK decides which of them exist, whatever the release is.
         def release = null
-        try {
-            def jc = p.tasks.findByName('compileJava')
-            if (jc instanceof org.gradle.api.tasks.compile.JavaCompile) release = jc.options.release.getOrNull()
-            def ext = p.extensions.findByType(org.gradle.api.plugins.JavaPluginExtension)
-            if (release == null && ext != null) {
-                release = ext.toolchain?.languageVersion?.getOrNull()?.asInt()
-                if (release == null) release = ext.targetCompatibility?.majorVersion
+        def ext = p.extensions.findByType(org.gradle.api.plugins.JavaPluginExtension)
+        if (ext != null && p.extensions.findByName('android') == null) {
+            // one by one: old versions of Gradle do not have them all
+            def ways = [{ p.tasks.findByName('compileJava')?.options?.release?.getOrNull() },
+                        { ext.toolchain.languageVersion.getOrNull()?.asInt() },
+                        { ext.targetCompatibility?.majorVersion }]
+            for (way in ways) {
+                try {
+                    release = release ?: way()
+                } catch (Throwable ignored) {
+                    // the next one
+                }
             }
+            // The build may still have set its own release after the one from above, or only the target.
+            if (guessedRelease && release == (jnavJvm as Integer)) {
+                release = Math.min(release, ext.targetCompatibility.majorVersion as Integer)
+            }
+        }
+        // Without code a project only holds others together.
+        def empty = !new File(p.projectDir, 'src').isDirectory()
+        try {
+            def sets = p.extensions.findByName('sourceSets')
+            if (sets != null && sets.any { set -> set.allSource.srcDirs.any { it.isDirectory() } }) empty = false
         } catch (Throwable ignored) {
-            // unknown release
+            // the usual folder decides
         }
         // The jar of the project itself: another project may name it by file, files(tasks.jar), but it is no dependency.
         def ownJar = null
@@ -98,6 +118,7 @@ allprojects { p ->
                 w.write("PROJECT\t${projectPath}\t${projectDir}\n")
                 included.each { dir -> w.write("INCLUDED\t${dir}\n") }
                 if (release != null) w.write("RELEASE\t${release}\n")
+                if (empty) w.write("EMPTY\n")
                 if (ownJar != null) w.write("OWN\t${ownJar}\n")
                 views.each { pair ->
                     def name = pair[0]

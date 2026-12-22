@@ -1,5 +1,8 @@
 package dev.jnav.build;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.jnav.TestBuilds;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -14,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -51,9 +55,10 @@ class ClasspathCacheTest {
         BuildRoot a = new BuildRoot(Files.createDirectories(dir.resolve("a")), BuildRoot.Kind.GRADLE);
         BuildRoot b = new BuildRoot(Files.createDirectories(dir.resolve("b")), BuildRoot.Kind.GRADLE);
         String key = "folders-" + UUID.randomUUID();
+        List<ResolvedBuild.Module> modules = List.of(new ResolvedBuild.Module("", null, true), new ResolvedBuild.Module("core", 17, false));
         ClasspathCache.store(a, new ResolvedBuild(a.dir().toString(), key, System.currentTimeMillis(), List.of(), List.of(), null, List.of(),
-                17, null, null, false, List.of("", "core"), List.of("../side")));
-        assertEquals(List.of("", "core"), ClasspathCache.load(key, b).projects());
+                17, null, null, false, modules, List.of("../side")));
+        assertEquals(modules, ClasspathCache.load(key, b).modules());
         assertEquals(List.of("../side"), ClasspathCache.load(key, b).includedBuilds());
     }
 
@@ -66,6 +71,36 @@ class ClasspathCacheTest {
 
         assertNull(ClasspathCache.load(BuildInputs.key(root), root));
         assertSameList(stored, ClasspathCache.loadLast(root));
+    }
+
+    /** The last list may be from a version of jnav that did not know the modules, or knew only their folders. */
+    @Test
+    void aListOfAnOlderVersionIsReadWithoutModules() throws IOException {
+        BuildRoot root = root();
+        ClasspathCache.store(root, result(BuildInputs.key(root), System.currentTimeMillis(), List.of()));
+        Path last = lastList(root);
+        JsonObject json = JsonParser.parseString(Files.readString(last)).getAsJsonObject();
+        for (JsonElement a : json.getAsJsonArray("artifacts")) a.getAsJsonObject().remove("modules");
+        json.remove("modules");
+        for (String projects : new String[] {null, "[\"\", \"core\"]"}) {
+            if (projects != null) json.add("projects", JsonParser.parseString(projects));
+            Files.writeString(last, json.toString());
+            ResolvedBuild b = ClasspathCache.loadLast(root);
+            assertEquals(List.of("org.x:x:1"), b.artifacts().stream().map(Artifact::coords).toList());
+            assertNull(b.modules());
+            assertNull(b.artifacts().get(0).modules());
+            assertEquals(17, b.javaRelease());
+        }
+    }
+
+    private static Path lastList(BuildRoot root) throws IOException {
+        try (Stream<Path> files = Files.list(ClasspathCache.dir())) {
+            for (Path f : files.filter(p -> p.getFileName().toString().startsWith("last-")).toList()) {
+                String stored = JsonParser.parseString(Files.readString(f)).getAsJsonObject().get("root").getAsString();
+                if (stored.equals(root.dir().toString())) return f;
+            }
+        }
+        throw new IOException("no last list of " + root.dir());
     }
 
     @Test

@@ -93,7 +93,7 @@ public final class Main {
                     else {
                         Workspace ws = new Workspace(dir, true);
                         ClassIndex ix = ws.index(CLI_WAIT);
-                        out.println(Lookup.run(ix, ws, String.join(" ", args), all, Style.CLI));
+                        out.println(Lookup.run(ix, ws, String.join(" ", args), all, style(ws)));
                     }
                 }
                 case "source" -> {
@@ -106,7 +106,7 @@ public final class Main {
                         Integer to = args.size() > 2 ? parseInt(args.get(2)) : null;
                         Workspace ws = new Workspace(dir, true);
                         ClassIndex ix = ws.index(CLI_WAIT);
-                        out.println(SourceOp.run(ix, ws, args.get(0), from, to, find, artifact, Style.CLI));
+                        out.println(SourceOp.run(ix, ws, args.get(0), from, to, find, artifact, style(ws)));
                     }
                 }
                 case "explain-error" -> {
@@ -116,7 +116,7 @@ public final class Main {
                             : Files.readAllBytes(Dirs.userPath(args.get(0))));
                     Workspace ws = new Workspace(dir, true);
                     ClassIndex ix = ws.index(CLI_WAIT);
-                    out.println(ExplainError.run(ix, ws, text, Style.CLI));
+                    out.println(ExplainError.run(ix, ws, text, style(ws)));
                 }
                 case "status" -> {
                     Workspace ws = new Workspace(projectDir(args), true);
@@ -280,6 +280,11 @@ public final class Main {
             // fall through
         }
         return "dev";
+    }
+
+    /** The commands an answer for one module names repeat its directory, unless they are run there anyway. */
+    private static Style style(Workspace ws) {
+        return ws.modules().narrowed() && !ws.dir().equals(Path.of("").toAbsolutePath()) ? Style.CLI.in(ws.dir()) : Style.CLI;
     }
 
     private static Path projectDir(List<String> args) {

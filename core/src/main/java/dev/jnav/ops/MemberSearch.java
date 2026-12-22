@@ -124,13 +124,14 @@ final class MemberSearch {
         return sb.toString();
     }
 
-    private String noneHas() {
+    private String noneHas() throws IOException {
         StringBuilder sb = new StringBuilder(classes.size() > MAX_LISTED
                 ? "None of the " + MAX_LISTED + " checked classes named '" + q.classPart() + "' has a member '" + shownMember() + "':\n"
                 : "Classes named '" + q.classPart() + "' were found, but none has a member '" + shownMember() + "':\n");
         for (String b : classes.subList(0, Math.min(10, classes.size()))) {
             ClassRef r = rs.ref(b);
-            sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(")  -> ").append(st.lookup(r.javaName())).append('\n');
+            sb.append("- ").append(r.javaName()).append("  (").append(rs.where(r)).append(LibraryVersions.elsewhereShort(rs, r, q.member()))
+                    .append(")  -> ").append(st.lookup(r.javaName())).append('\n');
         }
         if (classes.size() > 10) sb.append("... and ").append(classes.size() - 10).append(" more\n");
         return sb.toString();

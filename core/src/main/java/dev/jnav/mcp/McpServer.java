@@ -617,12 +617,12 @@ public final class McpServer {
             case "java_lookup" -> {
                 String q = mainArgument(args, "query", "name", "class", "symbol");
                 if (q == null) throw new BadRequest("Missing 'query'. Example: {\"query\": \"RestClient.Builder.baseUrl\"}");
-                yield Lookup.run(ws.index(firstWait), ws, q, bool(args, "all_members"), Style.MCP);
+                yield Lookup.run(ws.index(firstWait), ws, q, bool(args, "all_members"), style(args, ws));
             }
             case "java_source" -> {
                 String n = mainArgument(args, "name", "class", "query", "path");
                 yield SourceOp.run(ws.index(firstWait), ws, n, integer(args, "from_line"), integer(args, "to_line"),
-                        textToFind(args), str(args, "artifact"), Style.MCP);
+                        textToFind(args), str(args, "artifact"), style(args, ws));
             }
             case "java_explain_error" -> {
                 String o = mainArgument(args, "compiler_output", "output", "error", "text");
@@ -630,10 +630,15 @@ public final class McpServer {
                     throw new BadRequest("Missing 'compiler_output'. Pass the error output of the build, including the "
                             + "'symbol:' and 'location:' lines: {\"compiler_output\": \"App.java:3: error: cannot find symbol ...\"}");
                 }
-                yield ExplainError.run(ws.index(firstWait), ws, o, Style.MCP);
+                yield ExplainError.run(ws.index(firstWait), ws, o, style(args, ws));
             }
             default -> throw new BadRequest("Unknown tool: " + name + ". Tools: java_lookup, java_source, java_explain_error.");
         };
+    }
+
+    /** The hints of an answer for one module repeat its directory. Asked after the index is there: it knows the modules. */
+    private static Style style(JsonObject args, Workspace ws) {
+        return str(args, "project_dir") != null && ws.modules().narrowed() ? Style.MCP.in(ws.dir()) : Style.MCP;
     }
 
     /**

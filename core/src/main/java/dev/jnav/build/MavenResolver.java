@@ -127,14 +127,16 @@ public final class MavenResolver {
         }
         notes.add(probed ? "ran " + run.launcherLabel() + " with jnav's Maven extension (no plugin ran, no module was built)"
                 : "ran " + run.launcherLabel() + ", maven-dependency-plugin " + run.pluginLabel());
-        Integer release = null;
-        try {
-            release = MavenTarget.of(root.dir(), setup.localRepo().path());
-        } catch (RuntimeException e) {
-            Log.warn("cannot read the Java release of " + root.dir(), e);
+        if (!probed) { // the plugin does not say which modules there are, nor which one a line is of
+            for (String folder : BuildDiscovery.modules(root.dir())) {
+                Path dir = root.dir().resolve(folder);
+                res.module(dir.toString()).pom = dir.resolve("pom.xml");
+            }
         }
+        MavenTarget.read(res.modules, setup.localRepo().path());
+        List<ResolvedBuild.Module> modules = res.modules(root.dir());
         return new Resolved(new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error,
-                notes, release, hint, null, false, probed ? res.projects(root.dir()) : BuildDiscovery.modules(root.dir()), List.of()), a.result.ok());
+                notes, ResolvedBuild.lowestRelease(modules), hint, null, false, modules, List.of()), a.result.ok());
     }
 
     /** A retry with {@code -U} is not repeated for the same failures sooner than this (a partial list is retried every 30 min). */

@@ -1,5 +1,7 @@
 package dev.jnav.build;
 
+import java.util.List;
+
 /**
  * One external jar of a build.
  *
@@ -11,8 +13,15 @@ package dev.jnav.build;
  * @param scope   the Gradle configuration or Maven scope that gave the rank
  * @param file    the build names the jar by file ({@code files('libs/x.jar')}), not through a repository: it may not
  *                exist (yet), and copies of the build may differ in that, see {@link ResolvedBuild#absentJars}
+ * @param modules the modules whose code sees this version of the library, as positions in
+ *                {@link ResolvedBuild#modules}. Empty: only tools, or classpaths of modules that compile with another version.
+ *                Null: the modules are not known
  */
-public record Artifact(String coords, String jar, String sources, int rank, String scope, boolean file) {
+public record Artifact(String coords, String jar, String sources, int rank, String scope, boolean file, List<Integer> modules) {
+    public Artifact(String coords, String jar, String sources, int rank, String scope, boolean file) {
+        this(coords, jar, sources, rank, scope, file, null);
+    }
+
     public Artifact(String coords, String jar, String sources, int rank, String scope) {
         this(coords, jar, sources, rank, scope, false);
     }
@@ -26,8 +35,18 @@ public record Artifact(String coords, String jar, String sources, int rank, Stri
     public static final int OTHER_RUNTIME = 5;
     public static final int OTHER = 6;
 
-    public Artifact withSources(String s) {
-        return new Artifact(coords, jar, s, rank, scope, file);
+    Artifact withFiles(String otherJar, String otherSources) {
+        return new Artifact(coords, otherJar, otherSources, rank, scope, file, modules);
+    }
+
+    Artifact withModules(List<Integer> seenBy) {
+        return new Artifact(coords, jar, sources, rank, scope, file, seenBy);
+    }
+
+    /** {@code group:artifact} of {@code group:artifact:version}, or null for a jar named by file and for the JDK. */
+    public static String library(String coords) {
+        int last = coords.lastIndexOf(':');
+        return last > 0 && coords.indexOf(':') < last ? coords.substring(0, last) : null;
     }
 
     /** On some classpath, as opposed to a configuration of a tool. */
