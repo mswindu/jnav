@@ -35,29 +35,31 @@ public final class Proc {
     private Proc() {}
 
     /**
-     * Command for a project-local wrapper script if present, otherwise for the tool on PATH.
+     * Command for a wrapper script if there is one, otherwise for the tool on PATH.
      * On Windows scripts run through {@code cmd /c} with a relative name, so paths with spaces are safe.
+     *
+     * @param wrapper the script in {@code dir} or in a directory above it, or null
      */
-    public static List<String> toolCommand(Path dir, String unixWrapper, String winWrapper, String tool) throws IOException {
+    public static List<String> toolCommand(Path dir, Path wrapper, String tool) throws IOException {
         List<String> cmd = new ArrayList<>();
         if (Dirs.isWindows()) {
             cmd.add(cmdExe());
             cmd.add("/c");
-            if (Files.isRegularFile(dir.resolve(winWrapper))) {
-                // ".\" because cmd may be told not to look in the current directory (NoDefaultCurrentDirectoryInExePath)
-                cmd.add(".\\" + winWrapper);
-            } else {
-                requireOnPath(dir, tool, winWrapper);
-                cmd.add(tool);
-            }
-        } else if (Files.isRegularFile(dir.resolve(unixWrapper))) {
+        } else if (wrapper != null) {
             cmd.add("sh");
-            cmd.add(unixWrapper);
-        } else {
-            requireOnPath(dir, tool, unixWrapper);
-            cmd.add(tool);
         }
+        if (wrapper == null) requireOnPath(dir, tool);
+        cmd.add(wrapper == null ? tool : wrapperPath(dir, wrapper));
         return cmd;
+    }
+
+    /**
+     * How the wrapper script is named in a command that runs in {@code dir}. On Windows with {@code .\}: cmd may be told not to look
+     * in the current directory (NoDefaultCurrentDirectoryInExePath). Elsewhere {@code ..} would lead out of the target of a link.
+     */
+    public static String wrapperPath(Path dir, Path wrapper) {
+        if (Dirs.isWindows()) return ".\\" + dir.relativize(wrapper);
+        return wrapper.getParent().equals(dir) ? wrapper.getFileName().toString() : wrapper.toString();
     }
 
     /**
@@ -128,10 +130,10 @@ public final class Proc {
         return null;
     }
 
-    private static void requireOnPath(Path dir, String tool, String wrapper) throws IOException {
+    private static void requireOnPath(Path dir, String tool) throws IOException {
         List<String> names = Dirs.isWindows() ? List.of(tool + ".cmd", tool + ".bat", tool + ".exe") : List.of(tool);
         if (findOnPath(names) != null) return;
-        throw new IOException("no " + wrapper + " in " + dir + " and '" + tool + "' is not on PATH");
+        throw new IOException("no " + tool + "w in " + dir + " and '" + tool + "' is not on PATH");
     }
 
     public static Result run(List<String> cmd, Path dir, Path logFile, Duration timeout) throws IOException {

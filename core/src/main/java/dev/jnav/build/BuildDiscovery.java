@@ -14,7 +14,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,32 +26,40 @@ import java.util.stream.Stream;
 
 /**
  * Finds Gradle/Maven builds for a start directory:
- * inside a build its outermost root; in a workspace folder (e.g. a spec project with
+ * inside a build the root of that build, which may lie inside another one; in a workspace folder (e.g. a spec project with
  * {@code repositories/}) every build below it.
  */
 public final class BuildDiscovery {
     static final Set<String> SKIP_DIRS = Set.of(
             "node_modules", "build", "target", "out", "bin", "src", "dist", "venv", "__pycache__");
     private static final int MAX_DEPTH = 6;
+    public static final Set<String> BUILD_FILES =
+            Set.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml");
 
     /** Folders of a home directory with thousands of directories and no projects of the user. */
     private static final Set<String> SKIP_IN_HOME = Set.of("AppData", "Library");
-    private static final Pattern MODULE = Pattern.compile("<module>([^<]+)</module>");
-    /** Comments, and profiles: they are off in jnav's run, unless the POM or a settings file turns them on. */
-    private static final Pattern NOT_IN_POM = Pattern.compile("<!--.*?-->|<profiles>.*?</profiles>", Pattern.DOTALL);
+    private static final Pattern MODULE = Pattern.compile("<(module|subproject)>([^<]+)</\\1>");
+    private static final Pattern POM_COMMENTS = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
+    /** Mostly off in jnav's run. */
+    private static final Pattern POM_COMMENTS_AND_PROFILES = Pattern.compile("<!--.*?-->|<profiles>.*?</profiles>", Pattern.DOTALL);
     /** Comments (not {@code https://} and not the pattern {@code **}{@code /*}), and builds that are included, not modules. */
     private static final Pattern NOT_IN_SETTINGS = Pattern.compile("(?<!:)//[^\\r\\n]*|(?<!\\*)/\\*(?s:.*?)\\*/"
             + "|\\bincludeBuild\\s*\\(?\\s*(?:\"[^\"]*\"|'[^']*')");
+
+    /** Modules that the POMs of a build name, by its root: one search asks again and again about the same few builds above. */
+    private final Map<Path, Set<Path>> named = new HashMap<>();
+    private final Map<Path, Optional<ResolvedBuild>> lastLists = new HashMap<>();
 
     private BuildDiscovery() {}
 
     public static List<BuildRoot> discover(Path start) {
         Path s = start.toAbsolutePath().normalize();
-        if (hasBuildFiles(s)) return List.of(rootOf(s));
+        BuildDiscovery search = new BuildDiscovery();
+        if (hasBuildFiles(s)) return List.of(search.rootOf(s));
 
         List<BuildRoot> below = searchBelow(s, Set.of(), Integer.MAX_VALUE, Long.MAX_VALUE);
         // below a folder of modules, as "core" with core/network, these are parts of the build around it
-        if (!below.isEmpty()) return below.stream().map(b -> rootOf(b.dir())).distinct().toList();
+        if (!below.isEmpty()) return below.stream().map(b -> search.rootOf(b.dir())).distinct().toList();
 
         BuildRoot enclosing = enclosing(s);
         return enclosing == null ? List.of() : List.of(enclosing);
@@ -56,7 +68,7 @@ public final class BuildDiscovery {
     /** Root of the build that {@code dir} is in, or null. Looks at {@code dir} and above it only. */
     public static BuildRoot enclosing(Path dir) {
         for (Path d = dir.toAbsolutePath().normalize(); d != null; d = d.getParent()) {
-            if (hasBuildFiles(d)) return rootOf(d);
+            if (hasBuildFiles(d)) return new BuildDiscovery().rootOf(d);
         }
         return null;
     }
@@ -69,27 +81,79 @@ public final class BuildDiscovery {
         return searchBelow(start.toAbsolutePath().normalize(), SKIP_IN_HOME, max, System.nanoTime() + limit.toNanos());
     }
 
-    /** Walks up while parents are part of the same build (Gradle subprojects, Maven modules). */
-    private static BuildRoot rootOf(Path dir) {
-        Path top = dir;
-        for (Path d = dir.getParent(); d != null && hasBuildFiles(d); d = d.getParent()) top = d;
-        Path above = buildAbove(top);
-        return above == null ? new BuildRoot(top, kindOf(top)) : rootOf(above);
+    /**
+     * The build that has this directory as a module, else a build of its own: an included build, a sample or a tool inside the
+     * project. Its dependencies are not in the list of the build above, and "not found" there would be wrong. The build files
+     * give a first guess, which misses modules added by code and takes some builds for modules; the list of the last run
+     * decides, except that an outdated one may lack a new module.
+     */
+    private BuildRoot rootOf(Path dir) {
+        List<Path> parts = new ArrayList<>(); // each may be a module of the next one
+        for (Path d = dir; d != null; d = buildAbove(d)) parts.add(d);
+        Path root = null;
+        for (int i = parts.size() - 1; i > 0 && root == null; i--) if (!lacks(parts.get(i), dir)) root = parts.get(i);
+        for (Path d = dir.getParent(); d != null && root == null; d = d.getParent()) if (hasInLastList(d, dir)) root = d;
+        // where the build tool cannot be started, the build above is the only one that can answer
+        if (root == null) root = parts.size() > 1 && !runsAlone(dir) ? parts.get(1) : dir;
+        return new BuildRoot(root, kindOf(root));
     }
 
-    /**
-     * The build that has this directory as a module although the folder between them has no build file ({@code core/network}
-     * with nothing in {@code core}), or null. It must name the module: the dependencies of a sample that is not part of it
-     * are not in its list, and "not found" would be wrong. Like Gradle, looks no further than the nearest settings file.
-     */
-    private static Path buildAbove(Path module) {
-        boolean gradle = isGradle(module);
-        if (gradle && hasSettings(module)) return null;
+    /** The nearest directory whose build files may make this one a module, or null. */
+    private Path buildAbove(Path module) {
+        if (module.endsWith("buildSrc")) return null;
+        boolean maven = NetworkPaths.isFile(module.resolve("pom.xml"));
+        boolean mayBeUnnamed = isGradle(module) && !hasSettings(module); // code may include a module that lies next to the build above
+        boolean settingsFound = false;
         for (Path d = module.getParent(); d != null; d = d.getParent()) {
-            if (gradle && hasSettings(d)) return settingsName(d, module) ? d : null;
-            if (!gradle && pomLists(d, module)) return d;
+            if (maven && !isGradle(d) && named.computeIfAbsent(d, root -> modules(root, POM_COMMENTS)).contains(module)) return d;
+            mayBeUnnamed = mayBeUnnamed && hasBuildFiles(d);
+            if (!settingsFound && hasSettings(d)) {
+                if (mayBeUnnamed || settingsName(d, module)) return d;
+                settingsFound = true; // like Gradle, looks no further than the nearest settings file
+            }
         }
         return null;
+    }
+
+    private boolean hasInLastList(Path build, Path dir) {
+        ResolvedBuild last = lastList(build);
+        return last != null && last.projects() != null && last.projects().contains(relative(build, dir));
+    }
+
+    /** The list of the build is up to date and has no such module. */
+    private boolean lacks(Path build, Path dir) {
+        ResolvedBuild last = lastList(build);
+        return last != null && last.projects() != null && !hasInLastList(build, dir)
+                && last.key().equals(BuildInputs.key(new BuildRoot(build, kindOf(build))));
+    }
+
+    private ResolvedBuild lastList(Path build) {
+        return lastLists.computeIfAbsent(build, dir -> Optional.ofNullable(ClasspathCache.last(dir))).orElse(null);
+    }
+
+    private static String relative(Path root, Path dir) {
+        return root.relativize(dir).toString().replace('\\', '/');
+    }
+
+    /** Whether the build tool can be started in a directory with build files that no build above has as a module. */
+    public static boolean runsAlone(Path dir) {
+        if (!isGradle(dir) || hasSettings(dir) || dir.endsWith("buildSrc")) return true;
+        for (Path d = dir.getParent(); d != null; d = d.getParent()) if (hasSettings(d)) return false; // "not part of the build defined by"
+        return true;
+    }
+
+    /** Folders of the modules that the POMs of a build name, relative to its root: for a run that did not report them. */
+    static List<String> modules(Path root) {
+        return modules(root, POM_COMMENTS_AND_PROFILES).stream().map(m -> relative(root, m)).toList();
+    }
+
+    private static Set<Path> modules(Path root, Pattern ignored) {
+        Set<Path> found = new LinkedHashSet<>(List.of(root));
+        Deque<Path> next = new ArrayDeque<>(found);
+        while (!next.isEmpty()) {
+            for (Path module : modulesOf(next.poll(), ignored)) if (found.add(module)) next.add(module);
+        }
+        return found;
     }
 
     /** {@code include(":core:network")}, {@code include 'core/network'}, {@code file("$rootDir/core/network")}. */
@@ -101,17 +165,29 @@ public final class BuildDiscovery {
         return named.matcher(NOT_IN_SETTINGS.matcher(settings).replaceAll("")).find();
     }
 
-    private static boolean pomLists(Path dir, Path module) {
-        Matcher m = MODULE.matcher(NOT_IN_POM.matcher(text(dir.resolve("pom.xml"))).replaceAll(""));
+    /** Folders of the modules that the POM in this directory names, without what matches {@code ignored}. */
+    private static List<Path> modulesOf(Path dir, Pattern ignored) {
+        List<Path> out = new ArrayList<>();
+        String pom = text(dir.resolve("pom.xml"));
+        Matcher m = MODULE.matcher(ignored.matcher(pom).replaceAll(""));
         while (m.find()) {
             try {
-                Path named = dir.resolve(m.group(1).trim().replace('\\', '/')).normalize();
-                if (named.equals(module) || named.equals(module.resolve("pom.xml"))) return true;
+                Path module = dir.resolve(m.group(2).trim().replace('\\', '/')).normalize();
+                if (!dir.getRoot().equals(module.getRoot())) continue; // another drive or computer
+                out.add(module.toString().endsWith(".xml") ? module.getParent() : module);
             } catch (InvalidPathException e) {
-                // no path, so not this module
+                // no path, so no folder
             }
         }
-        return false;
+        // Maven 4 takes the folders next to a POM that names no subprojects
+        if (pom.contains("/POM/4.1.0") && pom.contains("<packaging>pom<") && !MODULE.matcher(pom).find()) {
+            try (Stream<Path> below = Files.list(dir)) {
+                below.filter(d -> NetworkPaths.isFile(d.resolve("pom.xml"))).forEach(out::add);
+            } catch (IOException e) {
+                // the last run may know them
+            }
+        }
+        return out;
     }
 
     /** Empty if there is no such file or it cannot be read. */
@@ -159,7 +235,7 @@ public final class BuildDiscovery {
 
     /** Certainly none: false also when the directory cannot be read. A link counts, wherever it leads. */
     public static boolean hasNoBuildFiles(Path d) {
-        return Stream.of("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml")
+        return BUILD_FILES.stream()
                 .allMatch(f -> Files.notExists(d.resolve(f), LinkOption.NOFOLLOW_LINKS));
     }
 
@@ -167,7 +243,7 @@ public final class BuildDiscovery {
         return NetworkPaths.isFile(d.resolve("settings.gradle")) || NetworkPaths.isFile(d.resolve("settings.gradle.kts"));
     }
 
-    static boolean isGradle(Path d) {
+    public static boolean isGradle(Path d) {
         return hasSettings(d)
                 || NetworkPaths.isFile(d.resolve("build.gradle"))
                 || NetworkPaths.isFile(d.resolve("build.gradle.kts"));

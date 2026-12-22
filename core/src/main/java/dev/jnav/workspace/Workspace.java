@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -309,7 +310,10 @@ public final class Workspace {
         try {
             b.status = Status.RESOLVING;
             b.startedAt = System.currentTimeMillis();
-            if (!settleWithoutTool(b)) runTool(b);
+            if (!settleWithoutTool(b)) {
+                runTool(b);
+                if (start.startsWith(b.root.dir()) && !start.equals(b.root.dir())) lookForBuildsAgain();
+            }
         } catch (Throwable e) {
             failed(b, e);
         } finally {
@@ -320,6 +324,19 @@ public final class Workspace {
             } finally {
                 settle(b);
             }
+        }
+    }
+
+    /**
+     * The new list may show that the start directory is no module of the build, as its files made it look. Before the build
+     * is settled: the calls that wait for it then wait for the right one.
+     */
+    private void lookForBuildsAgain() {
+        checking.lock();
+        try {
+            replaceBuilds(discover(builds), System.currentTimeMillis());
+        } finally {
+            checking.unlock();
         }
     }
 
@@ -462,6 +479,52 @@ public final class Workspace {
         projectClasses = ProjectClasses.scan(roots(builds));
         long end = System.currentTimeMillis();
         nextSourceScan = end - t0 > MAX_DISCOVERY_MS ? Long.MAX_VALUE : end + Math.max(RECHECK_MS, DISCOVERY_SHARE * (end - t0));
+    }
+
+    /**
+     * Builds of their own inside the project (samples, tools) and those it includes, also from outside: their dependencies
+     * are not in the index, and "not found" says nothing about them. One inside another is left out: an answer for that one
+     * names it. A build without a list of its projects is unresolved or outdated, and the answer says so.
+     */
+    public List<Path> notSearched() {
+        rescanSources();
+        ProjectClasses own = projectClasses();
+        Set<Path> found = new TreeSet<>();
+        List<BuildState> builds = this.builds;
+        for (BuildState b : builds) {
+            ResolvedBuild r = b.result;
+            if (r == null || r.projects() == null) continue;
+            Path root = b.root.dir();
+            for (String build : r.includedBuilds()) found.add(includedBuild(root, build));
+            Set<Path> searched = new HashSet<>();
+            for (String project : r.projects()) searched.add(root.resolve(project).normalize());
+            for (Path folder : own.buildFolders(root)) {
+                if (!searched.contains(folder)) found.add(folder);
+            }
+        }
+        for (BuildState b : builds) found.remove(b.root.dir());
+        Set<Path> outer = new HashSet<>(found);
+        // an answer for the build around this project cannot name what only this project has
+        outer.removeIf(dir -> builds.stream().anyMatch(b -> b.root.dir().startsWith(dir)));
+        List<Path> out = new ArrayList<>();
+        for (Path build : found) if (!isBelowOne(build, outer)) out.add(build);
+        return out;
+    }
+
+    /** The build tool may have named the folder as seen from the target of a link that leads to the root. */
+    private static Path includedBuild(Path root, String build) {
+        Path folder = root.resolve(build).normalize();
+        if (NetworkPaths.isDirectory(folder)) return folder;
+        try {
+            return root.toRealPath().resolve(build).normalize();
+        } catch (IOException e) {
+            return folder;
+        }
+    }
+
+    private static boolean isBelowOne(Path dir, Set<Path> dirs) {
+        for (Path d = dir.getParent(); d != null; d = d.getParent()) if (dirs.contains(d)) return true;
+        return false;
     }
 
     private static List<BuildRoot> roots(List<BuildState> builds) {
@@ -653,7 +716,13 @@ public final class Workspace {
         found.removeIf(f -> !before.contains(f) && lost.stream().anyMatch(b -> f.root.dir().startsWith(b.root.dir())));
         found.addAll(lost);
         found.sort(Comparator.comparing(b -> b.root.dir().toString()));
-        if (found.equals(before)) return false;
+        replaceBuilds(found, now);
+        return !found.containsAll(before);
+    }
+
+    private void replaceBuilds(List<BuildState> found, long now) {
+        List<BuildState> before = builds;
+        if (found.equals(before)) return;
 
         Log.info("builds of " + start + " changed: " + before.size() + " before, " + found.size() + " now");
         builds = List.copyOf(found);
@@ -662,7 +731,6 @@ public final class Workspace {
             b.startedAt = now;
             exec.submit(() -> resolve(b));
         }
-        return !found.containsAll(before);
     }
 
     /** Deleted, or another build took its place; not when its folder cannot be read (a network share that is away). */

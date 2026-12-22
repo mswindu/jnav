@@ -48,6 +48,13 @@ class MavenProbeTest {
     // ---- output of the extension -------------------------------------------------------------------------
 
     @Test
+    void theModulesThatWereResolvedAreKept() {
+        Resolution res = new Resolution();
+        MavenProbe.parse(List.of("probe\t1", "module\t" + dir, "module\t" + dir.resolve("core"), "end"), res, new ArrayList<>());
+        assertEquals(List.of("", "core"), res.projects(dir));
+    }
+
+    @Test
     void dependenciesGetTheirScopeAndTheirSources() throws IOException {
         Path lib = jar("repo with space/lib-1.jar");
         Path test = jar("repo/junit-5.jar");
@@ -360,6 +367,7 @@ class MavenProbeTest {
         ResolvedBuild r = resolveRealBuild(false);
         assertEquals(List.of("x:lib:1"), r.artifacts().stream().map(Artifact::coords).toList(), r.toString());
         assertNotNull(r.artifacts().get(0).sources(), r.toString());
+        assertEquals(List.of("", "core", "app"), r.projects());
         assertEquals(List.of(), r.failures());
         assertEquals(null, r.error());
     }

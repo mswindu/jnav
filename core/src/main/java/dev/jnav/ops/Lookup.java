@@ -1,5 +1,6 @@
 package dev.jnav.ops;
 
+import dev.jnav.build.BuildDiscovery;
 import dev.jnav.bytecode.ClassModel;
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.ClassRef;
@@ -38,16 +39,16 @@ public final class Lookup {
         }
         Resolver rs = new Resolver(ix, ws.javaReleases());
         String note = ws.incompleteNote(ix);
-        if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(ix, query, note, st), note);
+        if (LibraryOutline.isCoordinates(query)) return answer(LibraryOutline.run(ix, ws, query, note, st), note);
         // Exact case for every reading first: "RestClient.builder" is the method builder(), not RestClient.Builder.
         String found = tryInterpretations(rs, ws, qs, all, st, false);
         // a dotted package name before names in another case: "io.netty" is not a member of java.lang.IO
-        if (found == null && query.contains(".")) found = LibraryOutline.run(ix, query, note, st);
+        if (found == null && query.contains(".")) found = LibraryOutline.run(ix, ws, query, note, st);
         if (found == null) found = tryInterpretations(rs, ws, qs, all, st, true);
         if (found != null) return answer(found, note);
         String redirect = projectRedirect(ws, qs, note);
         if (redirect != null) return redirect;
-        String library = LibraryOutline.run(ix, query, note, st);
+        String library = LibraryOutline.run(ix, ws, query, note, st);
         return answer(library != null ? library : notFound(rs, ws, query, qs, note), note);
     }
 
@@ -71,6 +72,8 @@ public final class Lookup {
             } catch (IOException e) {
                 body = "Cannot read the class: " + e.getMessage();
             }
+            String ownClass = classes.size() == 1 || clearlyBest(classes) ? ownClassNote(rs, ws, rs.ref(classes.get(0))) : "";
+            if (!ownClass.isEmpty()) return ownClass + body;
             List<ProjectClasses.SourceFile> own = ws.projectClasses().find(q.classPart());
             if (!own.isEmpty()) {
                 body += "\nThe project itself also has a " + (onlyJava(own) ? "class" : "source file") + " with this name: " + projectFiles(ws, own);
@@ -78,6 +81,17 @@ public final class Lookup {
             return body;
         }
         return null;
+    }
+
+    /**
+     * For a class of a jar that the project's main code has too: a module that depends on a released version of another one.
+     * The code of the jar may be older than the one in the project. Empty for other classes.
+     */
+    static String ownClassNote(Resolver rs, Workspace ws, ClassRef ref) {
+        Path file = ref.container().isJdk() ? null : ws.projectClasses().mainSource(ref.topLevelBinary());
+        return file == null ? "" : "NOTE: the project itself has the source of this class: " + pathInWorkspace(ws, file)
+                + ". Read that file for the project's own code. Below is the class of the dependency " + rs.where(ref)
+                + ", which may be another version.\n";
     }
 
     /** Hard limit for any answer: a weak model must never get a flood of text. */
@@ -142,7 +156,7 @@ public final class Lookup {
     }
 
     static String pathInWorkspace(Workspace ws, Path f) {
-        return (f.startsWith(ws.dir()) ? ws.dir().relativize(f) : f).toString().replace('\\', '/');
+        return (f.startsWith(ws.dir()) && !f.equals(ws.dir()) ? ws.dir().relativize(f) : f).toString().replace('\\', '/');
     }
 
     static String withNote(String body, String note) {
@@ -566,8 +580,10 @@ public final class Lookup {
         boolean unknownPackage = pkg != null && !packageExists(rs, pkg);
         String own = perhapsOwnCode(ws, pkg, qs);
         if (own != null) sb.append(own);
+        String notSearched = notSearched(ws);
+        sb.append(notSearched);
         if (unknownPackage) {
-            sb.append(own == null ? "No" : "Otherwise: no").append(" class at all in package ").append(pkg);
+            sb.append(own == null && notSearched.isEmpty() ? "No" : "Otherwise: no").append(" class at all in package ").append(pkg);
             if (note == null) {
                 sb.append(": the library that has it is not a dependency of this project. Add the dependency to the build file first "
                         + "(the user may need to approve it).\n");
@@ -582,7 +598,8 @@ public final class Lookup {
         if (note == null) {
             int jars = rs.index().containers().size() - 1;
             sb.append("Searched ").append(rs.index().size()).append(" classes from ").append(jars)
-                    .append(" dependency jars and the JDK: there is no such class on the project's classpath.\n");
+                    .append(" dependency jars and the JDK: there is no such class on the ")
+                    .append(notSearched.isEmpty() ? "project's classpath.\n" : "classpath of what was searched.\n");
         }
         if (!sugg.isEmpty()) {
             sb.append("Similar names:\n");
@@ -594,6 +611,26 @@ public final class Lookup {
             }
         }
         return sb.toString();
+    }
+
+    /** Names {@link Workspace#notSearched} in an answer that something does not exist; empty if there is nothing to name. */
+    static String notSearched(Workspace ws) {
+        List<Path> builds = new ArrayList<>(ws.notSearched());
+        List<Path> parts = builds.stream().filter(d -> !BuildDiscovery.runsAlone(d)).toList();
+        builds.removeAll(parts);
+        String out = "";
+        if (!builds.isEmpty()) {
+            out += "Not searched: " + firstOf(builds.stream().map(d -> pathInWorkspace(ws, d)).toList(), 5)
+                    + (builds.size() == 1 ? ", a build of its own with other dependencies. If your code is there, pass project_dir with its directory: "
+                            : ", builds of their own with other dependencies. If your code is in one of them, pass project_dir with its directory, for example ")
+                    + builds.get(0) + "\n";
+        }
+        if (!parts.isEmpty()) {
+            out += "Not searched: " + firstOf(parts.stream().map(d -> pathInWorkspace(ws, d)).toList(), 5)
+                    + (parts.size() == 1 ? ", an included build without a settings file: Gradle cannot open it alone. Its build file names its dependencies.\n"
+                            : ", included builds without a settings file: Gradle cannot open them alone. Their build files name their dependencies.\n");
+        }
+        return out;
     }
 
     /** What speaks for a class of the project that jnav cannot find for sure by the names of its files, or null. */

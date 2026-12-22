@@ -45,6 +45,7 @@ import java.util.Set;
  * <p>The file, one record per line, fields separated by tabs:
  * <pre>
  * probe   1                                  written when the session starts: the extension was loaded
+ * module  directory                          a module of this run
  * dep     group artifact classifier version scope file
  * sources group artifact version file
  * error   module message                     a module whose dependencies Maven could not all resolve
@@ -105,6 +106,7 @@ public final class DependencyProbe extends AbstractMavenLifecycleParticipant {
             Set<String> seen = new HashSet<String>();
             Map<MavenProject, List<ArtifactRequest>> sources = new LinkedHashMap<MavenProject, List<ArtifactRequest>>();
             for (MavenProject p : session.getProjects()) {
+                if (p.getBasedir() != null) line(sb, "module", p.getBasedir().getAbsolutePath());
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, session.getRepositorySession());
                 request.setResolutionFilter((node, parents) -> {
                     Dependency d = node.getDependency();

@@ -62,6 +62,7 @@ public final class ExplainError {
     private static final Pattern REQUIRED = Pattern.compile("required\\s*:\\s*(.*)");
     /** Lines after "no suitable method" searched for the overloads javac tried. */
     private static final int TRIED_LINES = 40;
+    private static final String NOT_ON_CLASSPATH = " on the project's classpath";
     private static final Pattern PKG_MISSING = Pattern.compile("package (\\S+) does not exist");
     private static final Pattern NOT_ABSTRACT = Pattern.compile("does not override abstract method (\\w+)\\((.*?)\\) in (\\S+)");
     private static final Pattern CANNOT_ACCESS = Pattern.compile("(?:cannot access|class file for) ([\\w.$]+)");
@@ -154,7 +155,8 @@ public final class ExplainError {
         }
         String explained = n == problems.size() ? ""
                 : "Explained: the first " + n + " of " + problems.size() + " different errors. Fix them, build again and pass the new output.\n\n";
-        return Lookup.answer(explained + sb.toString().trim(), ws.incompleteNote(ix));
+        String notSearched = sb.indexOf(NOT_ON_CLASSPATH) < 0 ? "" : Lookup.notSearched(ws) + "\n";
+        return Lookup.answer(explained + notSearched.stripLeading() + sb.toString().trim(), ws.incompleteNote(ix));
     }
 
     static List<Problem> parse(String output) {
@@ -582,7 +584,7 @@ public final class ExplainError {
             sb.append("If it is in another module, check that this module depends on it.\n");
             return sb.toString();
         }
-        StringBuilder sb = new StringBuilder("No class '" + name + "' on the project's classpath.\n");
+        StringBuilder sb = new StringBuilder("No class '" + name + "'" + NOT_ON_CLASSPATH + ".\n");
         List<String> similar = rs.fuzzy(name, 6);
         if (!similar.isEmpty()) {
             sb.append("Similar classes:\n");
@@ -642,7 +644,7 @@ public final class ExplainError {
         Path own = ws.projectClasses().folderOf(pkg);
         StringBuilder sb = new StringBuilder(own == null ? "" : "The project itself has code in package " + pkg + " ("
                 + Lookup.pathInWorkspace(ws, own) + "). If the class is there, make the failing module depend on that module. Otherwise:\n");
-        sb.append("No package " + pkg + " on the project's classpath: no dependency has it. "
+        sb.append("No package " + pkg + NOT_ON_CLASSPATH + ": no dependency has it. "
                 + "Add the library that provides it to the build file (the user may need to approve it).\n");
         if (!similar.isEmpty()) {
             sb.append("Packages with the same last name (e.g. javax -> jakarta after a migration):\n");

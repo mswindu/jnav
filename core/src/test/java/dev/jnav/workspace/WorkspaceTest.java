@@ -517,6 +517,31 @@ class WorkspaceTest {
         assertTrue(last != null && last.root().equals(sb.root.dir().toString()), String.valueOf(last));
     }
 
+    /** The settings name an included build in a way that looks like a module: the run shows it. The first answer is of the right build. */
+    @Test
+    void aFolderThatTheBuildAboveDoesNotHaveIsResolvedAlone() throws IOException {
+        Path app = copy("p/app", "listOf(\"it\").forEach { includeBuild(it) } // " + UUID.randomUUID());
+        Path it = copy("p/app/it", uniqueBuildFiles());
+        Artifact d = dep("alone1");
+        List<Path> runs = new ArrayList<>();
+        Workspace.ToolRunner tool = (root, key, work) -> {
+            runs.add(root.dir());
+            ResolvedBuild b = root.dir().equals(it) ? list(root.dir(), key, d) : list(root.dir(), key);
+            return new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), b.error(), b.notes(), b.javaRelease(),
+                    b.hint(), null, false, List.of(""), List.of());
+        };
+        try {
+            Trust.add(app);
+            Workspace ws = new Workspace(it, false, tool);
+            ws.index(Duration.ofSeconds(10));
+            assertEquals(List.of(app, it), runs);
+            assertEquals(it, only(ws).root.dir());
+            assertTrue(found(ws, "alone1"));
+        } finally {
+            untrustAll(List.of(app));
+        }
+    }
+
     @Test
     void twoCopiesStartingTogetherRunTheBuildToolOnce() throws Exception {
         String files = uniqueBuildFiles();
@@ -875,7 +900,8 @@ class WorkspaceTest {
     private Path modules(String name) throws IOException {
         Path project = dir.resolve(name);
         for (String p : List.of("", "m1", "m2")) {
-            Files.writeString(Files.createDirectories(project.resolve(p)).resolve("pom.xml"), "<project/>\n");
+            Files.writeString(Files.createDirectories(project.resolve(p)).resolve("pom.xml"),
+                    p.isEmpty() ? "<project><modules><module>m1</module><module>m2</module></modules></project>\n" : "<project/>\n");
         }
         TestBuilds.build(project, dep(name));
         return project;

@@ -20,10 +20,10 @@ class ProjectClassesTest {
 
     @Test
     void ownModulesAreRecognizedAndTheirClassesFoundBySourceFile() throws IOException {
-        Files.writeString(root.resolve("pom.xml"), "<project><groupId>g</groupId><artifactId>parent</artifactId></project>");
+        Files.writeString(root.resolve("pom.xml"), "<project><groupId>g</groupId><artifactId>parent</artifactId><version>1.0.0-SNAPSHOT</version></project>");
         Path api = Files.createDirectories(root.resolve("api"));
         Files.writeString(api.resolve("pom.xml"),
-                "<project><parent><groupId>g</groupId><artifactId>parent</artifactId></parent><artifactId>api</artifactId></project>");
+                "<project><parent><groupId>g</groupId><artifactId>parent</artifactId><version>1.0.0-SNAPSHOT</version></parent><artifactId>api</artifactId></project>");
         Path src = Files.createDirectories(api.resolve("src/main/java/g/dto"));
         Files.writeString(src.resolve("PageQuery.java"), "package g.dto; public record PageQuery(int page) {}");
 
@@ -37,6 +37,30 @@ class ProjectClassesTest {
         assertEquals(pageQuery, pc.find("dto.PageQuery"));
         assertEquals(pageQuery, pc.find("PageQuery.page"));
         assertTrue(pc.find("RestClient").isEmpty());
+    }
+
+    /** A released version of an own module is a library, whose classes may be gone from the sources. */
+    @Test
+    void anotherVersionOfAModuleIsNotTheModule() throws IOException {
+        Files.writeString(root.resolve("pom.xml"), "<project><groupId>g</groupId><artifactId>parent</artifactId><version>${revision}${changelist}</version>"
+                + "<properties><revision>2.0</revision><changelist>-SNAPSHOT</changelist></properties></project>");
+        module("inherited", "");
+        module("own", "<version>3</version>");
+        module("sameAsParent", "<version>${project.parent.version}</version>");
+        module("fromOutside", "<version>${env.BUILD}</version>");
+        module("ownProperty", "<version>${revision}</version><properties><revision>7</revision></properties>");
+
+        ProjectClasses pc = ProjectClasses.scan(List.of(new BuildRoot(root, BuildRoot.Kind.MAVEN)));
+
+        for (String module : List.of("g:inherited:2.0-SNAPSHOT", "g:own:3", "g:sameAsParent:2.0-SNAPSHOT", "g:ownProperty:7")) assertTrue(pc.isModule(root, module), module);
+        for (String library : List.of("g:inherited:1.9", "g:own:2.0-SNAPSHOT", "g:sameAsParent:1.9", "g:fromOutside:1", "g:ownProperty:2.0")) {
+            assertFalse(pc.isModule(root, library), library);
+        }
+    }
+
+    private void module(String name, String version) throws IOException {
+        Files.writeString(Files.createDirectories(root.resolve(name)).resolve("pom.xml"), "<project><parent><groupId>g</groupId>"
+                + "<artifactId>parent</artifactId><version>${revision}${changelist}</version></parent><artifactId>" + name + "</artifactId>" + version + "</project>");
     }
 
     private ProjectClasses scan(String... files) throws IOException {

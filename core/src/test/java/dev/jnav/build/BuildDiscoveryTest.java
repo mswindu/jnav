@@ -14,6 +14,8 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BuildDiscoveryTest {
     @TempDir
@@ -91,12 +93,14 @@ class BuildDiscoveryTest {
         assertEquals(List.of("GRADLE app/core/network"), builds("app/core/network"));
     }
 
-    /** Gradle started there takes the settings that lie there. */
+    /** A leftover, or for opening the module alone: the build that names it has its dependencies for sure. */
     @Test
-    void aFolderWithSettingsOfItsOwnIsABuildOfItsOwn() throws IOException {
+    void aModuleWithSettingsOfItsOwnBelongsToTheBuildThatNamesIt() throws IOException {
         file("app/settings.gradle", "include ':core:network'");
         file("app/core/network/settings.gradle", "");
-        assertEquals(List.of("GRADLE app/core/network"), builds("app/core/network"));
+        file("app/core/other/settings.gradle", "");
+        assertEquals(List.of("GRADLE app"), builds("app/core/network"));
+        assertEquals(List.of("GRADLE app/core/other"), builds("app/core/other"));
     }
 
     @Test
@@ -109,15 +113,34 @@ class BuildDiscoveryTest {
         assertEquals(List.of("MAVEN app/x/mid/y/old"), builds("app/x/mid/y/old"));
     }
 
-    /** The profile is off in jnav's run, so the list of the build above says nothing about the module. */
+    /** Before the first run nobody knows whether the profile is on. The list says it, until a build file changes. */
     @Test
-    void aMavenModuleOfAProfileIsABuildOfItsOwn() throws IOException {
+    void theListOfTheBuildAboveDecidesWhetherItHasAModule() throws IOException {
         file("app/pom.xml", "<project><modules><module>it/two</module></modules><profiles><profile><id>it</id>"
                 + "<modules><module>it/one</module></modules></profile></profiles></project>");
         file("app/it/one/pom.xml", "<project/>");
         file("app/it/two/pom.xml", "<project/>");
+        for (String module : List.of("it/one", "it/two")) assertEquals(List.of("MAVEN app"), builds("app/" + module), module);
+        TestBuilds.buildOf(home.resolve("app"), List.of("", "it/two"), List.of());
         assertEquals(List.of("MAVEN app/it/one"), builds("app/it/one"));
         assertEquals(List.of("MAVEN app"), builds("app/it/two"));
+        file("app/pom.xml", "<project><modules><module>it/one</module><module>it/two</module></modules></project>");
+        assertEquals(List.of("MAVEN app"), builds("app/it/one"), "the list is outdated");
+    }
+
+    /** Named by a script that includes builds in its own way, or as the name of the project. */
+    @Test
+    void aBuildThatOnlyLooksLikeAModuleIsABuildOfItsOwnOnceTheListIsThere() throws IOException {
+        file("app/settings.gradle", "rootProject.name = 'server'\nlistOf(\"logic\").forEach { includeBuild(it) }\n");
+        file("app/logic/settings.gradle", "include 'plugin'");
+        file("app/logic/plugin/build.gradle", "");
+        file("app/server/pom.xml", "<project/>");
+        file("app/old/build.gradle", "");
+        TestBuilds.buildOf(home.resolve("app"), List.of(""), List.of("logic"));
+        assertEquals(List.of("GRADLE app/logic"), builds("app/logic"));
+        assertEquals(List.of("GRADLE app/logic"), builds("app/logic/plugin"));
+        assertEquals(List.of("MAVEN app/server"), builds("app/server"));
+        assertEquals(List.of("GRADLE app"), builds("app/old"), "Gradle cannot be started there");
     }
 
     @Test
@@ -138,6 +161,123 @@ class BuildDiscoveryTest {
                 .getBytes(StandardCharsets.ISO_8859_1));
         file("app/a/b/pom.xml", "<project/>");
         assertEquals(List.of("MAVEN app"), builds("app/a/b"));
+    }
+
+    /** Directly below the build, without a folder between: the build tool started there would take the build that lies there. */
+    @Test
+    void aBuildOfItsOwnInsideAnotherIsFoundFromItsFolder() throws IOException {
+        file("app/pom.xml", "<project><modules><module>core</module></modules></project>");
+        file("app/core/pom.xml", "<project/>");
+        file("app/tool/build.gradle", "");
+        file("app/plugins/settings.gradle", "include 'one'");
+        file("app/plugins/one/build.gradle", "");
+        file("app/sample/pom.xml", "<project><modules><module>one</module></modules></project>");
+        file("app/sample/one/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app"), builds("app"));
+        assertEquals(List.of("MAVEN app"), builds("app/core"));
+        assertEquals(List.of("GRADLE app/tool"), builds("app/tool"));
+        assertEquals(List.of("GRADLE app/plugins"), builds("app/plugins/one"));
+        assertEquals(List.of("MAVEN app/sample"), builds("app/sample/one"));
+    }
+
+    @Test
+    void aGradleBuildWithSettingsOfItsOwnInsideAnotherIsFoundFromItsFolder() throws IOException {
+        file("app/settings.gradle", "include 'core'\nincludeBuild('plug')\npluginManagement { includeBuild 'logic' }");
+        for (String module : List.of("core", "plug", "logic", "buildSrc", "sample")) {
+            file("app/" + module + "/build.gradle", "");
+            if (!module.equals("core")) file("app/" + module + "/settings.gradle", "");
+        }
+        file("app/logic/convention/build.gradle", "");
+        file("app/mvn/pom.xml", "<project/>");
+        file("other/build.gradle", "");
+        file("other/buildSrc/build.gradle", "");
+        assertEquals(List.of("GRADLE app"), builds("app/core"));
+        for (String own : List.of("plug", "logic", "buildSrc", "sample")) assertEquals(List.of("GRADLE app/" + own), builds("app/" + own), own);
+        assertEquals(List.of("GRADLE app/logic"), builds("app/logic/convention"));
+        assertEquals(List.of("GRADLE other/buildSrc"), builds("other/buildSrc"));
+        assertEquals(List.of("MAVEN app/mvn"), builds("app/mvn"));
+    }
+
+    /** A module without settings and without a mention may be included by code, as {@code rootDir.listFiles()...}. */
+    @Test
+    void aGradleModuleThatTheSettingsDoNotNameStaysAModule() throws IOException {
+        file("app/settings.gradle", "file('.').eachDir { include it.name }");
+        file("app/core/build.gradle", "");
+        assertEquals(List.of("GRADLE app"), builds("app/core"));
+    }
+
+    @Test
+    void modulesOfAMavenBuildAreRecognizedHoweverTheyAreListed() throws IOException {
+        file("app/pom.xml", "<project><modules><module>group/a</module><module>./b</module><module>it/pom-8.xml</module></modules>"
+                + "<profiles><profile><modules><module>off</module></modules></profile></profiles></project>");
+        file("app/group/pom.xml", "<project/>");
+        file("app/group/a/pom.xml", "<project/>");
+        file("app/b/pom.xml", "<project/>");
+        file("app/it/pom.xml", "<project/>");
+        for (String module : List.of("group/a", "b", "it")) assertEquals(List.of("MAVEN app"), builds("app/" + module), module);
+        assertEquals(List.of("MAVEN app/group"), builds("app/group"));
+        assertEquals(List.of("", "group/a", "b", "it"), BuildDiscovery.modules(home.resolve("app")));
+    }
+
+    /** The usual parent beside the modules, and Maven 4, which takes the folders if the POM names none. */
+    @Test
+    void aMavenModuleMayBeNamedByAnotherModuleOrByNobody() throws IOException {
+        file("app/pom.xml", "<project><modules><module>parent</module><module>D:/elsewhere</module></modules></project>");
+        file("app/parent/pom.xml", "<project><modules><module>../core</module><module>../parent</module></modules></project>");
+        file("app/core/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app"), builds("app/core"));
+        assertEquals(List.of("", "parent", "core"), BuildDiscovery.modules(home.resolve("app")));
+
+        file("four/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.1.0\"><packaging>pom</packaging></project>");
+        file("four/core/pom.xml", "<project/>");
+        file("four/docs/readme.txt", "");
+        assertEquals(List.of("MAVEN four"), builds("four/core"));
+        assertEquals(List.of("", "core"), BuildDiscovery.modules(home.resolve("four")));
+    }
+
+    /** Added by code, by a profile that is on, by another module: the text above does not say so, but the last run had them. */
+    @Test
+    void aModuleOfTheLastRunBelongsToItsBuild() throws IOException {
+        file("app/pom.xml", "<project/>");
+        file("app/it/pom.xml", "<project/>");
+        file("app/deep/down/pom.xml", "<project/>");
+        file("app/sample/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app/it"), builds("app/it"));
+        TestBuilds.buildOf(home.resolve("app"), List.of("", "it", "deep/down"), List.of());
+        for (String module : List.of("it", "deep/down")) assertEquals(List.of("MAVEN app"), builds("app/" + module), module);
+        assertEquals(List.of("MAVEN app/sample"), builds("app/sample"));
+    }
+
+    @Test
+    void aBuildToolRunsInABuildOfItsOwnOnly() throws IOException {
+        file("app/settings.gradle", "");
+        file("app/old/build.gradle", ""); // "not part of the build defined by settings file"
+        file("app/buildSrc/build.gradle", "");
+        file("app/lib/settings.gradle", "");
+        file("app/sample/pom.xml", "<project/>");
+        file("other/tool/build.gradle", "");
+        assertFalse(BuildDiscovery.runsAlone(home.resolve("app/old")));
+        for (String own : List.of("app/buildSrc", "app/lib", "app/sample", "other/tool")) assertTrue(BuildDiscovery.runsAlone(home.resolve(own)), own);
+    }
+
+    /** Maven 4 calls the modules subprojects. */
+    @Test
+    void subprojectsAreModules() throws IOException {
+        file("app/pom.xml", "<project><subprojects><subproject>core</subproject></subprojects></project>");
+        file("app/core/pom.xml", "<project/>");
+        assertEquals(List.of("MAVEN app"), builds("app/core"));
+    }
+
+    /** Both tools in every folder. A module that only Maven has is not in the list, which comes from Gradle. */
+    @Test
+    void aProjectWithBothToolsIsOneBuild() throws IOException {
+        file("app/pom.xml", "<project><modules><module>core</module><module>mixed</module></modules></project>");
+        file("app/settings.gradle", "include 'core'");
+        file("app/core/pom.xml", "<project/>");
+        file("app/core/build.gradle", "");
+        file("app/mixed/pom.xml", "<project/>");
+        assertEquals(List.of("GRADLE app"), builds("app/core"));
+        assertEquals(List.of("MAVEN app/mixed"), builds("app/mixed"));
     }
 
     @Test

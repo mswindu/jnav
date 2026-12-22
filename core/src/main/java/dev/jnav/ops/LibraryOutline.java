@@ -2,6 +2,7 @@ package dev.jnav.ops;
 
 import dev.jnav.index.ClassIndex;
 import dev.jnav.index.Container;
+import dev.jnav.workspace.Workspace;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -63,11 +64,11 @@ final class LibraryOutline {
      * Null if the query names neither a library nor a package; coordinates always get an answer. {@code note}: what is
      * missing from the dependency list, see {@link Lookup#withNote}.
      */
-    static String run(ClassIndex ix, String query, String note, Style st) {
+    static String run(ClassIndex ix, Workspace ws, String query, String note, Style st) {
         String q = withoutJar(Query.stripWrapping(query.trim()));
         List<Container> libraries = libraries(ix, q);
         if (!libraries.isEmpty()) return library(ix, q, libraries, st);
-        if (isCoordinates(q)) return noLibrary(ix, q, note);
+        if (isCoordinates(q)) return noLibrary(ix, q, note) + Lookup.notSearched(ws);
         return packageClasses(ix, q.replace('/', '.').replaceFirst("[.*]+$", ""), st);
     }
 

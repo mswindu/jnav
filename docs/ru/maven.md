@@ -12,9 +12,9 @@
   (см. ниже), настройки Maven проекта IntelliJ IDEA (`.idea/workspace.xml`:
   *User settings file*, *Local repository*), затем умолчания Maven (`~/.m2/settings.xml` и `conf/settings.xml`
   установки Maven).
-- **Сам Maven**: выбранный в IntelliJ IDEA свой Maven, `mvnw` проекта, `mvn` из `PATH`, Maven из установленной
-  IntelliJ IDEA. Если один не запускается (например, `mvnw` не может скачать Maven в закрытом контуре), берётся
-  следующий. Если нет ни `JAVA_HOME`, ни `java` в `PATH`, Maven запускается на JDK самого jnav.
+- **Сам Maven**: выбранный в IntelliJ IDEA свой Maven, `mvnw` проекта (или ближайший выше, если вы
+  разрешили и ту папку), `mvn` из `PATH`, Maven из установленной IntelliJ IDEA. Если один не запускается
+  (например, `mvnw` не может скачать Maven в закрытом контуре), берётся следующий. Если нет ни `JAVA_HOME`, ни `java` в `PATH`, Maven запускается на JDK самого jnav.
 - **Как jnav спрашивает Maven**: jnav подключает к Maven своё небольшое расширение (`-Dmaven.ext.class.path`, jar в
   кэше jnav) и один раз запускает фазу `validate`, отключив плагины проекта; расширение внутри Maven разрешает
   зависимости (и sources jar) всех модулей. Для этого ничего не нужно скачивать, и ни одна цель плагинов проекта не

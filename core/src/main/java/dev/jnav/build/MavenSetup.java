@@ -439,7 +439,7 @@ public final class MavenSetup {
         }
         Path custom = customHome();
         if (custom != null) out.add(new Launcher("Maven " + custom + " (" + ideaSource() + ")", custom, Launcher.Kind.IDEA_CUSTOM));
-        if (NetworkPaths.isFile(root.resolve(Dirs.isWindows() ? "mvnw.cmd" : "mvnw"))) {
+        if (wrapper() != null) {
             out.add(new Launcher("project wrapper mvnw", null, Launcher.Kind.WRAPPER));
         }
         Path onPath = Proc.findOnPath(Dirs.isWindows() ? List.of(WIN_TOOL, "mvn.bat", "mvn.exe") : List.of("mvn"));
@@ -450,6 +450,10 @@ public final class MavenSetup {
         }
         launchers = List.copyOf(out);
         return launchers;
+    }
+
+    private Path wrapper() {
+        return BuildRoot.wrapper(root, "mvnw", "mvnw.cmd");
     }
 
     /** The custom Maven installation chosen in IDEA, or null. It may not exist. */
@@ -482,11 +486,10 @@ public final class MavenSetup {
         if (Dirs.isWindows()) {
             cmd.add(Proc.cmdExe());
             cmd.add("/c");
-            // ".\" because cmd may be told not to look in the current directory (NoDefaultCurrentDirectoryInExePath)
-            cmd.add(l.wrapper() ? ".\\mvnw.cmd" : "mvn");
+            cmd.add(l.wrapper() ? Proc.wrapperPath(root, wrapper()) : "mvn");
         } else if (l.wrapper()) {
             cmd.add("sh");
-            cmd.add("mvnw");
+            cmd.add(Proc.wrapperPath(root, wrapper()));
         } else if (l.byPath()) {
             // through sh: the script of an unpacked or IDE-bundled Maven may lack the executable bit
             cmd.add("sh");

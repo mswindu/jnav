@@ -158,6 +158,15 @@ public final class TestBuilds {
         return store(dir, List.of(artifacts), List.of(), null, null);
     }
 
+    /** A build whose list was made of these projects, folders relative to {@code dir}. */
+    public static BuildRoot buildOf(Path dir, List<String> projects, List<String> includedBuilds, Artifact... artifacts) throws IOException {
+        BuildRoot root = build(dir, artifacts);
+        ResolvedBuild b = ClasspathCache.load(BuildInputs.key(root), root);
+        ClasspathCache.store(root, new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), null, b.notes(), null, null,
+                null, false, projects, includedBuilds));
+        return root;
+    }
+
     /** A build without jars whose resolution failed for some configurations or modules: its list is partial. */
     public static BuildRoot partialBuild(Path dir, String... failures) throws IOException {
         return store(dir, List.of(), List.of(failures), null, null);

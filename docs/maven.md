@@ -12,9 +12,9 @@ Nothing to configure in the usual case: for every Maven build jnav detects how y
   the project (see below), the IntelliJ IDEA project's Maven settings
   (`.idea/workspace.xml`: *User settings file*, *Local repository*), then Maven's defaults (`~/.m2/settings.xml` and
   the installation's `conf/settings.xml`).
-- **Maven itself**: a custom Maven chosen in IntelliJ IDEA, the project's `mvnw`, `mvn` on `PATH`, the Maven bundled
-  with an installed IntelliJ IDEA. If one cannot start (for example `mvnw` cannot download Maven in a closed network),
-  the next is used. Without `JAVA_HOME` and `java` on `PATH`, Maven runs on jnav's JDK.
+- **Maven itself**: a custom Maven chosen in IntelliJ IDEA, the project's `mvnw` (or the nearest one above it, if
+  you trust that folder too), `mvn` on `PATH`, the Maven bundled with an installed IntelliJ IDEA. If one cannot start
+  (for example `mvnw` cannot download Maven in a closed network), the next is used. Without `JAVA_HOME` and `java` on `PATH`, Maven runs on jnav's JDK.
 - **How Maven is asked**: jnav loads its own small Maven extension into Maven (`-Dmaven.ext.class.path`, a jar in
   jnav's cache) and runs the `validate` phase once with the project's plugins switched off; the extension resolves the
   dependencies (and sources jars) of every module inside Maven. Nothing has to be downloaded for it, and no plugin

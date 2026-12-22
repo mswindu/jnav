@@ -33,6 +33,13 @@ class TrustOpTest {
         return d;
     }
 
+    /** {@code shop/module-a}, a module of the build {@code shop}. */
+    private Path mavenModule() throws IOException {
+        Path shop = mavenBuild(dir.resolve("shop"));
+        Files.writeString(shop.resolve("pom.xml"), "<project><modules><module>module-a</module></modules></project>");
+        return mavenBuild(shop.resolve("module-a"));
+    }
+
     private static Path mavenBuild(Path d) throws IOException {
         Files.createDirectories(d);
         Files.writeString(d.resolve("pom.xml"), "<project/>");
@@ -41,14 +48,25 @@ class TrustOpTest {
 
     @Test
     void aSubmoduleTrustsTheRootOfItsBuild() throws IOException {
-        Path shop = mavenBuild(dir.resolve("shop"));
-        Path module = mavenBuild(shop.resolve("module-a"));
+        Path module = mavenModule();
+        Path shop = module.getParent();
 
         TrustOp.Answer a = TrustOp.trust(module, TrustOp.Scope.BUILDS, false);
 
         assertEquals(0, a.exitCode(), a.text());
         assertTrue(Trust.isTrusted(shop), a.text());
         assertTrue(a.text().contains("Trusted: " + shop.toRealPath()), a.text());
+    }
+
+    /** Trusting it must not allow the build around it, which the user did not name. */
+    @Test
+    void aBuildInsideAnotherIsTrustedAlone() throws IOException {
+        Path sample = mavenBuild(mavenModule().resolveSibling("sample"));
+
+        TrustOp.Answer a = TrustOp.trust(sample, TrustOp.Scope.BUILDS, false);
+
+        assertTrue(Trust.isTrusted(sample), a.text());
+        assertFalse(Trust.isTrusted(sample.getParent()), a.text());
     }
 
     @Test
@@ -98,8 +116,8 @@ class TrustOpTest {
     @Test
     void untrustUndoesTrustOfTheSameDirectory() throws IOException {
         Path one = gradleBuild("work/one");
-        Path shop = mavenBuild(dir.resolve("shop"));
-        Path module = mavenBuild(shop.resolve("module-a"));
+        Path module = mavenModule();
+        Path shop = module.getParent();
         TrustOp.trust(dir.resolve("work"), TrustOp.Scope.BUILDS, false);
         TrustOp.trust(module, TrustOp.Scope.BUILDS, false);
 
@@ -140,8 +158,8 @@ class TrustOpTest {
 
     @Test
     void theFolderScopeInAModuleTrustsItsBuild() throws IOException {
-        Path shop = mavenBuild(dir.resolve("shop"));
-        Path module = mavenBuild(shop.resolve("module-a"));
+        Path module = mavenModule();
+        Path shop = module.getParent();
         TrustOp.Answer a = TrustOp.trust(module, TrustOp.Scope.FOLDER, false);
         assertTrue(Trust.isTrusted(shop), a.text());
     }

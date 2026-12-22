@@ -52,7 +52,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `workspace/` — `Workspace`: builds under a start dir, background resolution, the class index, staleness and
     "incomplete" notes. `Workspaces`: one per directory per process. `ProjectClasses`: the project's own classes of all source sets
     and generated code, by file names only, contents are not read (never indexed as dependencies; lookups redirect to the source file).
-  - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`), `BuildInputs` (cache key =
+  - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`; an included build, `buildSrc` or a sample
+    inside a build is a build of its own; which folders are modules the build files let guess and the list of the last run decides, `ResolvedBuild.projects`), `BuildInputs` (cache key =
     hash of build files, plugin code of included builds and data files that scripts read, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
     paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`),
     `GradleResolver` (runs `resources/jnav/gradle-init.gradle`; a jar named by file, `Artifact.file`, stays in the list when it
@@ -105,8 +106,9 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   has the new number. Exit code 2 means nothing was compared. If the wording that `regress/answers.mjs` reads changes, teach it
   the new one and keep the old. Never tune the suggestions for a name of the `blind` set in `invented.txt`.
 - **Negative answers must be trustworthy.** If any build is unresolved, stale or still resolving, the answer carries
-  `results may be incomplete`; without it "not found" means "not on the classpath". Preserve this when touching
-  `Workspace` or the ops.
+  `results may be incomplete`; without it "not found" means "not on the classpath". Builds inside the project that were not
+  searched are named (`Lookup.notSearched`, from `ResolvedBuild.projects`: what the run really covered). Preserve this when
+  touching `Workspace` or the ops.
 - **Never write into project directories.** Only the cache/config dirs from `Dirs`. Gradle/Maven run only in dirs
   allowed by `Trust`: build roots, never a folder unless the user asked for it; `jnav init --yes` alone allows
   nothing. The Maven `compile` retry is the single documented exception (updates `target/`), and it runs only when

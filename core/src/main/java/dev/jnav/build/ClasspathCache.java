@@ -59,18 +59,27 @@ public final class ClasspathCache {
     public static ResolvedBuild load(String key, BuildRoot root) {
         ResolvedBuild shared = fresh(read(dir().resolve(key + ".json")));
         ResolvedBuild b = shared == null || shared.local() && !sameRoot(shared, root) ? null : forRoot(shared, root);
-        if (b == null) b = forRoot(fresh(read(dir().resolve(key + "@" + rootId(root) + ".json"))), root);
+        if (b == null) b = forRoot(fresh(read(dir().resolve(key + "@" + rootId(root.dir()) + ".json"))), root);
         return b;
     }
 
     public static ResolvedBuild loadLast(BuildRoot root) {
-        return forRoot(read(dir().resolve("last-" + rootId(root) + ".json")), root);
+        return forRoot(read(lastFile(root.dir())), root);
+    }
+
+    /** The last list of the build in this directory as it was stored, or null: nobody checked that its jars still exist. */
+    static ResolvedBuild last(Path dir) {
+        return read(lastFile(dir));
+    }
+
+    private static Path lastFile(Path root) {
+        return dir().resolve("last-" + rootId(root) + ".json");
     }
 
     public static void store(BuildRoot root, ResolvedBuild b) {
         String json = json(root, b);
-        write(dir().resolve(b.key() + (b.local() ? "@" + rootId(root) : "") + ".json"), json);
-        write(dir().resolve("last-" + rootId(root) + ".json"), json);
+        write(dir().resolve(b.key() + (b.local() ? "@" + rootId(root.dir()) : "") + ".json"), json);
+        write(lastFile(root.dir()), json);
     }
 
     /**
@@ -79,7 +88,7 @@ public final class ClasspathCache {
      * it keeps an outdated list instead of none.
      */
     public static void remember(BuildRoot root, ResolvedBuild b) {
-        Path f = dir().resolve("last-" + rootId(root) + ".json");
+        Path f = lastFile(root.dir());
         ResolvedBuild last = read(f);
         if (last != null && b.key().equals(last.key())) return;
         write(f, json(root, b));
@@ -87,7 +96,7 @@ public final class ClasspathCache {
 
     private static String json(BuildRoot root, ResolvedBuild b) {
         return GSON.toJson(new ResolvedBuild(b.root(), b.key(), b.timestamp(), b.artifacts(), b.failures(), b.error(),
-                b.notes(), b.javaRelease(), b.hint(), realPath(root.dir()), b.local()));
+                b.notes(), b.javaRelease(), b.hint(), realPath(root.dir()), b.local(), b.projects(), b.includedBuilds()));
     }
 
     /** When the entry for the key last changed, or 0 if there is none: lets an untrusted build notice a new one. */
@@ -113,8 +122,8 @@ public final class ClasspathCache {
         }
     }
 
-    private static String rootId(BuildRoot root) {
-        return Hashing.of(root.dir().toAbsolutePath().normalize().toString());
+    private static String rootId(Path root) {
+        return Hashing.of(root.toAbsolutePath().normalize().toString());
     }
 
     private static ResolvedBuild read(Path f) {
@@ -177,11 +186,11 @@ public final class ClasspathCache {
         }
         if (from.isEmpty()) {
             return artifacts.equals(b.artifacts()) ? b : new ResolvedBuild(b.root(), b.key(), b.timestamp(), artifacts,
-                    b.failures(), b.error(), b.notes(), b.javaRelease(), b.hint(), b.realRoot(), b.local());
+                    b.failures(), b.error(), b.notes(), b.javaRelease(), b.hint(), b.realRoot(), b.local(), b.projects(), b.includedBuilds());
         }
         return new ResolvedBuild(to.toString(), b.key(), b.timestamp(), artifacts, texts(b.failures(), from, to),
                 text(b.error(), from, to), texts(b.notes(), from, to), b.javaRelease(), text(b.hint(), from, to), null,
-                b.local());
+                b.local(), b.projects(), b.includedBuilds());
     }
 
     private static boolean sameRoot(ResolvedBuild b, BuildRoot root) {
