@@ -25,8 +25,15 @@ class ProcTest {
     void cmdIsStartedByItsFullPath() throws IOException {
         // by name Windows would take a cmd.exe from the directory the agent started jnav in
         Files.writeString(dir.resolve("gradlew.bat"), "");
-        Path cmd = Path.of(Proc.toolCommand(dir, "gradlew", "gradlew.bat", "gradle").get(0));
+        Path cmd = Path.of(Proc.toolCommand(dir, dir.resolve("gradlew.bat"), "gradle").get(0));
         assertTrue(cmd.isAbsolute() && Files.isRegularFile(cmd), cmd.toString());
+    }
+
+    @Test
+    void aWrapperInAFolderAboveIsStarted() {
+        Path project = dir.resolve("samples/one");
+        assertEquals(Dirs.isWindows() ? ".\\..\\..\\gradlew" : dir + "/gradlew", Proc.wrapperPath(project, dir.resolve("gradlew")));
+        assertEquals(Dirs.isWindows() ? ".\\gradlew" : "gradlew", Proc.wrapperPath(project, project.resolve("gradlew")));
     }
 
     @Test

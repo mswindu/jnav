@@ -2,6 +2,7 @@ package dev.jnav.build;
 
 import dev.jnav.TestBuilds;
 import dev.jnav.build.FakeTool.Rule;
+import dev.jnav.config.Trust;
 import dev.jnav.util.Dirs;
 import dev.jnav.util.Proc;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -114,6 +116,55 @@ class GradleResolverTest {
         assertEquals(List.of("project :app, configuration compileClasspath: Could not resolve org.x:y:1."), res.failures);
     }
 
+    /** What was searched: folders of the project that are not among these are not in the list. */
+    @Test
+    void theProjectsAreNamedByTheirFoldersInTheBuild() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        Resolution res = parsed(root, line("PROJECT", ":", root.toString()), line("PROJECT", ":core:api", root.resolve("core/api").toString()),
+                line("PROJECT", ":x", dir.resolve("x").toString()));
+        assertEquals(List.of("", "core/api", "../x"), res.projects(root));
+    }
+
+    @Test
+    void includedBuildsAreNamedByTheirFoldersToo() throws IOException {
+        Path root = Files.createDirectories(dir.resolve("app"));
+        Resolution res = parsed(root, line("PROJECT", ":", root.toString()) + line("INCLUDED", root.resolve("build-logic").toString())
+                + line("INCLUDED", dir.resolve("side").toString()));
+        assertEquals(List.of("build-logic", "../side"), res.includedBuilds(root));
+    }
+
+    /** From the run to the stored list, with the wrapper of the folder above: an included build mostly has none. */
+    @Test
+    void anIncludedBuildIsResolvedWithTheWrapperAboveIt() throws IOException {
+        Path app = Files.createDirectories(dir.resolve("app"));
+        Path lib = Files.createDirectories(app.resolve("lib"));
+        Path work = dir.resolve("work");
+        new FakeTool(dir.resolve("fake")).script(app.resolve(Dirs.isWindows() ? "gradlew.bat" : "gradlew"), Rule.writes("",
+                work.resolve("out/1.tsv"), line("PROJECT", ":", lib.toString()) + line("INCLUDED", dir.resolve("side").toString())));
+        Trust.add(app);
+        try {
+            ResolvedBuild b = GradleResolver.resolve(new BuildRoot(lib, BuildRoot.Kind.GRADLE), "key", work);
+            assertEquals(List.of(""), b.projects(), String.valueOf(b.error()));
+            assertEquals(List.of("../../side"), b.includedBuilds());
+        } finally {
+            Trust.remove(app);
+        }
+    }
+
+    /** Then the build files tell which folders are not in the list. */
+    @Test
+    void withoutReportedProjectsTheyAreUnknown() {
+        assertNull(new Resolution().projects(dir));
+    }
+
+    /** Gradle reports real paths, also when the project was opened through a link. */
+    @Test
+    void theFoldersAreFoundThroughALink() throws IOException {
+        Path real = Files.createDirectories(dir.resolve("real/core")).getParent().toRealPath();
+        Path link = link(real);
+        assertEquals(List.of("core"), parsed(link, line("PROJECT", ":core", real.resolve("core").toString())).projects(link));
+    }
+
     @Test
     void configurationsAreRankedFromMainCompileToOther() {
         assertEquals(Artifact.MAIN_COMPILE, GradleResolver.configurationRank("compileClasspath"));
@@ -171,6 +222,16 @@ class GradleResolverTest {
 
     // ---- jars the build names by file ----
 
+    private Path link(Path real) {
+        Path link = dir.resolve("link");
+        try {
+            return Files.createSymbolicLink(link, real);
+        } catch (IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "cannot create links here: " + e);
+            return link;
+        }
+    }
+
     /** Writes the files Gradle's projects would write; each text is one project. */
     private Resolution parsed(Path root, String... projects) throws IOException {
         Path out = Files.createTempDirectory(dir, "out");
@@ -200,12 +261,7 @@ class GradleResolverTest {
     @Test
     void theLabelIsThePathInTheBuildAlsoWhenTheBuildIsOpenedThroughALink() throws IOException {
         Path real = Files.createDirectories(dir.resolve("real/libs")).getParent().toRealPath();
-        Path link = dir.resolve("link");
-        try {
-            Files.createSymbolicLink(link, real);
-        } catch (IOException | UnsupportedOperationException e) {
-            assumeTrue(false, "cannot create links here: " + e);
-        }
+        Path link = link(real);
         Resolution res = parsed(link, line("CONF", "compileClasspath") + line("FILE", real.resolve("libs/one.jar").toString()));
         assertEquals(List.of("libs/one.jar"), res.artifacts().stream().map(Artifact::coords).toList());
     }

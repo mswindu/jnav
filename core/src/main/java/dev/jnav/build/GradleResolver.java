@@ -62,7 +62,7 @@ public final class GradleResolver {
             hint = GradleErrors.hint(a.result.output() + "\n" + String.join("\n", res.failures), root.dir());
         }
         return new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), res.artifacts(), res.failures, error, notes,
-                res.javaRelease, hint, null, leavesRoot(res, root.dir()));
+                res.javaRelease, hint, null, leavesRoot(res, root.dir()), res.projects(root.dir()), res.includedBuilds(root.dir()));
     }
 
     private static boolean missesToolchain(Resolution res) {
@@ -83,7 +83,7 @@ public final class GradleResolver {
     }
 
     private static Proc.Result run(BuildRoot root, Path init, Path outDir, Path workDir, boolean ccFlag, Integer jvm) throws IOException {
-        List<String> cmd = Proc.toolCommand(root.dir(), "gradlew", "gradlew.bat", "gradle");
+        List<String> cmd = Proc.toolCommand(root.dir(), BuildRoot.wrapper(root.dir(), "gradlew", "gradlew.bat"), "gradle");
         cmd.add("-q");
         cmd.add("--console=plain");
         cmd.add("--continue");
@@ -110,7 +110,7 @@ public final class GradleResolver {
         // The first jar with a class wins, so the order must be the same in every run. The first line names the project.
         projects.sort(Comparator.comparing(lines -> lines.isEmpty() ? "" : lines.get(0)));
         Set<Path> ownJars = ownJars(projects);
-        List<Path> roots = List.of(root.toAbsolutePath().normalize(), realPath(root)); // Gradle may report either
+        List<Path> roots = List.of(root.toAbsolutePath().normalize(), Resolution.realPath(root)); // Gradle may report either
         for (List<String> lines : projects) {
             String project = "?";
             int rank = 9;
@@ -121,6 +121,9 @@ public final class GradleResolver {
                     case "PROJECT" -> {
                         project = t.length > 1 ? t[1] : "?";
                         if (t.length > 2) res.projectDirs.add(t[2]);
+                    }
+                    case "INCLUDED" -> {
+                        if (t.length > 1) res.includedBuilds.add(t[1]);
                     }
                     case "CONF" -> {
                         conf = t.length > 1 ? t[1] : "?";
@@ -174,15 +177,6 @@ public final class GradleResolver {
         return jar.getFileName().toString();
     }
 
-    /** With links resolved; the given path if it cannot be read. */
-    private static Path realPath(Path root) {
-        try {
-            return root.toRealPath();
-        } catch (IOException e) {
-            return root.toAbsolutePath().normalize();
-        }
-    }
-
     /**
      * Whether a project of the build lies outside its root ({@code project(':x').projectDir = file('../x')}): its build
      * files are not in the cache key, so the list must not be shared with copies of the build. The key already ties
@@ -190,7 +184,7 @@ public final class GradleResolver {
      */
     static boolean leavesRoot(Resolution res, Path root) {
         Path given = root.toAbsolutePath().normalize();
-        Path real = realPath(root);
+        Path real = Resolution.realPath(root);
         for (String d : res.projectDirs) {
             try {
                 Path p = Path.of(d).toAbsolutePath().normalize();

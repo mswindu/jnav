@@ -118,8 +118,15 @@ class BuildInputsTest {
                 arguments("../lib/gradle/libs.versions.toml", Map.of("settings.gradle", "includeBuild('../lib')", "../lib/gradle/libs.versions.toml", "")),
                 arguments("../parent/pom.xml", Map.of("pom.xml", "<project><parent><groupId>g</groupId><artifactId>p</artifactId><version>1</version>"
                         + "<relativePath>../parent/pom.xml</relativePath></parent><artifactId>app</artifactId></project>", "../parent/pom.xml", pom("p", ""))),
+                // a parent of the parent, found where Maven looks for one that names no path
+                arguments("../../pom.xml", Map.of("pom.xml", CHILD.formatted("mid", "app"), "../pom.xml", CHILD.formatted("top", "mid"),
+                        "../../pom.xml", pom("top", ""))),
+                arguments("../gradle/wrapper/gradle-wrapper.properties", Map.of("settings.gradle", "", "../gradle/wrapper/gradle-wrapper.properties", "")),
                 arguments("../core/pom.xml", Map.of("pom.xml", pom("app", "<modules><module>../core</module></modules>"), "../core/pom.xml", pom("core", ""))));
     }
+
+    private static final String CHILD = "<project><parent><groupId>g</groupId><artifactId>%s</artifactId><version>1</version></parent>"
+            + "<artifactId>%s</artifactId></project>";
 
     @ParameterizedTest
     @MethodSource("outsideInputs")

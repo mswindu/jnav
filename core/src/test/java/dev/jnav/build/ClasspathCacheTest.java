@@ -45,6 +45,18 @@ class ClasspathCacheTest {
         assertSameList(stored, ClasspathCache.load(key, root));
     }
 
+    /** The folders are relative to the root, so they are right in every copy of the build. */
+    @Test
+    void aCopyGetsTheFoldersOfTheProjectsToo() throws IOException {
+        BuildRoot a = new BuildRoot(Files.createDirectories(dir.resolve("a")), BuildRoot.Kind.GRADLE);
+        BuildRoot b = new BuildRoot(Files.createDirectories(dir.resolve("b")), BuildRoot.Kind.GRADLE);
+        String key = "folders-" + UUID.randomUUID();
+        ClasspathCache.store(a, new ResolvedBuild(a.dir().toString(), key, System.currentTimeMillis(), List.of(), List.of(), null, List.of(),
+                17, null, null, false, List.of("", "core"), List.of("../side")));
+        assertEquals(List.of("", "core"), ClasspathCache.load(key, b).projects());
+        assertEquals(List.of("../side"), ClasspathCache.load(key, b).includedBuilds());
+    }
+
     @Test
     void afterTheBuildFilesChangedOnlyTheLastListIsFound() throws IOException {
         BuildRoot root = root();
@@ -308,13 +320,13 @@ class ClasspathCacheTest {
         Path jar = file(dir.resolve("m2/x-1.jar"));
         String key = uniqueKey();
         ClasspathCache.store(a, new ResolvedBuild(a.dir().toString(), key, System.currentTimeMillis(), List.of(dep(jar, null)),
-                List.of(), null, List.of(), null, null, null, true));
+                List.of(), null, List.of(), null, null, null, true, null, null));
         assertNull(ClasspathCache.load(key, b));
         assertNotNull(ClasspathCache.load(key, a));
 
         // the other copy resolves for itself and must not take the place of the first one's list
         ClasspathCache.store(b, new ResolvedBuild(b.dir().toString(), key, System.currentTimeMillis(), List.of(dep(jar, null)),
-                List.of(), null, List.of(), null, null, null, true));
+                List.of(), null, List.of(), null, null, null, true, null, null));
         assertEquals(a.dir().toString(), ClasspathCache.load(key, a).root());
         assertEquals(b.dir().toString(), ClasspathCache.load(key, b).root());
     }

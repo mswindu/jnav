@@ -1,6 +1,7 @@
 package dev.jnav.workspace;
 
 import dev.jnav.build.BuildDiscovery;
+import dev.jnav.build.BuildInputs;
 import dev.jnav.build.BuildRoot;
 import dev.jnav.util.Log;
 import dev.jnav.util.NetworkPaths;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -39,6 +41,7 @@ public final class ProjectClasses {
     private static final Set<String> OUTPUT = Set.of("build", "target");
     /** {@code src/main/java}, {@code src/commonMain/kotlin}, also {@code java21} and {@code scala-2.13}. */
     private static final Pattern LANGUAGE = Pattern.compile("(?:java|kotlin|scala|groovy)[\\d.-]*");
+    private static final Pattern PROPERTY = Pattern.compile("\\$\\{([^}]+)}");
     private static final Pattern SOURCE_FILE = Pattern.compile("([^.]+)(?:\\.[^.]+)*\\.(java|kt|scala|groovy)");
 
     /**
@@ -77,8 +80,17 @@ public final class ProjectClasses {
         }
     }
 
-    /** group:artifact of each build's own Maven modules, by build root. */
-    private final Map<Path, Set<String>> moduleCoords = new HashMap<>();
+    /** A Maven module as its POM names it; the version may be of the parent and may hold {@code ${...}}. */
+    private record Module(String library, String version, Map<String, String> properties) {}
+
+    private final Map<Path, List<Module>> modules = new HashMap<>();
+    /** The properties of all POMs of a build: the version of its modules is mostly one of the POM at the top, the first one read. */
+    private final Map<Path, Map<String, String>> properties = new HashMap<>();
+    /**
+     * Folders where a build tool can be started, by build root; without those of a git worktree inside it, another branch of the
+     * same project.
+     */
+    private final Map<Path, Set<Path>> buildFolders = new HashMap<>();
     private final Map<String, List<Entry>> bySimpleLower = new HashMap<>();
     private boolean classesInAnyFile;
 
@@ -89,6 +101,9 @@ public final class ProjectClasses {
     }
 
     private void scanRoot(Path root) {
+        Set<Path> folders = new HashSet<>();
+        List<Path> worktrees = new ArrayList<>();
+        buildFolders.put(root, folders);
         try {
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
@@ -110,6 +125,15 @@ public final class ProjectClasses {
                 }
 
                 @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    String name = file.getFileName().toString();
+                    Path dir = file.getParent();
+                    if (BuildDiscovery.BUILD_FILES.contains(name)) folders.add(dir);
+                    if (name.equals(".git") && !dir.equals(root) && BuildInputs.isWorktree(dir)) worktrees.add(dir);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
                 public FileVisitResult visitFileFailed(Path file, IOException exc) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -117,6 +141,7 @@ public final class ProjectClasses {
         } catch (IOException e) {
             Log.warn("cannot scan project " + root, e);
         }
+        folders.removeIf(folder -> worktrees.stream().anyMatch(folder::startsWith) || !BuildDiscovery.runsAlone(folder));
     }
 
     /** Only the folders of a language: others may hold what is no code of the project, as {@code src/main/webapp/node_modules}. */
@@ -171,12 +196,22 @@ public final class ProjectClasses {
             Element project = d.getDocumentElement();
             String artifactId = child(project, "artifactId");
             String groupId = child(project, "groupId");
-            if (groupId == null) {
-                Element parent = childElement(project, "parent");
-                if (parent != null) groupId = child(parent, "groupId");
+            String version = child(project, "version");
+            Element parent = childElement(project, "parent");
+            if (parent != null) {
+                String parentVersion = child(parent, "version");
+                if (groupId == null) groupId = child(parent, "groupId");
+                version = version == null ? parentVersion : version.replace("${project.parent.version}", String.valueOf(parentVersion));
             }
+            Map<String, String> own = new HashMap<>();
+            Element list = childElement(project, "properties");
+            for (Node n = list == null ? null : list.getFirstChild(); n != null; n = n.getNextSibling()) {
+                if (n instanceof Element e) own.put(e.getTagName(), e.getTextContent().trim());
+            }
+            Map<String, String> all = properties.computeIfAbsent(root, k -> new HashMap<>());
+            own.forEach(all::putIfAbsent);
             if (groupId != null && artifactId != null) {
-                moduleCoords.computeIfAbsent(root, k -> new HashSet<>()).add(groupId + ":" + artifactId);
+                modules.computeIfAbsent(root, k -> new ArrayList<>()).add(new Module(groupId + ":" + artifactId, version, own));
             }
         } catch (Exception e) {
             Log.warn("cannot read " + pom, e);
@@ -196,13 +231,32 @@ public final class ProjectClasses {
     }
 
     /**
-     * True if {@code group:artifact:version} is one of the modules of the build at {@code root}. Only
-     * that build: another build of the workspace may depend on a released version of it, which is a real jar.
+     * True if {@code group:artifact:version} is one of the modules of the build at {@code root}. Only that build and only the
+     * version it has now: a released one, which another module or another build may depend on, is a real jar. A version that
+     * cannot be computed is taken for another one: an extra jar does less harm than a class that is "not found".
      */
     public boolean isModule(Path root, String coords) {
         int last = coords.lastIndexOf(':');
-        Set<String> own = moduleCoords.get(root);
-        return last > 0 && own != null && own.contains(coords.substring(0, last));
+        if (last <= 0) return false;
+        String library = coords.substring(0, last);
+        String version = coords.substring(last + 1);
+        return modules.getOrDefault(root, List.of()).stream()
+                .anyMatch(m -> m.library.equals(library) && version.equals(resolved(m, properties.get(root))));
+    }
+
+    /** The version of the module with the properties filled in, as far as they are known. */
+    private static String resolved(Module module, Map<String, String> inherited) {
+        String v = module.version;
+        for (int i = 0; v != null && v.contains("${") && i < 5; i++) {
+            v = PROPERTY.matcher(v).replaceAll(m -> Matcher.quoteReplacement(
+                    module.properties.getOrDefault(m.group(1), inherited.getOrDefault(m.group(1), m.group()))));
+        }
+        return v;
+    }
+
+    /** Folders inside the build at {@code root} where a build tool can be started: its modules, and builds of their own. */
+    Set<Path> buildFolders(Path root) {
+        return buildFolders.getOrDefault(root, Set.of());
     }
 
     /** Source files of the project class a name means, matched the same way dependency classes are; the main code first. */
@@ -240,6 +294,12 @@ public final class ProjectClasses {
     public Path folderOf(String pkg) {
         return bySimpleLower.values().stream().flatMap(List::stream).filter(e -> e.inPackage(pkg))
                 .min(Entry.ORDER).map(e -> e.file.getParent()).orElse(null);
+    }
+
+    /** The file of the main code for this class, given by its full name, or null. */
+    public Path mainSource(String name) {
+        return filesNamed(simpleName(name)).stream().filter(e -> e.kind == Kind.MAIN && e.path.equals(name)).map(Entry::file)
+                .findFirst().orElse(null);
     }
 
     /** Whether the main code of the build at {@code root} has a file for this class, given by its full name. */

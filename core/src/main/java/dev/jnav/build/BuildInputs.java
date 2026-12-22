@@ -39,8 +39,8 @@ import java.util.stream.Stream;
  */
 public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
-    private static final String GRADLE_RESOLVER_VERSION = "r5";
-    private static final String MAVEN_RESOLVER_VERSION = "r3";
+    private static final String GRADLE_RESOLVER_VERSION = "r6";
+    private static final String MAVEN_RESOLVER_VERSION = "r4";
     /** {@code fileTree("libs")} and the like: a jar put there is a new dependency without a change of any build file. */
     private static final Pattern TAKES_DIRECTORIES = Pattern.compile("\\b(?:fileTree|asFileTree|listFiles|flatDir)\\b|\\.list\\(");
     /** Builds whose key was tied to their path, logged once per process: the key is computed on every check. */
@@ -98,6 +98,7 @@ public final class BuildInputs {
         contents.addAll(found.buildFiles);
         contents.addAll(contents.pluginCode(found.sourceFolders));
         contents.addAll(contents.data(found.gradleFolderData));
+        if (root.kind() == BuildRoot.Kind.MAVEN) addParents(dir, outside);
         if (outside.remove(OutsidePaths.UNKNOWN)) {
             if (TIED_LOGGED.add(dir)) {
                 Log.info("cache key of " + dir + " is tied to its path: its build files refer to files outside it");
@@ -127,6 +128,9 @@ public final class BuildInputs {
             found.jars.sort(null);
             for (String jar : found.jars) h.add("jar=" + jar);
         }
+        // a build without a wrapper is run with the one above it: another Gradle has another Kotlin and API for plugins
+        Path wrapper = BuildRoot.nearest(dir, "gradle/wrapper/gradle-wrapper.properties");
+        if (wrapper != null && !wrapper.startsWith(dir)) addContent(h, wrapper);
         Path userFile = gradleUserHome.resolve("gradle.properties");
         try {
             h.add(Files.isRegularFile(userFile) ? Files.readAllBytes(userFile) : new byte[0]);
@@ -134,6 +138,25 @@ public final class BuildInputs {
             h.add("<unreadable>");
         }
         return h.hex();
+    }
+
+    /** A parent POM outside the build mostly has a parent too, whose versions this build inherits as well. */
+    private static void addParents(Path root, Set<String> outside) {
+        Deque<String> next = new ArrayDeque<>(outside);
+        while (!next.isEmpty()) {
+            String target = next.poll();
+            if (target.equals(OutsidePaths.UNKNOWN)) continue;
+            for (Path f : buildFilesAt(Path.of(target), BuildRoot.Kind.MAVEN)) {
+                if (!f.toString().endsWith(".xml")) continue;
+                Set<String> named = new TreeSet<>();
+                try {
+                    OutsidePaths.scan(root, f, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), named);
+                } catch (IOException e) {
+                    continue; // the key says that it cannot be read
+                }
+                for (String n : named) if (outside.add(n)) next.add(n);
+            }
+        }
     }
 
     /** Adds build files to the key, and with them the files inside the build that they name. */
@@ -429,7 +452,7 @@ public final class BuildInputs {
     }
 
     /** A linked worktree has a {@code .git} file pointing into {@code .git/worktrees/} of its repository. */
-    private static boolean isWorktree(Path dir) {
+    public static boolean isWorktree(Path dir) {
         Path git = dir.resolve(".git");
         if (!NetworkPaths.isFile(git)) return false;
         try {

@@ -428,7 +428,7 @@ class LookupDepsTest {
                 "<project><groupId>t</groupId><artifactId>app</artifactId><version>1</version></project>");
         Path core = Files.createDirectories(app.resolve("core"));
         Files.writeString(core.resolve("pom.xml"),
-                "<project><parent><groupId>t</groupId><artifactId>app</artifactId></parent><artifactId>core</artifactId></project>");
+                "<project><parent><groupId>t</groupId><artifactId>app</artifactId><version>1</version></parent><artifactId>core</artifactId></project>");
         String engine = "package t.core; public class Engine { public void start() {} }";
         Files.writeString(Files.createDirectories(core.resolve("src/main/java/t/core")).resolve("Engine.java"), engine);
         // the module as installed in the local repository, possibly older than its sources

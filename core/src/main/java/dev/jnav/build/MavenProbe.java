@@ -87,6 +87,9 @@ final class MavenProbe {
         for (String line : lines.subList(1, lines.size())) {
             String[] f = line.split("\t", -1);
             switch (f[0]) {
+                case "module" -> {
+                    if (f.length > 1 && !f[1].isEmpty()) res.projectDirs.add(f[1]);
+                }
                 case "dep" -> {
                     if (f.length < 7 || f[6].isEmpty()) continue;
                     String coords = f[1] + ":" + f[2] + ":" + f[4];

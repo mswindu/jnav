@@ -134,7 +134,7 @@ public final class MavenResolver {
             Log.warn("cannot read the Java release of " + root.dir(), e);
         }
         return new Resolved(new ResolvedBuild(root.dir().toString(), key, System.currentTimeMillis(), artifacts, res.failures, error,
-                notes, release, hint), a.result.ok());
+                notes, release, hint, null, false, probed ? res.projects(root.dir()) : BuildDiscovery.modules(root.dir()), List.of()), a.result.ok());
     }
 
     /** A retry with {@code -U} is not repeated for the same failures sooner than this (a partial list is retried every 30 min). */

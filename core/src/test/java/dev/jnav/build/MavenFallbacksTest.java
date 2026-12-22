@@ -3,6 +3,7 @@ package dev.jnav.build;
 import dev.jnav.TestBuilds;
 import dev.jnav.build.FakeTool.Rule;
 import dev.jnav.config.MavenConfig;
+import dev.jnav.config.Trust;
 import dev.jnav.util.Dirs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -207,6 +208,21 @@ class MavenFallbacksTest {
         assertEquals(List.of("x:lib:1"), coords(b));
         assertEquals(1, broken.calls().size(), "a Maven that did not start is not tried again: " + broken.calls());
         assertTrue(b.notes().stream().anyMatch(n -> n.contains("project wrapper mvnw")), b.notes().toString());
+    }
+
+    /** A sample inside a project mostly has no wrapper of its own. */
+    @Test
+    void theWrapperOfATrustedFolderAboveIsUsed() throws IOException {
+        MavenConfig.update(root, new MavenConfig.Entry(null, null, dir.resolve("m2").toString(), null, "3.8.1", null, null));
+        maven.script(dir.resolve(Dirs.isWindows() ? "mvnw.cmd" : "mvnw"), NO_EXTENSION, Rule.writes("", deps, list("lib")));
+        Trust.addEvenIfTooBroad(dir);
+        try {
+            ResolvedBuild b = resolve();
+            assertEquals(List.of("x:lib:1"), coords(b));
+            assertEquals(List.of("", "core", "app"), b.projects(), "the plugin does not report the modules, the POMs name them");
+        } finally {
+            Trust.remove(dir);
+        }
     }
 
     @Test

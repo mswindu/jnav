@@ -132,16 +132,25 @@ jobs:
             # a module below a folder without a build file belongs to the build above
             node "$JNAV_LAUNCHER" lookup "javax.inject.Inject" --project testprojects/workspace/repositories/gradle-kts/tools/text \
               | grep -F "From: javax.inject:javax.inject:1 (build: gradle-kts)"
+            # an included build is searched only when asked for, and the answer for the build around it says so
+            node "$JNAV_LAUNCHER" lookup "org.apache.commons.cli.Option" --project testprojects/workspace/repositories/gradle-kts \
+              | grep -F "Not searched: convention, a build of its own"
+            node "$JNAV_LAUNCHER" lookup "org.apache.commons.cli.Option" --project testprojects/workspace/repositories/gradle-kts/convention \
+              | grep -F "From: commons-cli:commons-cli:1.8.0 (build: convention)"
             node tools/mcp-smoke.mjs --strict --roots --launcher "$JNAV_LAUNCHER" --timeout 300 testprojects/workspace \
               "RestClient.Builder.baseUrl"
             # the fixture's platform module has no repositories, and that is no gap; in a module with code it is one
             gap="$RUNNER_TEMP/no-repositories"
             cp -r testprojects/workspace/repositories/gradle-kts "$gap"
             sed -i.bak '/^repositories {/,/^}/d' "$gap/app/build.gradle.kts"
+            # and its included build lies beside it: only Gradle knows about that one
+            mv "$gap/convention" "$RUNNER_TEMP/beside"
+            sed -i.bak 's#includeBuild("convention")#includeBuild("../beside")#' "$gap/settings.gradle.kts"
             node "$JNAV_LAUNCHER" trust "$gap"
             node "$JNAV_LAUNCHER" status --project "$gap" | tee "$RUNNER_TEMP/gap.log"
             grep -F "results may be incomplete" "$RUNNER_TEMP/gap.log"
             grep -F "project :app, configuration compileClasspath" "$RUNNER_TEMP/gap.log"
+            node "$JNAV_LAUNCHER" lookup "org.apache.commons.cli.Option" --project "$gap" | grep -E "^Not searched: .*beside, a build of its own"
           } 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
       - name: Upload package

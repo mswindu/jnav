@@ -46,6 +46,13 @@ allprojects { p ->
         def fileName = "${jnavFiles.incrementAndGet()}.tsv"
         def projectDir = p.projectDir.absolutePath
         def deps = p.dependencies
+        // Builds that this one includes are not resolved here: jnav names them as not searched.
+        def included = []
+        try {
+            if (p == p.rootProject) included = p.gradle.includedBuilds.collect { it.projectDir.absolutePath }
+        } catch (Throwable ignored) {
+            // unknown included builds
+        }
         // Java release the main code compiles for: JDK APIs newer than it must not be suggested.
         def release = null
         try {
@@ -89,6 +96,7 @@ allprojects { p ->
             def ids = new LinkedHashSet()
             new File(jnavOut, fileName).withWriter('UTF-8') { w ->
                 w.write("PROJECT\t${projectPath}\t${projectDir}\n")
+                included.each { dir -> w.write("INCLUDED\t${dir}\n") }
                 if (release != null) w.write("RELEASE\t${release}\n")
                 if (ownJar != null) w.write("OWN\t${ownJar}\n")
                 views.each { pair ->

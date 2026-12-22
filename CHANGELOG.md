@@ -21,8 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Projects is enabled").
 - `project_dir` of a module works when the folder above it has no build file (`core/network` in many Android projects), and so
   does the folder of such modules.
+- The dependencies of a build inside another one could not be seen at all: an included build (`build-logic`), `buildSrc`, a
+  sample, a Gradle build in a Maven project. Now `project_dir` of such a build shows them, and an answer that a class does not exist
+  names the builds that were not searched (`Not searched:`), also Maven modules of a profile that is off. A build without a
+  wrapper uses the nearest one above it, if that folder is trusted too.
+- Maven: a released version of one of the project's own modules, used by another module, was called a missing dependency.
+- For a class that both a dependency and the project's main code have, `java_lookup` and `java_source` say first where the
+  project's own source is: the code of the jar may be older.
 
-After the update each Gradle build is resolved once more.
+After the update each build is resolved once more.
 
 ## [0.7.0] - 2026-12-21
 
