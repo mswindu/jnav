@@ -194,6 +194,7 @@ public final class Workspace {
             if (started) return;
             started = true;
             lastCheck = System.currentTimeMillis();
+            JdkContainer.loadInBackground();
             exec.submit(this::resolveAll);
         }
     }

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Faster in large projects: a call after a pause, when jnav looks whether the build files changed, takes about half the time or less
+  (0.23 s before, 0.09 s now with 120 POMs). Commands such as `jnav lookup` start about 0.1 s faster.
+
 ### Fixed
 
 - A class of the project itself was called a missing dependency ("Add the dependency to the build file") unless it was a `.java`

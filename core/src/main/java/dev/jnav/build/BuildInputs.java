@@ -18,12 +18,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -41,33 +42,23 @@ public final class BuildInputs {
     /** Bump when the resolution logic changes, so old cache entries are not reused. */
     private static final String GRADLE_RESOLVER_VERSION = "r8";
     private static final String MAVEN_RESOLVER_VERSION = "r6";
-    /** {@code fileTree("libs")} and the like: a jar put there is a new dependency without a change of any build file. */
-    private static final Pattern TAKES_DIRECTORIES = Pattern.compile("\\b(?:fileTree|asFileTree|listFiles|flatDir)\\b|\\.list\\(");
     /** Builds whose key was tied to their path, logged once per process: the key is computed on every check. */
     private static final Set<Path> TIED_LOGGED = ConcurrentHashMap.newKeySet();
+    /**
+     * The build files of the last key of each build, by root and path. Both as text: paths that differ only in case are equal on
+     * Windows, but the text of a file says something else in {@code Build.gradle} than in {@code build.gradle}. One call fills the
+     * map of a build before it puts it here, and nobody changes it afterwards.
+     */
+    private static final Map<String, Map<String, BuildFile>> LAST_FILES = new ConcurrentHashMap<>();
     private static final Set<String> CODE_FOLDERS = Set.of("java", "kotlin", "groovy", "scala", "resources");
     private static final Set<String> SKIP = Set.of(".git", ".gradle", ".kotlin", ".idea", "node_modules", "build", "target", "out");
     /** What a build makes, unless the folder has a build file: a module may have such a name, as {@code tools/build}. */
     private static final Set<String> OUTPUT = Set.of("build", "target", "out");
 
-    private static final String DATA = "\\.(?:properties|json|toml|ya?ml)";
+    static final String DATA = "\\.(?:properties|json|toml|ya?ml)";
     private static final Pattern DATA_FILE = Pattern.compile(".*" + DATA);
-    private static final Pattern SCRIPT = Pattern.compile(".*\\.(?:gradle|kts|kt|java|groovy)");
-    /** A script that reads files of data. Others only pass their names on, as the configuration of a linter. */
-    private static final Pattern READS_DATA = Pattern.compile("JsonSlurper|YamlSlurper|ObjectMapper|\\bProperties\\s*\\(|\\.load\\s*\\("
-            + "|\\.text\\b|readText|readLines|fileContents|[iI]nputStream|withReader");
-    /** A script that writes files, as one that counts up a version in {@code version.properties} each time it runs. */
-    private static final Pattern WRITES_DATA = Pattern.compile("\\.store\\s*\\(|\\.write\\w*\\s*\\(|[wW]riter\\b"
-            + "|(?<!ByteArray)OutputStream|\\boutputStream|\\.text\\s*=(?!=)|\\.setText\\s*\\(");
-    /** {@code "gradle/versions.json"}, {@code "$rootDir/versions.json"}. */
-    private static final Pattern NAMED_DATA = Pattern.compile("[\"'](?:\\$\\{?[\\w.]+}?/)?([^\"'$\\r\\n]{1,200}" + DATA + ")[\"']");
-    private static final Pattern INCLUDED_BUILD = Pattern.compile("\\bincludeBuild\\s*\\(?\\s*[\"']([^\"'$\\r\\n]+)[\"']");
-    /** The build script of a module with Gradle plugins, also of script plugins ({@code src/main/kotlin/x.gradle.kts}). */
-    private static final Pattern MAKES_PLUGINS = Pattern.compile("kotlin-dsl|plugins\\.kotlin\\.dsl|(?:java|groovy)-gradle-plugin"
-            + "|\\bgradlePlugin\\b|gradleApi\\(\\)|gradleKotlinDsl\\(\\)");
     /** Not data: whether a script counts it up is not known for a file outside. */
     private static final Pattern GRADLE_FILE = Pattern.compile(".*\\.(?:gradle|kts|versions\\.toml)|(?:gradle|versions)\\.properties");
-    private static final Pattern NAMED_POM = Pattern.compile("<(?:module|relativePath)>([^<]+)</");
     /** Build files looked for in a folder outside the build. */
     private static final List<String> BUILD_FILES = List.of("pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle",
             "build.gradle.kts", "gradle.properties", "gradle/libs.versions.toml");
@@ -98,7 +89,8 @@ public final class BuildInputs {
         contents.addAll(found.buildFiles);
         contents.addAll(contents.pluginCode(found.sourceFolders));
         contents.addAll(contents.data(found.gradleFolderData));
-        if (root.kind() == BuildRoot.Kind.MAVEN) addParents(dir, outside);
+        if (root.kind() == BuildRoot.Kind.MAVEN) contents.addParents();
+        LAST_FILES.put(dir.toString(), contents.files);
         if (outside.remove(OutsidePaths.UNKNOWN)) {
             if (TIED_LOGGED.add(dir)) {
                 Log.info("cache key of " + dir + " is tied to its path: its build files refer to files outside it");
@@ -140,23 +132,9 @@ public final class BuildInputs {
         return h.hex();
     }
 
-    /** A parent POM outside the build mostly has a parent too, whose versions this build inherits as well. */
-    private static void addParents(Path root, Set<String> outside) {
-        Deque<String> next = new ArrayDeque<>(outside);
-        while (!next.isEmpty()) {
-            String target = next.poll();
-            if (target.equals(OutsidePaths.UNKNOWN)) continue;
-            for (Path f : buildFilesAt(Path.of(target), BuildRoot.Kind.MAVEN)) {
-                if (!f.toString().endsWith(".xml")) continue;
-                Set<String> named = new TreeSet<>();
-                try {
-                    OutsidePaths.scan(root, f, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), named);
-                } catch (IOException e) {
-                    continue; // the key says that it cannot be read
-                }
-                for (String n : named) if (outside.add(n)) next.add(n);
-            }
-        }
+    /** What the last key of the build found in its files, by path; empty if there was none. */
+    static Map<String, BuildFile> lastFiles(Path root) {
+        return LAST_FILES.getOrDefault(root.toString(), Map.of());
     }
 
     /** Adds build files to the key, and with them the files inside the build that they name. */
@@ -164,6 +142,8 @@ public final class BuildInputs {
         private final Path root;
         private final Hashing key;
         private final Set<String> outside;
+        private final Map<String, BuildFile> lastFiles;
+        private final Map<String, BuildFile> files = new HashMap<>();
         /** Also those not read yet: most files that a POM names are build files of the build anyway. */
         private final Set<Path> known = new HashSet<>();
         private final Set<Path> pluginModules = new HashSet<>();
@@ -178,6 +158,13 @@ public final class BuildInputs {
             this.root = root;
             this.key = key;
             this.outside = outside;
+            this.lastFiles = lastFiles(root);
+        }
+
+        private BuildFile file(Path path, byte[] content) {
+            BuildFile file = BuildFile.of(root, path, content, lastFiles.get(path.toString()));
+            files.put(path.toString(), file);
+            return file;
         }
 
         void addAll(Collection<Path> files) {
@@ -188,14 +175,31 @@ public final class BuildInputs {
                 key.add(relative(root, f));
                 byte[] bytes = addContent(key, f);
                 if (bytes == null) continue;
-                String text = new String(bytes, StandardCharsets.UTF_8);
-                OutsidePaths.scan(root, f, text, outside);
-                takesDirectories |= TAKES_DIRECTORIES.matcher(text).find();
-                String name = f.getFileName().toString();
-                if (name.endsWith(".xml")) addNamedPoms(f, text, next);
-                if (!SCRIPT.matcher(name).matches()) continue;
-                noteData(f, text);
-                noteBuilds(f, name, text);
+                BuildFile file = file(f, bytes);
+                file.outside().addTo(outside);
+                takesDirectories |= file.takesDirectories();
+                addNamedPoms(f, file, next);
+                noteData(f, file);
+                noteBuilds(f, file);
+            }
+        }
+
+        /** A parent POM outside the build mostly has a parent too, whose versions this build inherits as well. */
+        void addParents() {
+            Deque<String> next = new ArrayDeque<>(outside);
+            while (!next.isEmpty()) {
+                String target = next.poll();
+                if (target.equals(OutsidePaths.UNKNOWN)) continue;
+                for (Path f : buildFilesAt(Path.of(target), BuildRoot.Kind.MAVEN)) {
+                    if (!f.toString().endsWith(".xml")) continue;
+                    Set<String> named = new TreeSet<>();
+                    try {
+                        file(f, Files.readAllBytes(f)).outside().addTo(named);
+                    } catch (IOException e) {
+                        continue; // the key says that it cannot be read
+                    }
+                    for (String n : named) if (outside.add(n)) next.add(n);
+                }
             }
         }
 
@@ -203,13 +207,13 @@ public final class BuildInputs {
             if (known.add(file)) next.add(file);
         }
 
-        private void noteBuilds(Path script, String name, String text) {
+        private void noteBuilds(Path script, BuildFile file) {
             Path folder = script.getParent();
+            String name = script.getFileName().toString();
             if (name.startsWith("settings.gradle") && !folder.equals(root)) nestedBuilds.add(folder);
-            if (name.startsWith("build.gradle") && MAKES_PLUGINS.matcher(text).find()) pluginModules.add(folder);
-            Matcher m = INCLUDED_BUILD.matcher(text);
-            while (m.find()) {
-                Path included = resolve(folder, m.group(1));
+            if (file.makesPlugins()) pluginModules.add(folder);
+            for (String path : file.includedBuilds()) {
+                Path included = resolve(folder, path);
                 if (included != null && !included.equals(root)) nestedBuilds.add(included);
             }
         }
@@ -230,25 +234,21 @@ public final class BuildInputs {
         }
 
         /** Those with a name of their own, and modules in folders that the walk through the build leaves out, as {@code src/tool}. */
-        private void addNamedPoms(Path pom, String text, Deque<Path> next) {
-            Matcher m = NAMED_POM.matcher(text);
-            while (m.find()) {
-                String name = m.group(1).trim().replace('\\', '/');
+        private void addNamedPoms(Path pom, BuildFile file, Deque<Path> next) {
+            for (String named : file.poms()) {
+                String name = named.trim().replace('\\', '/');
                 Path p = resolve(pom.getParent(), name.endsWith(".xml") ? name : name + "/pom.xml");
                 if (p != null && !known.contains(p) && isFileInside(p)) addNew(p, next);
             }
         }
 
-        private void noteData(Path script, String text) {
-            boolean writes = WRITES_DATA.matcher(text).find();
-            if (!writes && !READS_DATA.matcher(text).find()) return;
-            Matcher m = NAMED_DATA.matcher(text);
-            while (m.find()) {
+        private void noteData(Path script, BuildFile file) {
+            for (String name : file.data()) {
                 // Gradle resolves the name against the project the script runs for, which is not known here
                 for (Path base : List.of(script.getParent(), root)) {
-                    Path p = resolve(base, m.group(1));
+                    Path p = resolve(base, name);
                     if (p == null) continue;
-                    if (writes) {
+                    if (file.writesData()) {
                         dataWritten.add(p);
                     } else if (isFileInside(p) && !isInSkippedFolder(p) && isSmall(p)) {
                         dataRead.add(p);

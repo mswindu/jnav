@@ -100,6 +100,7 @@ class BuildInputsTest {
     void aFileThatCanChangeTheListIsPartOfTheKey(String changed, Map<String, String> files) throws IOException {
         BuildRoot root = build("p1", files);
         BuildRoot copy = build("p2", files);
+        assertEquals(BuildInputs.key(copy), BuildInputs.key(root)); // and from now on both are known, see KeyAfterEditsTest
         change(root, changed);
         assertNotEquals(BuildInputs.key(copy), BuildInputs.key(root));
         change(copy, changed);

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 /** JDK classes from the runtime image (jrt) of the JVM jnav runs on; text from src.zip if present. */
@@ -32,6 +33,11 @@ public final class JdkContainer extends Container {
             }
         }
         return instance;
+    }
+
+    /** Listing the classes takes about 0.2 s: started early, it is over when an index needs them. */
+    public static void loadInBackground() {
+        if (instance == null) CompletableFuture.runAsync(JdkContainer::get); // a failure repeats, and is seen, where they are used
     }
 
     private JdkContainer() {

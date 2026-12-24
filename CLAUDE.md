@@ -56,7 +56,8 @@ release-specific gaps (e.g. JDK 21's `ct.sym` lacks release 21).
   - `build/` — `BuildDiscovery` (find Gradle/Maven roots, workspace with `repositories/`; an included build, `buildSrc` or a sample
     inside a build is a build of its own; which folders are modules the build files let guess and the list of the last run decides, `ResolvedBuild.modules`), `BuildInputs` (cache key =
     hash of build files, plugin code of included builds and data files that scripts read, independent of where the build lies, so worktrees and clones share it; `OutsidePaths` adds
-    paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`),
+    paths the build files reach outside the build; names of jars too if a Gradle script takes whole directories, `fileTree`; computed again by a call when the last check is 2 s old, so what
+    the text of a file says is kept as `BuildFile` until its content changes; what depends on the file system is never kept),
     `GradleResolver` (runs `resources/jnav/gradle-init.gradle`; a jar named by file, `Artifact.file`, stays in the list when it
     does not exist: `ResolvedBuild.absentJars` is checked when the index is built and makes answers incomplete),
     `MavenResolver` (`dependency:list` + sources; one `-U` retry when Maven remembers a failed download; sibling modules
