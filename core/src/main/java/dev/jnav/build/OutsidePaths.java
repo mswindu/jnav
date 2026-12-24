@@ -4,6 +4,7 @@ import dev.jnav.util.NetworkPaths;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,20 +41,32 @@ final class OutsidePaths {
 
     private OutsidePaths() {}
 
-    /** Adds to {@code out} the targets outside {@code root} that {@code file} (inside it) refers to. */
-    static void scan(Path root, Path file, String text, Set<String> out) {
-        if (text.indexOf('\0') >= 0) return; // a binary file (the Maven wrapper jar, classes in buildSrc)
+    /**
+     * The targets outside the build that a file refers to.
+     *
+     * @param parentPom what Maven takes as the parent if there is such a file, or null
+     */
+    record Found(Set<String> targets, Path parentPom) {
+        private static final Found NONE = new Found(Set.of(), null);
+
+        void addTo(Set<String> out) {
+            out.addAll(targets);
+            if (parentPom != null && NetworkPaths.isFile(parentPom)) out.add(parentPom.toString());
+        }
+    }
+
+    /** What {@code file} says in {@code text}; the file system is not asked, see {@link BuildFile}. */
+    static Found of(Path root, Path file, String text) {
+        if (text.indexOf('\0') >= 0) return Found.NONE; // a binary file (the Maven wrapper jar, classes in buildSrc)
         String name = file.getFileName().toString();
-        if (NO_PATHS.matcher(name).matches()) return;
+        if (NO_PATHS.matcher(name).matches()) return Found.NONE;
         boolean pom = name.equals("pom.xml") || name.endsWith(".xml") && text.contains("<project");
         // Gradle resolves paths against the project of the script, Maven against the pom's directory. Other scripts
         // (applied files, convention plugins in buildSrc) may run for any project: the root is the base that reaches
         // highest, so it finds the most.
         Path base = pom || isProjectScript(name) ? file.getParent() : root;
-        if (UNCOMPUTABLE.matcher(text).find()) {
-            out.add(UNKNOWN);
-            return;
-        }
+        if (UNCOMPUTABLE.matcher(text).find()) return new Found(Set.of(UNKNOWN), null);
+        Set<String> out = new HashSet<>();
         boolean quoted = pom || name.endsWith(".gradle") || name.endsWith(".kts") || name.endsWith(".toml")
                 || name.endsWith(".xml") || name.endsWith(".java") || name.endsWith(".groovy") || name.endsWith(".kt");
         Matcher m = (quoted ? QUOTED : BARE).matcher(text);
@@ -68,14 +81,18 @@ final class OutsidePaths {
             Path from = var.equals("projectDir") || var.equals("basedir") ? base : root;
             add(root, from, v.group(2), out);
         }
-        if (pom) {
-            Matcher p = PARENT.matcher(text);
-            // Maven's default for a parent without <relativePath> is ../pom.xml, if there is one (else the repository's);
-            // an empty element means "none"
-            if (p.find() && !RELATIVE_PATH.matcher(p.group(1)).find() && NetworkPaths.isFile(base.resolveSibling("pom.xml"))) {
-                add(root, base, "../pom.xml", out);
-            }
-        }
+        return new Found(Set.copyOf(out), pom ? defaultParent(root, base, text) : null);
+    }
+
+    /**
+     * Maven's default for a parent without {@code <relativePath>} is {@code ../pom.xml}, if there is one (else the repository's);
+     * an empty element means "none". Null also if it lies inside the build.
+     */
+    private static Path defaultParent(Path root, Path folder, String text) {
+        Matcher p = PARENT.matcher(text);
+        if (!p.find() || RELATIVE_PATH.matcher(p.group(1)).find() || folder.getParent() == null) return null;
+        Path parent = folder.resolveSibling("pom.xml").normalize();
+        return parent.startsWith(root) ? null : parent;
     }
 
     private static boolean isProjectScript(String name) {
